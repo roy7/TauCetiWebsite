@@ -134,6 +134,8 @@
     if ((name in kept ? kept[name] : element.getAttribute(name)) !== text) { if (text == null) element.removeAttribute(name); else element.setAttribute(name, text); }
     kept[name] = text;
   };
+  // A disk item's star's width (paintDiskItems): its glow is twice that and its halo 3.4 times.
+  const diskCoreWidth = (d, grow, active) => (d.tier === 1 ? 2 + .1 * Math.max(0, Math.min(7, d.importance)) : 1.3) * grow * (d.id === active ? 1.25 : 1);
   // What of a roadmap's mark follows the scale and the highlight (renderConstellations, paintConstellationHighlight).
   const roadmapHitR = (d, k, coarse) => Math.min(d.resolved ? d.r * 1.08 : Math.max(d.r, (coarse ? 14 : 11) / k), Math.max(d.r * .6, (d.spacing || d.r * 4) * .48));
   const roadmapBeaconR = (d, k) => d.resolved ? 0 : d.unmapped ? Math.max(2.4 / k, Math.min(d.r, 3 / k)) : Math.max(2.4 / k, Math.min(d.r * .9, (2.4 + Math.min(2.4, d.r * k * .1)) / k));
@@ -430,7 +432,7 @@
       this.reducedMotion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
       this.plainStars = window.matchMedia ? window.matchMedia('(forced-colors: active), print') : null;
       this.plainChanged = () => { this.settlePan(true); this.alignTwinkles(); this.starsChanged(); };
-      this.beforePrint = () => { this.settlePan(true); this.positionLive(); }; window.addEventListener('beforeprint', this.beforePrint);
+      this.beforePrint = () => { this.settlePan(true); this.positionLive(); this.syncHidden(); }; window.addEventListener('beforeprint', this.beforePrint);
       listen(this.reducedMotion, this.starsChanged, true); listen(this.plainStars, this.plainChanged, true); document.addEventListener('visibilitychange', this.starsChanged);
       // A tab hidden or a window left in the middle of a drag may never see its release: the slide ends there (settlePan),
       // and the names held for the drag are let go and placed afresh, as at a release (letGo; a blur calls it too).
@@ -897,6 +899,22 @@
       const k = Math.max(.015, Math.min(this.width, this.height - reserve) / (2 * disk.outer * 1.06));
       return d3.zoomIdentity.translate(this.width / 2 - core.x * k, (this.height - reserve) / 2 - core.y * k).scale(k);
     }
+    // The disk's framing scale (diskTransform().k), which depends only on the disk and the chart's size: kept for them.
+    diskScale() {
+      const disk = this.universe.disk, kept = this.diskScaleKept;
+      if (kept && kept.disk === disk && kept.width === this.width && kept.height === this.height) return kept.k;
+      this.diskScaleKept = { disk, width: this.width, height: this.height, k: this.diskTransform().k };
+      return this.diskScaleKept.k;
+    }
+    // The disk's items by how soon they are named (collectDisk): landmarks first, then the most important, the disk's own
+    // order between equals, as a stable sort gives it. Made once per disk; null when an item's tier or importance is not
+    // a number, where only sorting the items in view gives sort's own answer.
+    diskRanking(disk) {
+      if (this.diskRankOf === disk) return this.diskRank;
+      const items = disk.items, total = items.every(d => Number.isFinite(d.tier) && Number.isFinite(d.importance));
+      this.diskRankOf = disk; this.diskRank = total ? items.slice().sort((a, b) => a.tier - b.tier || b.importance - a.importance) : null;
+      return this.diskRank;
+    }
 
     // After the chart changes shape (a panel opening beside it), the point at its centre stays there, at the same scale.
     keepCentreFrom(before) {
@@ -932,7 +950,18 @@
           font: T.small ? 9 : 10, anchor: 'middle', above: false, priority: 95 + Math.min(20, s.items / 50), active: false, alternatives: spots.slice(1) });
       });
       const chosen = d => d.id === this.selectedId ? 2 : d.id === active ? 1 : 0;
-      items.filter(d => centred(d.x, d.y)).sort((a, b) => chosen(b) - chosen(a) || a.tier - b.tier || b.importance - a.importance).slice(0, 180).forEach(d => {
+      // The 180 most important items whose centres are on the chart, the item selected and the one highlighted first: as
+      // sorting them would give, taken in the disk's ranking (diskRanking) instead, which is that sort's order.
+      const ranking = this.diskRanking(disk);
+      let named;
+      if (!ranking) named = items.filter(d => centred(d.x, d.y)).sort((a, b) => chosen(b) - chosen(a) || a.tier - b.tier || b.importance - a.importance).slice(0, 180);
+      else {
+        const stamp = this.diskStamp = (this.diskStamp || 0) + 1, first = [null, null];
+        items.forEach(d => { if (!centred(d.x, d.y)) return; const c = chosen(d); if (c) first[2 - c] = d; else d.__named = stamp; });
+        named = first.filter(Boolean);
+        for (let i = 0; i < ranking.length && named.length < 180; i++) if (ranking[i].__named === stamp) named.push(ranking[i]);
+      }
+      named.forEach(d => {
         const font = d.tier === 1 ? 10.5 : 9.5, gap = 5 / k;
         labels.push({ id: 'mathlib:' + d.id, nodeId: d.id, kind: 'mathlib', landmark: d.tier === 1, x: d.x + gap, y: d.y + 3.5 / k, lines: d.tier === 1 ? wrapText(d.title, 28, 2) : [leanLabelOf(d.name)], font,
           anchor: 'start', above: false, priority: (d.tier === 1 ? 30 : 10) + Math.min(9, d.importance) + 150 * chosen(d), active: active === d.id, chosen: chosen(d) > 0,
@@ -954,7 +983,7 @@
     renderDiskItems(items, k, active) {
       const layer = this.diskGroup ? this.diskGroup.select('g.tau-disk-items') : null;
       if (!layer) return;
-      const drawn = this.drawn || (this.drawn = {}), last = drawn.disk, diskK = this.universe.disk ? this.diskTransform().k : null, grow = this.diskGrow(k);
+      const drawn = this.drawn || (this.drawn = {}), last = drawn.disk, diskK = this.universe.disk ? this.diskScale() : null, grow = this.diskGrow(k);
       const now = { items, k, diskK, grow, active, selectedId: this.selectedId, layer: layer.node() };
       const same = !!last && last.layer === now.layer && last.diskK === diskK && last.active === active && last.selectedId === now.selectedId;
       const kept = same && last.k === k, grown = !same || last.grow !== grow;
@@ -977,7 +1006,7 @@
 
     // How much the disk's stars have grown at scale k: from 1 at the disk's framing scale to 2.2.
     diskGrow(k) {
-      return this.universe.disk ? Math.max(1, Math.min(2.2, Math.sqrt(k / this.diskTransform().k))) : 1;
+      return this.universe.disk ? Math.max(1, Math.min(2.2, Math.sqrt(k / this.diskScale()))) : 1;
     }
 
     // A disk item's star: its size follows the zoom and the highlight. Its ring (circle.tau-disk-ring, its last child)
@@ -988,7 +1017,7 @@
     paintDiskItems(all, k, active, part) {
       const grow = this.diskGrow(k), fresh = part === 'new', size = part !== 'ring';
       // A glow that fades: a brighter ring close round the core and a very faint one beyond, as flat strokes.
-      const core = d => (d.tier === 1 ? 2 + .1 * Math.max(0, Math.min(7, d.importance)) : 1.3) * grow * (d.id === active ? 1.25 : 1);
+      const core = d => diskCoreWidth(d, grow, active);
       // Item by item, child by child (hit, halo, glow, core, ring), each element's writes in the order they always had;
       // a value is written only where it differs from the element's (writeAttr), so a new item gets them all.
       const selectedId = this.selectedId;
@@ -998,7 +1027,9 @@
         if (size) {
           writeAttr(star, 'stroke-width', width); if (fresh) writeAttr(star, 'stroke-opacity', landmark ? 1 : .8);
           writeAttr(glow, 'stroke-width', width * 2); if (fresh) writeAttr(glow, 'stroke-opacity', landmark ? .3 : .18);
-          writeAttr(halo, 'stroke-width', width * 3.4); if (fresh) writeAttr(halo, 'stroke-opacity', landmark ? .09 : 0);
+          // A header item's halo never shows (its stroke-opacity is 0, written once): sized as it is made, then not again
+          // (syncHidden sizes it for the export and print).
+          if (landmark || fresh) writeAttr(halo, 'stroke-width', width * 3.4); if (fresh) writeAttr(halo, 'stroke-opacity', landmark ? .09 : 0);
         }
         if (ring && !shows) { ring.remove(); return; }
         if (!ring && shows) {
@@ -2425,8 +2456,20 @@
     }
 
     // ----- export and diagnostics ------------------------------------------------
+    // What the frames leave unwritten because it does not show, written now as the last frame would have written it: a
+    // hidden ring's radius (renderConstellations) and a header item's halo (paintDiskItems), for the export and print, whose
+    // elements are the map's.
+    syncHidden() {
+      const drawn = this.drawn || {}, roadmaps = drawn.roadmaps, disk = drawn.disk;
+      if (roadmaps && roadmaps.nodes) roadmaps.nodes.forEach(node => writeKept(node.children[3], 'r', roadmapRingR(node.__data__, roadmaps.k)));
+      if (disk && disk.layer && disk.layer.isConnected) for (const item of disk.layer.children) {
+        const d = item.__data__;
+        if (d && d.tier !== 1) writeAttr(item.children[1], 'stroke-width', diskCoreWidth(d, disk.grow, disk.active) * 3.4);
+      }
+    }
+
     exportSVG() {
-      this.settlePan(true); this.positionLive();  // every star's circle, as the file holds them all
+      this.settlePan(true); this.positionLive(); this.syncHidden();  // every star's circle, as the file holds them all
       const source = this.svg.node(), clone = source.cloneNode(true), names = this.layers.label.node(), card = this.overlay.node();
       // The file is one drawing: the names go back to the top of the map, and the link card after it (the constructor draws
       // them above it). Each is copied on its own, its elements paired with their copies, and laid into the map's copy after.
