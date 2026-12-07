@@ -755,7 +755,7 @@
         if (value && typeof value === 'object') { node.progress = value.progress; node.progressLabel = value.progressLabel; if ('unlocked' in value) node.unlocked = value.unlocked; } else node.progress = value;
       });
       this.layers.constellation.selectAll('*').remove(); this.layers.star.selectAll('*').remove(); this.layers.artefact.selectAll('*').remove();
-      if (this.drawn) this.drawn.roadmaps = this.drawn.stars = null;
+      if (this.drawn) this.drawn.roadmaps = this.drawn.stars = this.drawn.artefacts = null;
       this.paintDust();
       this.scheduleRender();
       return this;
@@ -1494,7 +1494,7 @@
       }
       // What this drew is what render() would draw now, so the records of what was drawn (render) now describe this state.
       const drawn = this.drawn || {};
-      [drawn.roadmaps, drawn.stars].forEach(record => { if (record) { record.hoveredId = hovered; record.active = active; } });
+      [drawn.roadmaps, drawn.stars, drawn.planets, drawn.artefacts].forEach(record => { if (record) { record.hoveredId = hovered; record.active = active; } });
       if (drawn.disk) drawn.disk.active = active;
       if ('routes' in drawn) drawn.routes = activeNode;
       if ('galaxies' in drawn) drawn.galaxies = active;
@@ -1578,7 +1578,10 @@
         // place above can be taken: the analysis field lost its name on
         // 2026-10-12, once Tau Ceti's operator-theory roadmaps joined it.
         const middle = (field.left + field.right) / 2, centre = (field.top + field.bottom) / 2;
-        const areas = field.galaxyIds.map(id => universe.byId.get(id)).sort((a, b) => b.count - a.count || a.id.localeCompare(b.id));
+        // (Its areas, largest first: fixed with the universe, so sorted once.)
+        const sorted = this.fieldAreas || (this.fieldAreas = new WeakMap());
+        let areas = sorted.get(field);
+        if (!areas) { areas = field.galaxyIds.map(id => universe.byId.get(id)).sort((a, b) => b.count - a.count || a.id.localeCompare(b.id)); sorted.set(field, areas); }
         const spots = [{ x: middle, y: field.top - 42 / k, above: true }]
           .concat(areas.map(g => ({ x: g.x, y: g.top - 42 / k, above: true })),
             [{ x: middle, y: field.bottom + 16 / k, above: false }],
@@ -1606,7 +1609,7 @@
         // On the sector map an area of a divided category is named once the camera has opened its category,
         // so that the overview names the categories; the area hovered or selected is named anyway.
         const parent = galaxy.labelSpots && galaxy.fieldId ? universe.byId.get(galaxy.fieldId) : null;
-        if (parent && !framed.has(parent.id)) framed.set(parent.id, k >= this.transformFor(this.footprint(parent.id)).k * .85 && nearby(parent.x, parent.y, 0));
+        if (parent && !framed.has(parent.id)) framed.set(parent.id, k >= this.framingScale(parent) * .85 && nearby(parent.x, parent.y, 0));
         const opened = !parent || (parent.a1 - parent.a0) * parent.hubRadius * k > this.width * .5 || active === galaxy.id || active === parent.id || framed.get(parent.id);
         if (close) galaxy.headingVisible = opened && screenW < this.width * 1.6 && (galaxy.labelSpots ? galaxy.labelSpots.some(spot => nearby(spot.x, spot.y, 60 / k)) : nearby(galaxy.x, galaxy.y - galaxy.ry, galaxy.rx));
         if (close && galaxy.headingVisible) {
@@ -1785,6 +1788,8 @@
       const scaled = !last || last.k !== k || last.coarse !== coarse, lit = !last || last.selectedId !== now.selectedId || last.hoveredId !== now.hoveredId || last.active !== active;
       drawn.stars = now;
       if (!scaled && !lit && last.items.length === items.length && last.items.every((d, i) => d === items[i])) return;
+      // No layers drawn, and none to draw (the overview, the disk): nothing to join or write, whatever the scale.
+      if (!items.length && (!last || !last.items.length)) return;
       const join = this.layers.star.selectAll('g.tau-star').data(items, d => d.id);
       join.exit().remove();
       const enter = join.enter().append('g').attr('class', 'tau-node tau-star').attr('data-node-id', d => d.id).attr('data-level', 'star')
@@ -1816,6 +1821,13 @@
     paintStarHighlight(selection, active) { selection.select('.tau-select-ring').attr('r', d => d.r * 2.2).attr('opacity', d => active === d.id ? 1 : 0); }
 
     renderPlanets(items, k, active) {
+      // What the planets' marks were last drawn for (drawn.planets, which paintHighlight keeps up to date): their marks,
+      // orbits, moons and links depend on the planets (fixed while drawn), the scale, the pointer's kind and the highlight.
+      // The same planets for the same of these, or none for none, are not joined or written again.
+      const drawn = this.drawn || (this.drawn = {}), last = drawn.planets;
+      const now = drawn.planets = { items, k, coarse: this.isCoarse, selectedId: this.selectedId, hoveredId: this.hoveredId, active };
+      if (last && last.items.length === items.length && last.items.every((d, i) => d === items[i])
+        && (!items.length || (last.k === k && last.coarse === now.coarse && last.selectedId === now.selectedId && last.hoveredId === now.hoveredId && last.active === active))) return;
       const graph = this;
       const orbits = [];
       const seen = new Set();
@@ -1880,6 +1892,11 @@
         const w = s * .72, y = s - 2 * s * f, half = w * (1 - Math.abs(y) / s);
         return y >= 0 ? `M0,${s}L${half},${y}L${-half},${y}Z` : `M0,${s}L${w},0L${half},${y}L${-half},${y}L${-w},0Z`;
       };
+      // As the planets (renderPlanets): drawn.artefacts, which setProgress empties as it removes the marks.
+      const drawn = this.drawn || (this.drawn = {}), last = drawn.artefacts;
+      const now = drawn.artefacts = { items, k, coarse: this.isCoarse, selectedId: this.selectedId, hoveredId: this.hoveredId, active };
+      if (last && last.items.length === items.length && last.items.every((d, i) => d === items[i])
+        && (!items.length || (last.k === k && last.coarse === now.coarse && last.selectedId === now.selectedId && last.hoveredId === now.hoveredId && last.active === active))) return;
       const join = this.layers.artefact.selectAll('g.tau-artefact').data(items, d => d.id);
       join.exit().remove();
       const enter = join.enter().append('g').attr('class', 'tau-node tau-artefact').attr('data-node-id', d => d.id).attr('data-level', 'artefact')
@@ -2174,7 +2191,9 @@
         this.overlayWatch = new ResizeObserver(() => { this.overlayCache = null; this.scheduleRender(); });
         host.querySelectorAll('.atlas-progress').forEach(el => this.overlayWatch.observe(el));
       }
-      const hint = host.querySelector('.graph-hint'), key = this.width + 'x' + this.height + '|' + (hint ? hint.textContent : '');
+      // The hint element is looked up again only once the one kept has left the page (src/app.js may draw it again).
+      if (!this.hintNode || !this.hintNode.isConnected || !host.contains(this.hintNode)) this.hintNode = host.querySelector('.graph-hint');
+      const hint = this.hintNode, key = this.width + 'x' + this.height + '|' + (hint ? hint.textContent : '');
       if (this.overlayCache && this.overlayCache.key === key) return this.overlayCache.boxes;
       const base = this.container.getBoundingClientRect();
       const boxes = Array.from(host.querySelectorAll('.graph-tools, .graph-hint, .atlas-progress')).map(el => el.getBoundingClientRect()).filter(b => b.width > 0 && b.height > 0)
@@ -2235,6 +2254,10 @@
           + `${blossom(t, t, x0, x1, x2)},${blossom(t, t, y0, y1, y2)}`;
       });
       if (this.selectedLinkId && !links.some(link => link.id === this.selectedLinkId)) this.selectedLinkId = null;
+      // No links, as the last time (nothing highlighted, or an object without any): none drawn, no card; nothing to do.
+      const drawn = this.drawn || (this.drawn = {}), none = !links.length, noneBefore = drawn.noLinks;
+      drawn.noLinks = none;
+      if (none && noneBefore) return;
       const chosen = this.selectedLinkId, near = this.hoveredLinkId;
       const join = this.layers.link.selectAll('path.tau-link').data(links, d => d.id);
       join.exit().remove();
@@ -2359,6 +2382,15 @@
       if (node.level === 'planet') return this.footprint(node.starId);
       if (node.level === 'artefact') return this.footprint(node.constellationId);
       return null;
+    }
+
+    // The scale that frames a node (transformFor its footprint), which depends only on the node and the chart's size: kept for them.
+    framingScale(node) {
+      const kept = this.framingScales || (this.framingScales = new WeakMap()), had = kept.get(node);
+      if (had && had.width === this.width && had.height === this.height) return had.k;
+      const k = this.transformFor(this.footprint(node.id)).k;
+      kept.set(node, { width: this.width, height: this.height, k });
+      return k;
     }
 
     transformFor(rect) {
