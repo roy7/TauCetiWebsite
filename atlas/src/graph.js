@@ -712,7 +712,7 @@
 
     drawLanded() {
       const layer = this.layers.landed;
-      layer.selectAll('*').remove();
+      layer.selectAll('*').remove(); this.landedNodes = [];
       if (!this.universe || this.destroyed || !this.landedCounts.size) return;
       const byId = this.universe.byId, children = this.umbrellaChildren(), owners = new Map();
       this.landedCounts.forEach((count, id) => {
@@ -726,15 +726,20 @@
       owners.forEach((count, node) => {
         // A few bright stars, more of middling brightness and many faint ones.
         const shape = cloudShape(node, count), random = seededRandom(nameHash(node.id + '#stars')), paths = { bright: '', medium: '', faint: '' };
+        // Where the cloud's stars lie (its specks' centres), for the render's cull.
+        const box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
         for (let index = 0; index < count; index++) {
           const [x, y] = cloudStar(node, shape, random, false), shine = random();
           paths[shine < .1 ? 'bright' : shine < .55 ? 'medium' : 'faint'] += `M${x.toFixed(1)},${y.toFixed(1)}h0`;
+          box.x0 = Math.min(box.x0, x); box.y0 = Math.min(box.y0, y); box.x1 = Math.max(box.x1, x); box.y1 = Math.max(box.y1, y);
         }
-        data.push({ id: node.id, count, paths });
+        data.push({ id: node.id, count, paths, box });
       });
       const groups = layer.selectAll('g.tau-landed').data(data, d => d.id).enter().append('g').attr('class', 'tau-landed')
         .attr('data-node-id', d => d.id).attr('data-count', d => d.count);
       const grow = this.landedGrow || 1;
+      // Each cloud's widths are written for the growth it was drawn for, and kept with it (render).
+      this.landedNodes = groups.nodes(); this.landedNodes.forEach(node => { node.__grow = grow; });
       groups.append('path').attr('class', 'tau-landed-glow').attr('d', d => d.paths.bright).attr('vector-effect', 'non-scaling-stroke')
         .attr('data-width', 4.2).attr('stroke-width', 4.2 * grow);
       [['bright', 1.8], ['medium', 1.2], ['faint', .8]].forEach(([shine, width]) => groups.append('path').attr('class', 'tau-landed-star tau-landed-' + shine)
@@ -1067,6 +1072,12 @@
         // A sector's dust is specks of a fixed size on screen (speckPath): as the camera closes in they draw apart
         // round the roadmaps, keeping the sector's progress colours, rather than swell into blots that hide them.
         const farRadius = Math.max(3, Math.max(galaxy.rx, galaxy.ry) * .019), nearRadius = Math.max(.4, Math.max(galaxy.rx, galaxy.ry) * .0018);
+        // The parts the render writes as the camera changes (paintGalaxyDust), and where the dust lies: its points' box
+        // and the largest dot's radius beyond it, in map units.
+        this.__far = far.node(); this.__near = near.node();
+        const box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity, pad: galaxy.sector ? 0 : Math.max(farRadius * 1.2, nearRadius * 1.3) };
+        galaxy.dust.forEach(p => { box.x0 = Math.min(box.x0, p.x); box.y0 = Math.min(box.y0, p.y); box.x1 = Math.max(box.x1, p.x); box.y1 = Math.max(box.y1, p.y); });
+        this.__dustBox = box;
         [0, 1, 2].forEach(cls => {
           const points = galaxy.dust.filter(p => p.cls === cls), sparse = points.filter((_, index) => index % 3 === 0);
           if (galaxy.sector) {
@@ -1088,7 +1099,8 @@
         .attr('d', d => d.path).attr('vector-effect', 'non-scaling-stroke').attr('stroke-width', d => .7 + Math.min(1, Math.log1p(d.dependencies) * .18)).attr('opacity', 0);
       routes.append('title').text(d => `${d.source} ↔ ${d.target}: ${d.dependencies} roadmap prerequisite links`);
       // Each area's group, and the routes at each area, for the highlight (paintHighlight).
-      this.galaxyNodes = new Map(); galaxies.each(function (d) { graph.galaxyNodes.set(d.id, this); });
+      this.galaxyNodes = new Map(); galaxies.each(function (d) { graph.galaxyNodes.set(d.id, this); this.__farSpecks = Array.from(this.__far.querySelectorAll('.tau-dust-speck')); });
+      this.galaxyList = galaxies.nodes();
       this.routesByArea = new Map();
       routes.each(function (d) { [d.source, d.target].forEach(id => { const list = graph.routesByArea.get(id); if (!list) graph.routesByArea.set(id, [this]); else if (!list.includes(this)) list.push(this); }); });
     }
@@ -1103,6 +1115,39 @@
           const cls = Number(this.getAttribute('data-class')); return Math.min(.95, base * (cls === 2 ? 1.5 : cls === 1 ? 1 : .5));
         });
       });
+    }
+
+    // An area's dust for a camera (render's dust: the scale, the chart's shorter side and the grain), where it was written
+    // for another. Coarse dust is for the far view only; it is gone before a galaxy fills the chart, while the fine dust
+    // takes over as a faint background. Each galaxy keeps its coarse dust, which carries its progress colours, until it
+    // grows to fill most of the chart, on every screen alike. On the sector map the dust follows instead the size on
+    // screen of a typical roadmap, 30 units in radius. Its specks never grow, so its colours can stay while the roadmaps
+    // are told apart: the coarse dust shrinks from the overview's grain to a fine one as they grow to twelve pixels, and
+    // goes as they open into stars; the fine dust stays faintly behind them.
+    paintGalaxyDust(node, { k, shorter, grain }) {
+      const g = node.__data__;
+      if (node.__dustK !== k || node.__dustShorter !== shorter) {
+        const size = g => g.w * k / shorter, radius = 30 * k;
+        const farFade = g => g.sector ? Math.max(0, Math.min(1, (22 - radius) / 8)) : Math.max(0, Math.min(1, (1.1 - size(g)) / .6));
+        // The fine dust rises before the coarse has faded, so a galaxy never dims in the hand-over.
+        const nearFade = g => g.sector ? .34 * Math.max(0, Math.min(1, (radius - 2.5) / 2)) * Math.max(0, Math.min(1, (60 - radius) / 20))
+          : .6 * Math.max(0, Math.min(1, (size(g) - .3) / .5)) * Math.max(0, Math.min(1, (9 - k) / 4));
+        // Most areas' fades are at an end (0 or 1) and stay there while the camera zooms: a value is written where it differs.
+        const far = farFade(g), near = nearFade(g);
+        writeAttr(node.__far, 'opacity', far); writeAttr(node.__far, 'display', far > 0 ? null : 'none');
+        writeAttr(node.__near, 'opacity', near); writeAttr(node.__near, 'display', near > 0 ? null : 'none');
+        node.__dustK = k; node.__dustShorter = shorter;
+      }
+      if (node.__grain !== grain) {
+        node.__farSpecks.forEach(speck => speck.setAttribute('stroke-width', [1.2, 1.6, 2][Number(speck.getAttribute('data-class'))] * grain));
+        node.__grain = grain;
+      }
+    }
+
+    // A landed cloud's stars at a growth (render).
+    growLanded(node, grow) {
+      for (const path of node.children) path.setAttribute('stroke-width', Number(path.getAttribute('data-width')) * grow);
+      node.__grow = grow;
     }
 
     // ----- level of detail ---------------------------------------------------
@@ -1360,45 +1405,29 @@
       this.renderLinks(activeNode, k);
       // The routes and the areas' rings follow only the object highlighted (paintHighlight keeps them up to date too).
       if (!('routes' in drawn) || drawn.routes !== activeNode) { drawn.routes = activeNode; this.paintRoutes(activeNode); }
-      const galaxySelection = this.layers.galaxy.selectAll('g.tau-galaxy');
-      if (!('galaxies' in drawn) || drawn.galaxies !== active) { drawn.galaxies = active; this.paintGalaxies(galaxySelection, active, activeNode); }
-      // Coarse dust is for the far view only; it is gone before a galaxy fills
-      // the chart, while the fine dust takes over as a faint background.
-      // Each galaxy keeps its coarse dust, which carries its progress colours,
-      // until it grows to fill most of the chart, on every screen alike. A
-      // short chart (a phone held sideways) counts as 600 pixels, so the map at
-      // desktop scale keeps its colours there too.
-      const shorter = Math.max(600, Math.min(this.width, this.height)), size = g => g.w * k / shorter;
-      // On the sector map the dust follows instead the size on screen of a typical roadmap, 30 units in radius. Its
-      // specks never grow, so its colours can stay while the roadmaps are told apart: the coarse dust shrinks from the
-      // overview's grain to a fine one as they grow to twelve pixels, and goes as they open into stars; the fine dust
-      // stays faintly behind them.
-      const radius = 30 * k, grain = 1 + .6 * Math.max(0, Math.min(1, (12 - radius) / 8));
-      const farFade = g => g.sector ? Math.max(0, Math.min(1, (22 - radius) / 8)) : Math.max(0, Math.min(1, (1.1 - size(g)) / .6));
-      // The fine dust rises before the coarse has faded, so a galaxy never dims in the hand-over.
-      const nearFade = g => g.sector ? .34 * Math.max(0, Math.min(1, (radius - 2.5) / 2)) * Math.max(0, Math.min(1, (60 - radius) / 20))
-        : .6 * Math.max(0, Math.min(1, (size(g) - .3) / .5)) * Math.max(0, Math.min(1, (9 - k) / 4));
-      // The fades follow the scale and the chart's size; the specks' widths only the grain (the fine dust's never change).
-      if (drawn.dustK !== k || drawn.dustShorter !== shorter) {
-        drawn.dustK = k; drawn.dustShorter = shorter;
-        // Most areas' fades are at an end (0 or 1) and stay there while the camera zooms: a value is written where it differs.
-        galaxySelection.select('.tau-dust-far').each(function (g) { const fade = farFade(g); writeAttr(this, 'opacity', fade); writeAttr(this, 'display', fade > 0 ? null : 'none'); });
-        galaxySelection.select('.tau-dust-near').each(function (g) { const fade = nearFade(g); writeAttr(this, 'opacity', fade); writeAttr(this, 'display', fade > 0 ? null : 'none'); });
-      }
-      if (drawn.grain !== grain) {
-        drawn.grain = grain;
-        galaxySelection.select('.tau-dust-far').selectAll('.tau-dust-speck').attr('stroke-width', function () { return [1.2, 1.6, 2][Number(this.getAttribute('data-class'))] * grain; });
-      }
-      if (!drawn.nearSpecks) { drawn.nearSpecks = true; galaxySelection.select('.tau-dust-near').selectAll('.tau-dust-speck').attr('stroke-width', .9); }
+      if (!('galaxies' in drawn) || drawn.galaxies !== active) { drawn.galaxies = active; this.paintGalaxies(d3.selectAll(this.galaxyList || []), active, activeNode); }
+      // A short chart (a phone held sideways) counts as 600 pixels for the dust's fades (paintGalaxyDust).
+      const shorter = Math.max(600, Math.min(this.width, this.height)), radius = 30 * k, grain = 1 + .6 * Math.max(0, Math.min(1, (12 - radius) / 8));
+      // The dust's fades follow the scale and the chart's size, the coarse specks' widths the grain (the fine specks' never
+      // change). Each area's dust is written where the cull reaches it, when it was last written for other values: an
+      // area beyond it keeps the values of an earlier camera, out of sight, until a render's cull reaches it (or the
+      // export or print: syncHidden). The cull is the marks' (cullRect): an area whose roadmaps are considered (the
+      // scene's galaxies), or whose dust, its dots' or specks' size included, reaches into it.
+      const dust = drawn.dust = { k, shorter, grain }, rect = this.cullRect(), considered = new Set(scene.galaxies), m = 4 / k;
+      const reaches = (b, pad) => b.x1 + pad > rect.x && b.x0 - pad < rect.x + rect.w && b.y1 + pad > rect.y && b.y0 - pad < rect.y + rect.h;
+      (this.galaxyList || []).forEach(node => {
+        if (node.__dustK === k && node.__dustShorter === shorter && node.__grain === grain) return;
+        if (considered.has(node.__data__) || reaches(node.__dustBox, node.__dustBox.pad + m)) this.paintGalaxyDust(node, dust);
+      });
+      if (!drawn.nearSpecks) { drawn.nearSpecks = true; d3.selectAll(this.galaxyList || []).select('.tau-dust-near').selectAll('.tau-dust-speck').attr('stroke-width', .9); }
       // The landed pull requests' clouds are dense from far away: half as bright there, so the progress colours
       // still show through, and at full strength once the roadmaps can be told apart. Closer in their stars grow, up
-      // to four and a half times, so that a roadmap's cloud stays in view round it as its stars draw apart.
+      // to four and a half times, so that a roadmap's cloud stays in view round it as its stars draw apart. A cloud's
+      // widths are written where the cull reaches it (its stars and their widest stroke, 4.2 × 4.5 pixels), when they
+      // were written for another growth; one beyond keeps an earlier growth, out of sight (syncHidden writes it).
       writeAttr(this.layers.landed.node(), 'opacity', .5 + .5 * Math.max(0, Math.min(1, (radius - 4) / 8)));
-      const grow = Math.max(1, Math.min(4.5, Math.sqrt(k / .5)));
-      if (grow !== this.landedGrow) {
-        this.landedGrow = grow;
-        this.layers.landed.selectAll('path').attr('stroke-width', function () { return Number(this.getAttribute('data-width')) * grow; });
-      }
+      const grow = this.landedGrow = Math.max(1, Math.min(4.5, Math.sqrt(k / .5)));
+      (this.landedNodes || []).forEach(node => { if (node.__grow !== grow && reaches(node.__data__.box, 10 / k)) this.growLanded(node, grow); });
       // The open pull requests' stars follow the scale only (drawLive places them again when they change): those the cull
       // reaches that were written for another scale.
       this.positionLive(true);
@@ -2457,8 +2486,8 @@
 
     // ----- export and diagnostics ------------------------------------------------
     // What the frames leave unwritten because it does not show, written now as the last frame would have written it: a
-    // hidden ring's radius (renderConstellations) and a header item's halo (paintDiskItems), for the export and print, whose
-    // elements are the map's.
+    // hidden ring's radius (renderConstellations), a header item's halo (paintDiskItems), and the dust and landed clouds
+    // beyond the cull (render), for the export and print, which take every element as the map has it.
     syncHidden() {
       const drawn = this.drawn || {}, roadmaps = drawn.roadmaps, disk = drawn.disk;
       if (roadmaps && roadmaps.nodes) roadmaps.nodes.forEach(node => writeKept(node.children[3], 'r', roadmapRingR(node.__data__, roadmaps.k)));
@@ -2466,6 +2495,9 @@
         const d = item.__data__;
         if (d && d.tier !== 1) writeAttr(item.children[1], 'stroke-width', diskCoreWidth(d, disk.grow, disk.active) * 3.4);
       }
+      // The areas' dust and the landed clouds the render's cull did not reach (render).
+      if (drawn.dust) (this.galaxyList || []).forEach(node => this.paintGalaxyDust(node, drawn.dust));
+      if (this.landedGrow !== undefined) (this.landedNodes || []).forEach(node => { if (node.__grow !== this.landedGrow) this.growLanded(node, this.landedGrow); });
     }
 
     exportSVG() {
