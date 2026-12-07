@@ -125,6 +125,15 @@
     const text = '' + value;
     if (element.getAttribute(name) !== text) element.setAttribute(name, text);
   };
+  // As writeAttr, for the elements of a roadmap's mark (renderConstellations, paintConstellationHighlight): the value last
+  // written is kept on the element, so that a frame compares with it rather than read the attribute back. It is read from
+  // the element the first time; after that every write to those attributes goes through here, so the kept value is the
+  // element's.
+  const writeKept = (element, name, value) => {
+    const kept = element.__kept || (element.__kept = {}), text = value == null ? null : '' + value;
+    if ((name in kept ? kept[name] : element.getAttribute(name)) !== text) { if (text == null) element.removeAttribute(name); else element.setAttribute(name, text); }
+    kept[name] = text;
+  };
   // What of a roadmap's mark follows the scale and the highlight (renderConstellations, paintConstellationHighlight).
   const roadmapHitR = (d, k, coarse) => Math.min(d.resolved ? d.r * 1.08 : Math.max(d.r, (coarse ? 14 : 11) / k), Math.max(d.r * .6, (d.spacing || d.r * 4) * .48));
   const roadmapBeaconR = (d, k) => d.resolved ? 0 : d.unmapped ? Math.max(2.4 / k, Math.min(d.r, 3 / k)) : Math.max(2.4 / k, Math.min(d.r * .9, (2.4 + Math.min(2.4, d.r * k * .1)) / k));
@@ -1634,10 +1643,14 @@
       const now = { items, k, coarse: this.isCoarse, selectedId: this.selectedId, hoveredId: this.hoveredId, active };
       const scaled = !last || last.k !== k || last.coarse !== now.coarse, lit = !last || last.selectedId !== now.selectedId || last.hoveredId !== now.hoveredId || last.active !== active;
       drawn.roadmaps = now;
-      if (!scaled && !lit && last.items.length === items.length && last.items.every((d, i) => d === items[i])) return;
-      const join = this.layers.constellation.selectAll('g.tau-constellation').data(items, d => d.id);
-      join.exit().remove();
-      const enter = join.enter().append('g').attr('class', d => 'tau-node tau-constellation' + (d.unmapped ? ' tau-unmapped-node' : '')).attr('data-node-id', d => d.id).attr('data-level', 'constellation')
+      const same = !!last && last.items.length === items.length && last.items.every((d, i) => d === items[i]);
+      if (!scaled && !lit && same) { now.nodes = last.nodes; return; }
+      // The same roadmaps as the last frame (a zoom with all of them in view): their marks, in the same order, are the
+      // ones it kept (drawn.roadmaps.nodes); no join, nothing enters or leaves.
+      const kept = same && !!last.nodes;
+      const join = kept ? d3.selectAll(last.nodes) : this.layers.constellation.selectAll('g.tau-constellation').data(items, d => d.id);
+      if (!kept) join.exit().remove();
+      const enter = (kept ? d3.selectAll([]) : join.enter()).append('g').attr('class', d => 'tau-node tau-constellation' + (d.unmapped ? ' tau-unmapped-node' : '')).attr('data-node-id', d => d.id).attr('data-level', 'constellation')
         .attr('transform', d => `translate(${d.x},${d.y})`).attr('tabindex', 0).attr('role', 'button').attr('aria-label', d => normalizeText(d.label) + (d.unmapped ? '. Area without a roadmap' : '. Roadmap' + (progressDescription(d) ? ', ' + progressDescription(d) : '')));
       enter.append('circle').attr('class', 'tau-hit');
       enter.append('circle').attr('class', 'tau-constellation-disc').attr('fill', '#b9cad9');
@@ -1650,7 +1663,9 @@
       // keep render's order. A new mark gets every write; a mark already drawn is gone through once, child by child (hit,
       // disc, beacon, ring), and gets a write only where the value differs from what the element has (writeAttr).
       const coarse = this.isCoarse, fresh = !last;
-      (lit ? enter.merge(join) : enter).classed('is-selected', d => d.id === this.selectedId).classed('is-hovered', d => d.id === this.hoveredId);
+      // (d3's merge takes the enter selection's length: with nothing joined, the marks kept are all there are.)
+      const all = kept ? join : enter.merge(join);
+      (lit ? all : enter).classed('is-selected', d => d.id === this.selectedId).classed('is-hovered', d => d.id === this.hoveredId);
       enter.attr('data-progress', d => progressValue(d.progress)).attr('data-resolved', d => String(!!d.resolved));
       // A target never reaches past the midpoint to its nearest neighbour, so
       // a tap lands on the object under the finger and nothing else.
@@ -1664,19 +1679,28 @@
       this.paintConstellationHighlight(enter, k, active, false);
       if (scaled || lit) join.each(function (d) {
         const [hit, disc, beacon, ring] = this.children;
-        if (fresh) writeAttr(this, 'data-progress', progressValue(d.progress));
-        if (scaled) { writeAttr(this, 'data-resolved', String(!!d.resolved)); writeAttr(hit, 'r', roadmapHitR(d, k, coarse)); }
-        if (fresh) writeAttr(disc, 'r', d.r * 1.12);
-        writeAttr(disc, 'opacity', roadmapDiscOpacity(d, active));
-        if (scaled) writeAttr(beacon, 'r', roadmapBeaconR(d, k));
-        if (fresh) { writeAttr(beacon, 'fill', beaconFill(d)); writeAttr(beacon, 'stroke', beaconStroke(d)); }
-        if (scaled) { writeAttr(beacon, 'stroke-width', beaconWidth(d)); writeAttr(beacon, 'stroke-dasharray', beaconDash(d)); writeAttr(beacon, 'opacity', beaconOpacity(d)); }
-        writeAttr(ring, 'r', roadmapRingR(d, k)); writeAttr(ring, 'opacity', roadmapRingOpacity(d, active));
+        if (fresh) writeKept(this, 'data-progress', progressValue(d.progress));
+        if (scaled) { writeKept(this, 'data-resolved', String(!!d.resolved)); writeKept(hit, 'r', roadmapHitR(d, k, coarse)); }
+        if (fresh) writeKept(disc, 'r', d.r * 1.12);
+        writeKept(disc, 'opacity', roadmapDiscOpacity(d, active));
+        if (scaled) writeKept(beacon, 'r', roadmapBeaconR(d, k));
+        if (fresh) { writeKept(beacon, 'fill', beaconFill(d)); writeKept(beacon, 'stroke', beaconStroke(d)); }
+        if (scaled) { writeKept(beacon, 'stroke-width', beaconWidth(d)); writeKept(beacon, 'stroke-dasharray', beaconDash(d)); writeKept(beacon, 'opacity', beaconOpacity(d)); }
+        // The ring is sized only while it shows: a hidden one keeps the radius of an earlier scale, unseen, and is sized
+        // here or by paintConstellationHighlight (which sizes a ring as it shows it) before it shows.
+        const ringOpacity = roadmapRingOpacity(d, active);
+        if (ringOpacity) writeKept(ring, 'r', roadmapRingR(d, k));
+        writeKept(ring, 'opacity', ringOpacity);
       });
+      now.nodes = kept ? last.nodes : all.nodes();
       // Constellation figures: the faint shape that makes a roadmap a constellation. A figure's line is fixed while it is
-      // drawn (its roadmap's stars do not move), so only new ones are written.
+      // drawn (its roadmap's stars do not move), so only new ones are written; the same roadmaps resolved as when they
+      // were last joined (none, at the overview) need no join.
+      const resolved = items.filter(d => d.resolved), lastResolved = drawn.figures;
+      if (lastResolved && lastResolved.length === resolved.length && lastResolved.every((d, i) => d === resolved[i])) return;
+      drawn.figures = resolved;
       const figures = [];
-      items.filter(d => d.resolved).forEach(d => d.figure.forEach((segment, index) => figures.push({ id: d.id + '#' + index, ...segment, constellation: d })));
+      resolved.forEach(d => d.figure.forEach((segment, index) => figures.push({ id: d.id + '#' + index, ...segment, constellation: d })));
       const figureJoin = this.layers.figure.selectAll('path.tau-figure').data(figures, d => d.id);
       figureJoin.exit().remove();
       figureJoin.enter().append('path').attr('class', 'tau-figure').attr('vector-effect', 'non-scaling-stroke')
@@ -1686,8 +1710,9 @@
 
     // What of a roadmap's mark follows the highlight, in render's order: the disc's opacity (first), the ring (second).
     paintConstellationHighlight(selection, k, active, disc) {
-      if (disc) selection.select('.tau-constellation-disc').attr('opacity', d => roadmapDiscOpacity(d, active));
-      else selection.select('.tau-select-ring').attr('r', d => roadmapRingR(d, k)).attr('opacity', d => roadmapRingOpacity(d, active));
+      // (Each mark's children: hit, disc, beacon, ring.) A ring is sized here whether or not it shows.
+      if (disc) selection.each(function (d) { writeKept(this.children[1], 'opacity', roadmapDiscOpacity(d, active)); });
+      else selection.each(function (d) { const ring = this.children[3]; writeKept(ring, 'r', roadmapRingR(d, k)); writeKept(ring, 'opacity', roadmapRingOpacity(d, active)); });
     }
 
     renderStars(items, k, active) {
