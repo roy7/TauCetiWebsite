@@ -31,6 +31,9 @@
   // (CSS's ease-in-out, cubic-bezier(.42, 0, .58, 1), on each interval); with reduced motion it stands still at LIVE_STILL.
   const LIVE_STAR = [[0, '#fffbe8', 1], [.14, '#ffe27a', .95], [.36, '#ffa13b', .62], [.66, '#ff5a2b', .24], [1, '#ff3a1e', 0]];
   const LIVE_HALO = 5.5, LIVE_CORE = 1.15, LIVE_CORE_FILL = '#fff3c4', LIVE_STILL = .85, LIVE_FPS = 15;
+  // What a star shows (drawLive's class tau-live-STATE, none when open): a new one appearing, a merged one's flare, a
+  // closed one's fade, or an open one twinkling.
+  const liveState = d => d.state === 'merged' ? 'merged' : d.state === 'closed' ? 'closed' : d.fresh ? 'new' : 'open';
   // The canvas's backing store stays within what every browser allocates: iOS Safari limits a canvas's area (to 4096²
   // pixels), the others its sides (to 8192 or more). The halos' pictures come in a few sizes, a quarter octave apart, from
   // 1 to 256 pixels in radius (paintStar).
@@ -396,12 +399,12 @@
       });
       this.width = 800; this.height = 600;
       // The chart's place on the page (overHovered), measured again after anything that can move it.
-      this.chartBox = null; this.chartBoxFor = null; this.chartMoved = () => { this.chartBox = null; };
+      this.boxRect = null; this.boxRectFor = null; this.chartMoved = () => { this.boxRect = null; };
       window.addEventListener('scroll', this.chartMoved, { capture: true, passive: true }); window.addEventListener('resize', this.chartMoved, { passive: true });
       this.resize = () => {
         if (this.destroyed) return;
         this.settlePan(false);
-        this.chartBox = null;
+        this.boxRect = null;
         const box = this.container.getBoundingClientRect();
         const previousWidth = this.width, previousHeight = this.height;
         this.width = Math.max(160, box.width || 800); this.height = Math.max(160, box.height || 600); this.box = [box.width, box.height];
@@ -534,8 +537,10 @@
       enter.on('click', d => { d3.event.stopPropagation(); window.open(d.url, '_blank', 'noopener'); });
       // A new one appears, a closed one fades, and a merged one brightens at once and fades: CSS runs these, and drawStars
       // reads them back.
-      const all = enter.merge(join)
-        .attr('class', d => 'tau-live' + (d.state === 'merged' ? ' tau-live-merged' : d.state === 'closed' ? ' tau-live-closed' : d.fresh ? ' tau-live-new' : ''));
+      const all = enter.merge(join).attr('class', d => 'tau-live' + (liveState(d) === 'open' ? '' : ' tau-live-' + liveState(d)));
+      // When each star entered the state it shows (captureState): a change of its class starts that state's animation.
+      const stamp = performance.now();
+      all.each(function (d) { const state = liveState(d); if (this.__state !== state) { this.__state = state; this.__since = stamp; } });
       all.selectAll('circle').style('--twinkle', function () { return this.parentNode.__data__.period + 's'; })
         .style('animation-delay', function () {
           const d = this.parentNode.__data__;
@@ -2340,8 +2345,8 @@
     overHovered(event) {
       const node = this.hoveredId && this.universe ? this.universe.byId.get(this.hoveredId) : null;
       if (!node || !event || !Number.isFinite(node.x)) return false;
-      if (this.chartBoxFor !== this.hoveredId) { this.chartBox = null; this.chartBoxFor = this.hoveredId; }
-      const box = this.chartBox || (this.chartBox = this.container.getBoundingClientRect()), t = this.transform;
+      if (this.boxRectFor !== this.hoveredId) { this.boxRect = null; this.boxRectFor = this.hoveredId; }
+      const box = this.boxRect || (this.boxRect = this.container.getBoundingClientRect()), t = this.transform;
       return Math.hypot(event.clientX - (box.left + node.x * t.k + t.x), event.clientY - (box.top + node.y * t.k + t.y)) <= Math.max((node.r || 0) * t.k, 10) + 2;
     }
 
@@ -2574,9 +2579,143 @@
       return '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(clone);
     }
 
+    // ----- queries and state ---------------------------------------------------------
+    // What the tests (and, later, a second renderer) ask of the map. Points are in CSS pixels of the chart's box, its
+    // top-left corner at 0, 0. A box under 160 pixels either way shows the map's this.width by this.height scaled down
+    // into it and centred (resize, drawStars): boxFit is that scale and offset, 1 and 0 otherwise.
+    boxFit() {
+      const [width, height] = this.box || [0, 0], fit = width > 0 && height > 0 ? Math.min(width / this.width, height / this.height) : 1;
+      return { fit, x: width > 0 ? (width - this.width * fit) / 2 : 0, y: height > 0 ? (height - this.height * fit) / 2 : 0 };
+    }
+    // The chart's box (the container, which has no padding or border) in client coordinates: its left and top added to a
+    // point of pick or screenOf give the point on the page, at any size (under 160 pixels too, since those speak the box's
+    // pixels). Settled, it is also the map's SVG's rect; while a drag slides, that SVG reaches beyond it.
+    chartBox() { const box = this.container.getBoundingClientRect(); return { left: box.left, top: box.top, width: box.width, height: box.height }; }
+
+    // What a pointer at (x, y) would act on, as the DOM finds it: the topmost element there that takes the pointer, mapped
+    // to its object as the click handlers map it (pickOf). Passed over: what is not the chart's (the page's controls over
+    // it), and the 1-pixel guides that take the pointer but act on nothing (distance rings, sector rules, a system's
+    // links). The map's SVG or the box itself is the bare background: null. It settles nothing and forces no render: it
+    // reads the DOM as the last frame left it.
+    pick(x, y) {
+      const box = this.container.getBoundingClientRect();
+      for (const element of document.elementsFromPoint(box.left + x, box.top + y)) {
+        if (!this.container.contains(element)) continue;
+        const hit = this.pickOf(element);
+        if (hit !== undefined) return hit;
+      }
+      return null;
+    }
+    // The object an element of the chart stands for, { id, kind, tier }: null for the background, undefined for an
+    // element that acts on nothing. kind is the node's level (or name kind, 'live', 'link', 'core', 'card'); tier is
+    // the group D10 of the design tests in turn. A link's id is its id in selectedLinkId, an open pull request's its key.
+    pickOf(element) {
+      if (element === this.container || element === this.svg.node()) return null;
+      if (element.matches('.tau-distance-ring, .tau-sector-rule, .tau-system-link')) return undefined;
+      const label = element.closest('g.tau-label'), end = element.closest('.tau-link-card [data-end]'), live = element.closest('g.tau-live'), node = element.closest('.tau-node');
+      if (label) return label.__data__ ? { id: label.__data__.nodeId, kind: label.__data__.kind, tier: 'name' } : undefined;
+      // The selected link's card (it stays in the DOM with any renderer): an end opens its object; the rest of it does nothing.
+      if (end) return { id: end.getAttribute('data-node-id'), kind: 'card', tier: 'card' };
+      if (element.closest('g.tau-link-card')) return { id: null, kind: 'card', tier: 'card' };
+      if (live) return live.__data__ ? { id: live.__data__.key, kind: 'live', tier: 'live' } : undefined;
+      if (element.classList.contains('tau-link-hit')) return element.__data__ ? { id: element.__data__.id, kind: 'link', tier: 'link' } : undefined;
+      if (element.classList.contains('tau-core-hit')) return { id: this.universe.core.id, kind: 'core', tier: 'core' };
+      const d = node && node.__data__, tier = d && { constellation: 'roadmap', star: 'star', planet: 'planet', artefact: 'artefact', mathlib: 'disk' }[d.level];
+      return tier ? { id: d.id, kind: d.level, tier } : undefined;
+    }
+
+    // Where an object's mark is drawn now, { x, y, r }: its centre in the box's pixels and its radius there (a roadmap's
+    // disc once resolved, else its beacon; a layer's or planet's disc; a paper's diamond, 6 pixels to its points; a disk
+    // item's core dot; the sun's disc; an open pull request's halo), from the scene and the camera; null when it is not
+    // drawn (outside the scene's cull, or not shown at this scale).
+    screenOf(id) {
+      const u = this.universe;
+      if (!u || id == null) return null;
+      const t = this.transform, k = t.k, fit = this.boxFit(), at = (x, y, r) => ({ x: fit.x + (x * k + t.x) * fit.fit, y: fit.y + (y * k + t.y) * fit.fit, r: r * fit.fit });
+      if (u.core && id === u.core.id) return at(u.core.x, u.core.y, u.core.r * k);
+      const node = u.byId.get(id), visible = this.visible || {}, drawn = list => (list || []).includes(node);
+      if (!node) {
+        for (const star of this.layers.live.node().children) if (star.__data__ && star.__data__.key === id) return at(star.__data__.x, star.__data__.y, LIVE_HALO * this.liveGrow(k));
+        return null;
+      }
+      if (node.level === 'constellation') return drawn(visible.constellations) ? at(node.x, node.y, node.resolved ? node.r * 1.12 * k : roadmapBeaconR(node, k) * k) : null;
+      if (node.level === 'star') return drawn(visible.stars) ? at(node.x, node.y, node.r * k) : null;
+      if (node.level === 'planet') return drawn(visible.planets) ? at(node.x, node.y, node.r * k) : null;
+      if (node.level === 'artefact') return drawn(visible.artefacts) ? at(node.x, node.y, 6) : null;
+      if (node.level === 'mathlib') {
+        if (!drawn(visible.disk)) return null;
+        const scale = this.diskState === 'open' ? 1 : DISK_PEEK;  // the disk group's scale (a peek's, or while it closes)
+        return at(node.x * scale, node.y * scale, diskCoreWidth(node, this.diskGrow(k), this.activeId()) / 2);
+      }
+      return null;
+    }
+
+    // The objects Tab walks through, in its order (the DOM's: every stop has tabindex 0), with what each is called to
+    // assistive technology. As a Tab keydown does first (tabKey), a drag's wide scene is drawn for the view.
+    tabStops() {
+      this.tabKey({ key: 'Tab' });
+      const stops = [];
+      this.container.querySelectorAll('[tabindex]').forEach(element => {
+        if (element.tabIndex < 0 || (element.checkVisibility && !element.checkVisibility({ checkVisibilityCSS: true, visibilityProperty: true }))) return;
+        const hit = this.pickOf(element);
+        if (hit) stops.push({ id: hit.id, kind: hit.kind, label: element.getAttribute('aria-label') });
+      });
+      return stops;
+    }
+
+    // The text the browser shows over an object as its tooltip (its mark's own <title>), or null: only the marks that take
+    // the pointer and have one (roadmaps, layers, planets, papers, the sun's hit, open pull requests), and only while drawn.
+    tooltipOf(id) {
+      const u = this.universe;
+      if (!u || id == null) return null;
+      let mark = null;
+      if (u.core && id === u.core.id) mark = this.layers.core.select('.tau-core-hit').node();
+      else if (!u.byId.has(id)) mark = Array.from(this.layers.live.node().children).find(star => star.__data__ && star.__data__.key === id) || null;
+      else mark = Array.from(this.viewport.node().querySelectorAll('.tau-node')).find(element => element.__data__ && element.__data__.id === id) || null;
+      const title = mark && Array.from(mark.children).find(child => child.tagName.toLowerCase() === 'title');
+      return title ? title.textContent : null;
+    }
+
+    // The map's state, plain JSON: the camera, what is selected and hovered, the references, the disk, the landed counts
+    // and the open pull requests as last given, and for each star its state (liveState), how long it has been in it
+    // (age) and how long it has been shown (born, its twinkle's clock), in milliseconds.
+    captureState() {
+      const now = performance.now(), stars = {};
+      for (const star of this.layers.live.node().children) { const d = star.__data__; if (d) stars[d.key] = { state: star.__state, age: now - star.__since, born: now - star.__born }; }
+      return JSON.parse(JSON.stringify({ camera: this.captureCamera(), selectedId: this.selectedId, selectedLinkId: this.selectedLinkId, hoveredId: this.hoveredId,
+        showReferences: !!this.showReferences, diskState: this.diskState || null, landed: Object.fromEntries(this.landedCounts), live: this.liveItems, stars }));
+    }
+    // Applies a captured state at once, with no animation, and draws it. A star in the same state goes on from its age:
+    // its twinkle from its clock, and its appearance, flare or fade, which CSS runs (and the canvas reads back, starLook),
+    // from the time it entered that state.
+    restoreState(state) {
+      if (!state || !this.universe) return this;
+      this.setLanded(state.landed || {});
+      this.showReferences = !!state.showReferences;
+      if (state.diskState) this.setDisk(state.diskState, false);
+      this.selectedId = this.universe.byId.has(state.selectedId) ? state.selectedId : null;
+      this.hoveredId = state.hoveredId == null ? null : state.hoveredId; this.hoveredLinkId = null; this.selectedLinkId = state.selectedLinkId == null ? null : state.selectedLinkId;
+      this.setLive(state.live || []);
+      // The CSS animations run on the document's timeline, whose time is the frame's (it lags performance.now() while a
+      // script runs): their start is set on that clock.
+      const now = performance.now(), clock = document.timeline && Number.isFinite(document.timeline.currentTime) ? document.timeline.currentTime : now, saved = state.stars || {};
+      for (const star of this.layers.live.node().children) {
+        const d = star.__data__, was = d && saved[d.key];
+        if (!was || was.state !== star.__state || !Number.isFinite(was.age)) continue;
+        star.__since = now - was.age; star.__born = now - (Number.isFinite(was.born) ? was.born : was.age);
+        if (star.getAnimations) star.getAnimations({ subtree: true }).forEach(a => { if (a.animationName !== 'tau-live-twinkle') a.startTime = clock - was.age; });
+      }
+      this.alignTwinkles();
+      this.restoreCamera(state.camera);
+      this.settlePan(false); this.renderDue = false; this.render(); if (this.labelsDue) this.render();
+      this.paintStars();
+      return this;
+    }
+
     debugState() {
       this.settlePan(true);
       const universe = this.universe || { galaxies: [], constellations: [], stars: [], planets: [], routes: [] }, visible = this.visible || { galaxies: [], constellations: [], stars: [], planets: [], labels: [] };
+      const fit = this.boxFit();
       return {
         layout: 'universe', width: this.width, height: this.height, transform: { x: this.transform.x, y: this.transform.y, k: this.transform.k },
         selectedId: this.selectedId, hoveredId: this.hoveredId, focus: this.focus(), lastFocus: this.lastFocus, busy: this.busy, clicksSuppressed: Date.now() < this.suppressClicksUntil,
@@ -2588,7 +2727,11 @@
         galaxies: universe.galaxies.map(g => ({ id: g.id, label: g.label, fieldId: g.fieldId || null, x: g.x, y: g.y, rx: g.rx, ry: g.ry, count: g.count, headingVisible: !!g.headingVisible })),
         constellations: universe.constellations.map(c => ({ id: c.id, galaxyId: c.galaxyId, x: c.x, y: c.y, r: c.r, stars: c.starIds.length, resolved: !!c.resolved, nameVisible: !!c.nameVisible, progress: progressValue(c.progress), hasProgress: hasProgress(c), accent: accentOf(c), unmapped: !!c.unmapped })),
         stars: universe.stars.map(s => ({ id: s.id, constellationId: s.constellationId, x: s.x, y: s.y, r: s.r, room: s.room, planets: s.planetIds.length, rank: s.rank, dependencyOrderValid: s.dependencyOrderValid, progress: progressValue(s.progress), accent: accentOf(s) })),
-        routes: universe.routes.map(({ source, target, dependencies, witnesses, strong }) => ({ source, target, dependencies, witnesses, strong: !!strong }))
+        routes: universe.routes.map(({ source, target, dependencies, witnesses, strong }) => ({ source, target, dependencies, witnesses, strong: !!strong })),
+        // Each name shown, its box as placed (renderLabels), in the box's pixels (boxFit); and the disk's state.
+        labelBoxes: visible.labels.filter(l => l.shown && l.box).map(l => ({ id: l.id, nodeId: l.nodeId, kind: l.kind, lines: l.lines,
+          x: fit.x + l.box.x * fit.fit, y: fit.y + l.box.y * fit.fit, w: l.box.w * fit.fit, h: l.box.h * fit.fit, fallback: !!l.fallback })),
+        diskState: this.diskState || null
       };
     }
 
