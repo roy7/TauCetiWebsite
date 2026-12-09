@@ -222,12 +222,20 @@
     // ----- data ------------------------------------------------------------------
     setUniverse(universe, settings) {
       settings = settings || {};
+      // Progress given for another universe's objects does not carry over: the SVG renderer writes it onto the objects
+      // themselves, so a new universe starts from its own (the same universe given again keeps it).
+      if (universe !== this.universe) this.progressValues.clear();
       this.universe = universe; this.busy = false;
       this.selectedId = universe.byId.has(settings.selectedId) ? settings.selectedId : null;
       this.showReferences = !!settings.showReferences;
       this.progressVersion = (this.progressVersion || 0) + 1;
       if (universe.disk) this.diskState = this.diskState || 'closed';
+      // Landed counts given before the universe came are placed on it now (graph.js, setUniverse: drawLanded).
+      this.landedOwners = this.landedOwnerCounts();
+      // The sector rules start where this universe's guides and the disk's state put them, without a tween.
+      const guides = universe.guides;
       this.ruleTween = null;
+      this.ruleInner = guides ? (this.diskState === 'open' && universe.disk ? Math.max(guides.inner, universe.disk.outer) : guides.inner) : undefined;
       this.scene = TauGLScene.pack(universe, node => this.progressOf(node));
       if (!this.lost) this.upload();
       if (settings.camera) this.restoreCamera(settings.camera);
