@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Browser checks for the GL renderer's first step (DESIGN-V2.md, step G1a), chosen with #renderer=gl:
+"""Browser checks for the GL renderer's first step (DESIGN-V2.md, step G1), chosen with #renderer=gl:
 
 - screenshots at fixed cameras against the SVG renderer of the same page with every layer GL does not draw yet hidden
   (the overview, two sector zooms, one of them with its area highlighted, a deep zoom at zone 8-10 and scale 900, the
@@ -7,6 +7,13 @@
   the near dust alone at scale 0.75, a phone held sideways whose chart is under 160 px, the overview at a device pixel
   ratio of 1.25), with a control for every layer drawn that must fail (that layer hidden on the SVG side: dust, near
   dust, the outline, the rules, the rings, the field's stars, the tints; and the GL camera moved by 3 px);
+- step G1b: the sun and the landed clouds against the SVG's (the overview, a cloud whole and close up, the sun whole,
+  small, at its limb at scale 900, its granules at 25, with the disk open and peeking), each with a control that must
+  fail; the light of the landed clouds and of the far dust against the SVG's; the sun's pick, tooltip, hover (also when
+  the camera brings it under a pointer at rest) and click as in SVG; no frame while idle with either in view;
+- export through a hidden SVG graph (D11): the SVG renderer's file for the same state, element by element but for the
+  declared differences, well-formed, nothing left behind (nodes, listeners), the Download button's file; print:
+  beforeprint builds the graph, print shows it and hides the canvas, afterprint removes everything;
 - the outline of a wedge wider than π (a test-only universe in a GL graph of its own), every piece of it drawn;
 - the camera after the same gestures on both renderers (wheel, drag, zoom buttons, a roadmap opened, fit, a resize, an
   address change), and the same focus;
@@ -22,7 +29,7 @@
 
 Usage: validate_gl_browser.py [PAGE_URL] [--shots DIR] [--only PART] [--no-stop]   (default page: index.html beside
 atlas/, as the other suites). --shots DIR keeps each camera's svg, gl and diff images there (PNG). --only runs one part:
-screenshots, shapes, camera, fallback or session. --no-stop reports every failed check and goes on (for measuring).
+screenshots, clouds, export, shapes, camera, fallback or session. --no-stop reports every failed check and goes on (for measuring).
 Needs a WebGL2 context: headless Chromium gives one through SwiftShader (--enable-unsafe-swiftshader)."""
 import json
 import sys
@@ -56,13 +63,21 @@ LAUNCH = ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gp
 # control that must fail: it is hidden on the SVG side at a camera where it shows (or the camera is 3 px off).
 DUSTY = {'mean': 3., 'share24': .02}
 LIMITS = {'Sector zoom highlighted': {'mean': .2, 'share24': .0012}, 'Deep zoom': {'mean': .1, 'share24': .0002, 'share12': .0002},
-          'Field star': {'mean': .03, 'share8': .0004}, 'Inside an area': {'mean': .5}, 'Near dust': {'block8': .03, 'share12': .004}}
+          'Field star': {'mean': .03, 'share8': .0004}, 'Inside an area': {'mean': .5}, 'Near dust': {'block8': .03, 'share12': .004},
+          # Step G1b, from the software measurements (each about 1.3 to 2 times what was measured, each control at least
+          # 1.5 times over): the landed clouds (whose faint .8 px specks Skia draws fainter, as the dust's), the sun.
+          'Landed overview': {'mean': 1.8, 'share24': .012}, 'Landed cloud whole': {'mean': 1.5, 'share24': .02}, 'Landed cloud close': {'mean': .15, 'share24': .002},
+          'Sun whole': {'mean': .3, 'share12': .0005}, 'Sun small, its square': {'mean': 2., 'share24': .03}, 'Sun small': {'mean': 3., 'share24': .02}, 'Sun limb': {'mean': .5, 'share8': .001},
+          'Sun granules': {'mean': .6, 'share8': .001}, 'Sun with the disk': {'mean': 1.8, 'share24': .02},
+          }
 
 # Every layer of the SVG renderer that the GL renderer does not draw in this step, and the page's own controls over the
 # map (on both pages, so that the whole chart is compared).
 HIDE_SVG = """.tau-layer-disk, .tau-layer-core, .tau-layer-landed, .tau-layer-route, .tau-layer-constellation, .tau-layer-figure,
   .tau-layer-link, .tau-layer-star, .tau-layer-planet, .tau-layer-artefact, .tau-layer-live, .tau-ring-label, canvas.tau-live-canvas,
   svg.tau-above { display: none !important; }"""
+# The sun and the landed clouds are drawn by GL from step G1b on: shown on the SVG side too.
+HIDE_SVG_G1B = HIDE_SVG.replace('.tau-layer-disk, .tau-layer-core, .tau-layer-landed, ', '.tau-layer-disk, ')
 HIDE_CONTROLS = """.graph-tools, .graph-hint, .atlas-progress, #graph-empty { display: none !important; }"""
 
 
@@ -112,9 +127,9 @@ def home(page):
 
 
 # ----- screenshots -----------------------------------------------------------------------------------------------------
-def shot(page):
+def shot(page, timeout=30000):
     box = page.evaluate("() => { const b = TauExplorer.graph.chartBox(); return { x: b.left, y: b.top, width: b.width, height: b.height }; }")
-    return np.asarray(Image.open(BytesIO(page.screenshot(clip=box))).convert('RGB')).astype(np.int16)
+    return np.asarray(Image.open(BytesIO(page.screenshot(clip=box, timeout=timeout))).convert('RGB')).astype(np.int16)
 
 
 def compare(name, svg, gl, keep=True):
@@ -199,7 +214,10 @@ def screenshots(browser):
     ctx_svg, svg = open_page(browser, 'svg', viewport={'width': 1440, 'height': 900})
     ctx_gl, gl = open_page(browser, 'gl', viewport={'width': 1440, 'height': 900})
     record('Screenshots: the GL page draws with GL', drawing(gl) == 'gl', gl.evaluate("() => TauExplorer.renderer"))
-    svg.add_style_tag(content=HIDE_SVG + HIDE_CONTROLS); gl.add_style_tag(content=HIDE_CONTROLS)
+    svg.add_style_tag(content=HIDE_SVG_G1B + HIDE_CONTROLS); gl.add_style_tag(content=HIDE_CONTROLS)
+    # The landed clouds swamp these cameras' faint layers: none on either side here (they have their own, clouds).
+    for page in (svg, gl):
+        page.evaluate("() => TauExplorer.graph.setLanded({})")
     home(svg); home(gl)
     cams = svg.evaluate(CAMERAS)
     numbers['cameras'] = cams
@@ -261,7 +279,10 @@ def screenshots(browser):
     for scale, viewport, label in ((1, {'width': 568, 'height': 320}, 'Phone landscape roadmap open'), (1.25, {'width': 1440, 'height': 900}, 'Overview at pixel ratio 1.25')):
         ctx_svg, svg = open_page(browser, 'svg', viewport=viewport, device_scale_factor=scale)
         ctx_gl, gl = open_page(browser, 'gl', viewport=viewport, device_scale_factor=scale)
-        svg.add_style_tag(content=HIDE_SVG + HIDE_CONTROLS); gl.add_style_tag(content=HIDE_CONTROLS)
+        svg.add_style_tag(content=HIDE_SVG_G1B + HIDE_CONTROLS); gl.add_style_tag(content=HIDE_CONTROLS)
+        # The landed clouds swamp these cameras' faint layers: none on either side here (they have their own, clouds).
+        for page in (svg, gl):
+            page.evaluate("() => TauExplorer.graph.setLanded({})")
         home(svg); home(gl)
         if scale == 1:
             # A roadmap open beside the chart leaves it under 160 px tall (as in the query checks).
@@ -276,6 +297,297 @@ def screenshots(browser):
         result = screenshot_pair(svg, gl, label, camera)
         record(within(label), passes(result, label), result)
         ctx_svg.close(); ctx_gl.close()
+
+
+# ----- the sun and the landed clouds (step G1b) -----------------------------------------------------------------------------
+# The same comparison with the SVG renderer's sun (its core layer) and landed clouds shown too; every other layer GL does
+# not draw stays hidden. Each camera has a control with that layer hidden on the SVG side, which must fail.
+CLOUD_CAMERAS = """() => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), W = g.width, H = g.height, c = u.core;
+  const at = (x, y, k) => ({ x: W / 2 - x * k, y: H / 2 - y * k, k, width: W, height: H });
+  const o = g.overviewTransform();
+  // The roadmap with the most landed pull requests, its cloud's reach (graph.js, cloudShape), framed whole and close up.
+  const [id, count] = [...g.landedOwners].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0], node = u.byId.get(id);
+  const reach = Math.sqrt(node.r * node.r + 120 * Math.max(count, 4) / Math.PI) - node.r * .92, whole = Math.min(W, H) / (2 * (node.r + 1.6 * reach));
+  return { overview: { x: o.x, y: o.y, k: o.k, width: W, height: H }, landedId: id, landedCount: count, landedOwners: g.landedOwners.size,
+    landedWhole: at(node.x, node.y, whole), landedClose: at(node.x + node.r + .45 * reach, node.y, Math.max(12, whole * 4)),
+    sunWhole: at(c.x, c.y, Math.min(W, H) / (2 * 2.1 * c.r) * .95), sunSmall: at(c.x, c.y, 6 / c.r), sunLimb: at(c.x + c.r, c.y + .01, 900),
+    sunGranules: at(c.x - .36 * c.r, c.y + .22 * c.r, 25) }; }"""
+
+
+def sun_crop(name, svg, gl, keep=True):
+    """The comparison over the 48 px square round the sun only."""
+    place = svg.evaluate("() => TauExplorer.graph.screenOf(TauExplorer.getUniverse().core.id)")
+    x, y = int(round(place['x'])), int(round(place['y']))
+    a, b = shot(svg), shot(gl)
+    return compare(name, a[y - 24:y + 24, x - 24:x + 24], b[y - 24:y + 24, x - 24:x + 24], keep)
+
+
+def light(image, base, mask):
+    return float((image - base)[mask].mean(axis=1).sum())
+
+
+def light_ratio(svg, gl, hide_css, name):
+    """GL's light over SVG's for a layer: the pixels where either image differs by more than 2 from the SVG with that layer
+    hidden, and the light above that base there (as the near dust's measure)."""
+    with_layer, gl_image = shot(svg), shot(gl)
+    style = svg.add_style_tag(content=hide_css + ' { display: none !important; }'); settle(svg, 300)
+    base = shot(svg)
+    style.evaluate("e => e.remove()"); settle(svg, 300)
+    mask = (np.abs(with_layer - base).max(axis=2) > 2) | (np.abs(gl_image - base).max(axis=2) > 2)
+    result = {'pixels': int(mask.sum()), 'svg': round(light(with_layer, base, mask), 1), 'gl': round(light(gl_image, base, mask), 1)}
+    result['gl over svg'] = round(result['gl'] / max(1., result['svg']), 3)
+    numbers[name] = result
+    print(name, json.dumps(result), flush=True)
+    return result
+
+
+def clouds(browser):
+    ctx_svg, svg = open_page(browser, 'svg', viewport={'width': 1440, 'height': 900})
+    ctx_gl, gl = open_page(browser, 'gl', viewport={'width': 1440, 'height': 900})
+    svg.add_style_tag(content=HIDE_SVG_G1B + HIDE_CONTROLS); gl.add_style_tag(content=HIDE_CONTROLS)
+    home(svg); home(gl)
+    cams = svg.evaluate(CLOUD_CAMERAS)
+    numbers['cloud cameras'] = cams
+    owners = gl.evaluate("() => [...TauExplorer.graph.landedOwners]")
+    record('Landed: both renderers place the same counts on the same roadmaps', owners == svg.evaluate("() => [...TauExplorer.graph.landedOwners]") and len(owners) > 0, len(owners))
+    named = (('Landed overview with the sun', cams['overview']), ('Landed cloud whole', cams['landedWhole']), ('Landed cloud close', cams['landedClose']),
+             ('Sun whole', cams['sunWhole']), ('Sun small', cams['sunSmall']), ('Sun limb at scale 900', cams['sunLimb']), ('Sun granules and a spot at scale 25', cams['sunGranules']))
+    for name, camera in named:
+        result = screenshot_pair(svg, gl, name, camera)
+        record(within(name), passes(result, name), result)
+        if name == 'Sun small':
+            # The sun at 6 px: the 48 px square round it alone, as the dust round it outweighs it in the whole chart.
+            result = sun_crop('Sun small, its square', svg, gl)
+            record(within('Sun small, its square'), passes(result, 'Sun small, its square'), result)
+    # The disk opened and peeking: the sun is the same (the disk's own drawing, step G4, hidden on the SVG side).
+    for state in ('open', 'peek'):
+        for page in (svg, gl):
+            page.evaluate("s => TauExplorer.graph.setDisk(s, false)", state)
+        camera = svg.evaluate("() => { const g = TauExplorer.graph, t = g.diskTransform(); return { x: t.x, y: t.y, k: t.k, width: g.width, height: g.height }; }")
+        name = 'Sun with the disk %s' % state
+        result = screenshot_pair(svg, gl, name, camera)
+        record(within(name), passes(result, name), result)
+    for page in (svg, gl):
+        page.evaluate("() => TauExplorer.graph.setDisk('closed', false)")
+
+    def control(name, camera, hide):
+        for page in (svg, gl):
+            camera_to(page, camera)
+        style = svg.add_style_tag(content=hide + ' { display: none !important; }')
+        settle(svg, 500); settle(gl, 500)
+        result = compare('Control ' + name, shot(svg), shot(gl), keep=False)
+        style.evaluate("e => e.remove()")
+        record('Control %s fails the thresholds of its camera' % name, not passes(result, name), result)
+    control('Landed overview with the sun, the SVG landed clouds hidden', cams['overview'], '.tau-layer-landed')
+    control('Landed cloud whole, the SVG landed clouds hidden', cams['landedWhole'], '.tau-layer-landed')
+    control('Landed cloud close, the SVG landed clouds hidden', cams['landedClose'], '.tau-layer-landed')
+    control('Sun whole, the SVG sun hidden', cams['sunWhole'], '.tau-layer-core')
+    for page in (svg, gl):
+        camera_to(page, cams['sunSmall'])
+    style = svg.add_style_tag(content='.tau-layer-core { display: none !important; }'); settle(svg, 500); settle(gl, 500)
+    result = sun_crop('Control Sun small, its square, the SVG sun hidden', svg, gl, keep=False)
+    style.evaluate("e => e.remove()")
+    record('Control Sun small, its square, the SVG sun hidden fails the thresholds of its camera', not passes(result, 'Sun small, its square'), result)
+    control('Sun limb at scale 900, the SVG sun hidden', cams['sunLimb'], '.tau-layer-core')
+    control('Sun granules and a spot at scale 25, the SVG granules hidden', cams['sunGranules'], '.tau-core-granule, .tau-core-spot')
+    # Light: the landed clouds' and the far dust's, GL over SVG, where they lie.
+    for page in (svg, gl):
+        camera_to(page, cams['landedWhole'])
+    settle(svg, 500); settle(gl, 500)
+    result = light_ratio(svg, gl, '.tau-layer-landed', 'landed light, GL over SVG (cloud whole)')
+    # Software Skia draws the faint .8 px specks with less light than their area (as the dust's, program-dust.js): here GL
+    # comes out about 1.3 times the SVG's. To be measured against GPU-rasterised SVG (open).
+    record("Landed: the GL clouds' light is the software SVG's times 1.15 to 1.45", 1.15 <= result['gl over svg'] <= 1.45, result)
+    for page in (svg, gl):
+        camera_to(page, cams['overview'])
+    settle(svg, 500); settle(gl, 500)
+    result = light_ratio(svg, gl, '.tau-dust-far', 'far dust light, GL over SVG (overview)')
+    # The far dust is scaled to the GPU-rasterised SVG's light (FAR_LIGHT, program-dust.js: GL/SVG 1.15 there before);
+    # software Skia gives less light than the GPU's, so here GL still comes out about 4% over (1.20 before the scaling).
+    record("Far dust: the GL dust's light is the software SVG's times 0.97 to 1.11", .97 <= result['gl over svg'] <= 1.11, result)
+    # The sun's pick, hover and click as the SVG renderer's.
+    for page in (svg, gl):
+        home(page)
+        page.evaluate("() => TauExplorer.graph.select(null)")
+    found = {}
+    for label, page in (('svg', svg), ('gl', gl)):
+        place = page.evaluate("() => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(); return g.screenOf(u.core.id); }")
+        box = page.evaluate("() => TauExplorer.graph.chartBox()")
+        hit = page.evaluate("p => TauExplorer.graph.pick(p.x, p.y)", place)
+        edge = page.evaluate("p => [TauExplorer.graph.pick(p.x + p.r * 2.0, p.y), TauExplorer.graph.pick(p.x + p.r * 2.3, p.y)]", place)
+        tip = page.evaluate("() => TauExplorer.graph.tooltipOf(TauExplorer.getUniverse().core.id)")
+        page.mouse.move(box['left'] + place['x'], box['top'] + place['y']); settle(page, 500)
+        peek = page.evaluate("() => TauExplorer.graph.diskState")
+        page.mouse.move(box['left'] + 5, box['top'] + 5); settle(page, 500)
+        left = page.evaluate("() => TauExplorer.graph.diskState")
+        page.mouse.click(box['left'] + place['x'], box['top'] + place['y']); settle(page, 900)
+        opened = page.evaluate("() => ({ disk: TauExplorer.graph.diskState, camera: TauExplorer.graph.captureCamera() })")
+        page.mouse.move(box['left'] + 5, box['top'] + 5); settle(page, 300)
+        found[label] = {'screen': place, 'pick': hit, 'edge': edge, 'tooltip': tip, 'hover': peek, 'left': left, 'click': opened}
+    numbers['sun pointer'] = found
+    a, b = found['svg'], found['gl']
+    record('Sun: the same place on screen', all(abs(a['screen'][key] - b['screen'][key]) < 1e-6 for key in 'xyr'), [a['screen'], b['screen']])
+    record('Sun: picked at its centre and inside its hit, not past it, as in SVG', a['pick'] == b['pick'] and a['pick'] and a['pick']['tier'] == 'core' and a['edge'] == b['edge'] and a['edge'][0] and not a['edge'][1], [a, b])
+    record('Sun: the same tooltip', a['tooltip'] == b['tooltip'] and a['tooltip'], [a['tooltip'], b['tooltip']])
+    record('Sun: hover peeks at the disk and leaving closes it, as in SVG', a['hover'] == b['hover'] == 'peek' and a['left'] == b['left'] == 'closed', [a, b])
+    record('Sun: a click opens the disk and travels to it, as in SVG', a['click']['disk'] == b['click']['disk'] == 'open' and close(a['click']['camera'], b['click']['camera']), [a['click'], b['click']])
+    # The sun brought under a pointer at rest by the camera: the disk peeks as in SVG (the browser re-tests its hover).
+    resting = {}
+    for label, page in (('svg', svg), ('gl', gl)):
+        page.evaluate("() => TauExplorer.graph.setDisk('closed', false)")
+        home(page)
+        place = page.evaluate("() => TauExplorer.graph.screenOf(TauExplorer.getUniverse().core.id)")
+        box = page.evaluate("() => TauExplorer.graph.chartBox()")
+        moved = dict(cams['overview']); moved['x'] += 300
+        camera_to(page, moved); settle(page, 400)
+        page.mouse.move(box['left'] + place['x'], box['top'] + place['y']); settle(page, 400)
+        away = page.evaluate("() => TauExplorer.graph.diskState")
+        camera_to(page, cams['overview']); settle(page, 600)
+        resting[label] = [away, page.evaluate("() => TauExplorer.graph.diskState")]
+        page.mouse.move(box['left'] + 5, box['top'] + 5); settle(page, 300)
+    numbers['sun under a resting pointer'] = resting
+    record('Sun: brought under a resting pointer by the camera, the disk does as in SVG', resting['svg'] == resting['gl'] and resting['gl'][0] == 'closed', resting)
+    # Idle with the sun and the landed clouds in view: no frame (nothing there animates in the SVG renderer either).
+    for page in (svg, gl):
+        page.evaluate("() => TauExplorer.graph.setDisk('closed', false)")
+    camera_to(gl, cams['landedWhole']); settle(gl, 600)
+    before = gl.evaluate("() => TauExplorer.graph.frames"); gl.wait_for_timeout(2000)
+    after = gl.evaluate("() => ({ frames: TauExplorer.graph.frames, pending: TauExplorer.graph.renderScheduled })")
+    camera_to(gl, cams['sunWhole']); settle(gl, 600)
+    before_sun = gl.evaluate("() => TauExplorer.graph.frames"); gl.wait_for_timeout(2000)
+    after_sun = gl.evaluate("() => ({ frames: TauExplorer.graph.frames, pending: TauExplorer.graph.renderScheduled })")
+    numbers['idle frames over 2 s, landed cloud and sun'] = [after['frames'] - before, after_sun['frames'] - before_sun]
+    record('Idle with landed clouds or the sun in view: no frame over 2 s', after['frames'] == before and after_sun['frames'] == before_sun and not after['pending'] and not after_sun['pending'], numbers['idle frames over 2 s, landed cloud and sun'])
+    numbers['GL frame at the sun (software GL)'] = gl.evaluate("() => { TauExplorer.graph.render(); return TauExplorer.graph.debugState().gl; }")
+    ctx_svg.close(); ctx_gl.close()
+
+
+# ----- export and print through the SVG renderer (D11) ----------------------------------------------------------------------
+# The same state on both pages: a roadmap with landed pull requests opened (selected, framed), references shown, the disk
+# peeking. GL's file must be the SVG renderer's but for the gradients' ids (tau-graph-N, each SVG graph's own number).
+DRESS_EXPORT = """id => { TauExplorer.openItem(id); const g = TauExplorer.graph; g.setReferences(true); g.setDisk('peek', false); }"""
+LEFT = """() => { const box = document.getElementById('graph'), shell = box.parentNode;
+  return { nodes: document.querySelectorAll('*').length, twins: document.querySelectorAll('.tau-gl-twin').length, graphs: document.querySelectorAll('svg.tau-graph').length,
+    styles: document.querySelectorAll('style.tau-gl-print').length, shellChildren: shell.children.length, boxStyle: box.getAttribute('style') }; }"""
+
+
+def listener_counts(cdp, page):
+    out = {}
+    for name, expression in (('window', 'window'), ('document', 'document'), ('box', "document.getElementById('graph')"), ('shell', "document.getElementById('graph').parentNode")):
+        target = cdp.send('Runtime.evaluate', {'expression': expression})['result']['objectId']
+        out[name] = sorted(l['type'] for l in cdp.send('DOMDebugger.getEventListeners', {'objectId': target})['listeners'])
+        cdp.send('Runtime.releaseObject', {'objectId': target})
+    return out
+
+
+def normalise(text):
+    import re
+    return re.sub(r'tau-graph-\d+', 'tau-graph-N', text)
+
+
+def export_and_print(browser):
+    import re
+    import xml.etree.ElementTree as ET
+    ctx_svg, svg = open_page(browser, 'svg', viewport={'width': 1440, 'height': 900})
+    ctx_gl, gl = open_page(browser, 'gl', viewport={'width': 1440, 'height': 900}, accept_downloads=True)
+    roadmap = gl.evaluate("() => [...TauExplorer.graph.landedOwners].sort((a, b) => b[1] - a[1])[0][0]")
+    for page in (svg, gl):
+        page.mouse.move(2, 2)
+        page.evaluate(DRESS_EXPORT, roadmap)
+        settle(page, 1200)
+    camera = svg.evaluate("() => TauExplorer.graph.captureCamera()")
+    camera_to(gl, camera); settle(gl, 400)
+    record('Export: both pages in the same state', svg.evaluate("() => { const s = TauExplorer.graph.captureState(); delete s.stars; return s; }") == gl.evaluate("() => { const s = TauExplorer.graph.captureState(); delete s.stars; return s; }"))
+    cdp = ctx_gl.new_cdp_session(gl)
+    left_before, heard_before = gl.evaluate(LEFT), listener_counts(cdp, gl)
+    files = {}
+    for label, page in (('svg', svg), ('gl', gl)):
+        files[label] = page.evaluate("() => TauExplorer.graph.exportSVG()")
+    cost = gl.evaluate("() => TauExplorer.graph.debugState().gl.twinMs")
+    costs = [cost] + [gl.evaluate("() => { TauExplorer.graph.exportSVG(); return TauExplorer.graph.debugState().gl.twinMs; }") for _ in range(2)]
+    numbers['export: hidden SVG graph built, drawn, exported and destroyed (ms, software)'] = [round(c, 1) for c in costs]
+    left_after, heard_after = gl.evaluate(LEFT), listener_counts(cdp, gl)
+    a, b = files['svg'], files['gl']
+    numbers['export sizes'] = {'svg': len(a or ''), 'gl': len(b or '')}
+    record('Export: GL gives an SVG file', isinstance(b, str) and b.startswith('<?xml') and 'tau-viewport' in b, (b or '')[:200])
+    try:
+        root = ET.fromstring(b.encode('utf-8'))
+        well = root.tag.endswith('svg')
+    except ET.ParseError as error:
+        well = str(error)
+    record('Export: the GL file is well-formed XML with an svg root', well is True, well)
+    ids = sorted(set(re.findall(r'tau-graph-\d+', a))), sorted(set(re.findall(r'tau-graph-\d+', b)))
+    numbers['export ids'] = ids
+    exact = a == b
+    same = normalise(a) == normalise(b)
+    numbers['export equal'] = {'exactly': exact, 'but for the graph number in ids': same}
+    if not same:
+        # Where they first differ, for the record.
+        na, nb = normalise(a), normalise(b)
+        at = next((i for i in range(min(len(na), len(nb))) if na[i] != nb[i]), min(len(na), len(nb)))
+        numbers['export first difference'] = {'at': at, 'svg': na[max(0, at - 200):at + 200], 'gl': nb[max(0, at - 200):at + 200]}
+    # Element by element: the same elements in the same order, and where an attribute differs, which. One difference is
+    # declared: a link's hit path (tau-link-hit) is cut at each end by a clearance that reads the end roadmap's
+    # `resolved` flag, which graph.js writes onto the universe's objects only for those in its scene and leaves stale
+    # for the rest (from an earlier camera), so the page's long-lived SVG graph and a fresh one can cut a hit path
+    # whose end is out of view differently. It is unseen (a transparent stroke) and does not depend on the renderer.
+    # And a name's hit box (tau-label-hit, its width and so its x): graph.js's widthCache is keyed by font size and text
+    # but not style (inventory 7.13), so the page's graph, which measured that text earlier as another kind of name,
+    # keeps that width, while a fresh graph measures it for this one. The GL renderer has no names of its own yet to hand
+    # over (D1: measurements travel with the state); a few such boxes are allowed.
+    ea, eb = list(ET.fromstring(normalise(a).encode('utf-8')).iter()), list(ET.fromstring(normalise(b).encode('utf-8')).iter())
+    differing = []
+    for x, y in zip(ea, eb):
+        if x.tag != y.tag or (x.text or '') != (y.text or ''):
+            differing.append({'tag': x.tag, 'other': y.tag, 'class': x.get('class')})
+            continue
+        keys = sorted(k for k in set(x.attrib) | set(y.attrib) if x.get(k) != y.get(k))
+        if keys:
+            differing.append({'tag': x.tag.split('}')[-1], 'class': x.get('class'), 'attributes': keys})
+    declared = [d for d in differing if (d.get('class') == 'tau-link-hit' and d.get('attributes') == ['d']) or (d.get('class') == 'tau-label-hit' and d.get('attributes') in (['width'], ['width', 'x']))]
+    numbers['export element differences'] = {'elements': [len(ea), len(eb)], 'differing': len(differing), 'declared': declared, 'other': [d for d in differing if d not in declared][:10]}
+    record("Export: GL's file is the SVG renderer's for the same state, element by element, but for the declared differences (ids' graph number, stale link-hit cuts, up to 3 name hit boxes)",
+           len(ea) == len(eb) and len(declared) == len(differing) and sum(d.get('class') == 'tau-label-hit' for d in declared) <= 3, numbers['export element differences'])
+    record('Export: nothing left behind (no hidden graph, no nodes, no listeners)', left_before == left_after and heard_before == heard_after and left_after['twins'] == 0 and left_after['graphs'] == 0,
+           {'before': left_before, 'after': left_after, 'listeners before': heard_before, 'listeners after': heard_after})
+    # The page's Download button saves that file.
+    with gl.expect_download() as info:
+        gl.click('#export-graph')
+    saved = Path(info.value.path()).read_text(encoding='utf-8')
+    record('Export: the Download button under #renderer=gl saves the SVG file', normalise(saved) == normalise(b), {'name': info.value.suggested_filename, 'size': len(saved)})
+
+    # Print: beforeprint builds the hidden SVG graph, a print-only rule shows it and hides the canvas; afterprint removes all.
+    gl.add_style_tag(content=HIDE_CONTROLS); svg.add_style_tag(content=HIDE_CONTROLS)
+    left_before, heard_before = gl.evaluate(LEFT), listener_counts(cdp, gl)
+    gl.evaluate("() => window.dispatchEvent(new Event('beforeprint'))")
+    during = gl.evaluate(LEFT)
+    numbers['print: hidden SVG graph built and drawn (ms, software)'] = round(gl.evaluate("() => TauExplorer.graph.debugState().gl.twinMs"), 1)
+    look = "() => { const c = document.querySelector('#graph canvas.tau-graph-gl'), t = document.querySelector('.tau-gl-twin'); return { canvas: c && getComputedStyle(c).display, twin: t && getComputedStyle(t).visibility, twinBox: t && t.getBoundingClientRect().toJSON(), box: document.getElementById('graph').getBoundingClientRect().toJSON() }; }"
+    screen_look = gl.evaluate(look)
+    for page in (svg, gl):
+        page.emulate_media(media='print')
+    settle(gl, 300); settle(svg, 300)
+    print_look = gl.evaluate(look)
+    for page in (svg, gl):
+        page.emulate_media(media='screen')
+    # The printed picture: headless Chromium does not take screenshots in print media (they time out), so the print rule
+    # is applied on screen for the picture, and compared with the SVG page's chart.
+    shown = gl.add_style_tag(content='canvas.tau-graph-gl { display: none !important; } .tau-gl-twin { visibility: visible !important; }'); settle(gl, 300)
+    result = compare('Print GL page against the SVG page', shot(svg, 180000), shot(gl, 180000))
+    shown.evaluate("e => e.remove()")
+    gl.evaluate("() => window.dispatchEvent(new Event('afterprint'))")
+    settle(gl, 300)
+    left_after, heard_after = gl.evaluate(LEFT), listener_counts(cdp, gl)
+    numbers['print'] = {'during': during, 'screen': screen_look, 'print': print_look}
+    record('Print: beforeprint builds one hidden SVG graph beside the box, the size of the box', during['twins'] == 1 and during['graphs'] == 1 and during['styles'] == 1 and all(abs(screen_look['twinBox'][k] - screen_look['box'][k]) < .01 for k in ('x', 'y', 'width', 'height')), numbers['print'])
+    record('Print: on screen the canvas shows and the SVG graph is hidden', screen_look['canvas'] == 'block' and screen_look['twin'] == 'hidden', screen_look)
+    record('Print: in print the SVG graph shows and the canvas is hidden', print_look['canvas'] == 'none' and print_look['twin'] == 'visible', print_look)
+    record('Print: the printed chart is the SVG page\'s (max difference 2)', result['max'] <= 2, result)
+    record('Print: afterprint removes the graph, the style and its listeners', left_before == left_after and heard_before == heard_after and left_after['twins'] == 0 and left_after['styles'] == 0,
+           {'before': left_before, 'after': left_after})
+    record('Print: the GL renderer draws on after printing', drawing(gl) == 'gl' and gl.evaluate("() => getComputedStyle(TauExplorer.graph.canvas).display") == 'block')
+    cdp.detach()
+    ctx_svg.close(); ctx_gl.close()
 
 
 # ----- shapes the atlas's data does not have ----------------------------------------------------------------------------
@@ -394,6 +706,9 @@ DRESS = """id => { const g = TauExplorer.graph; TauExplorer.openItem(id); g.setR
 def same_state(name, before, after, roadmap):
     a, b = dict(before['state']), dict(after['state'])
     ca, cb = a.pop('camera'), b.pop('camera')
+    # The hover is left out: after a drag the pointer rests on the chart, and the SVG renderer built under it may hover
+    # what lies there (the browser tells new marks of a resting pointer), or not, as timing has it.
+    a.pop('hoveredId', None); b.pop('hoveredId', None)
     record(name + ': the camera is kept', close(ca, cb), [ca, cb])
     record(name + ': selection, references, disk, landed counts and open pull requests are kept', a == b and a['selectedId'] == roadmap and a['diskState'] == 'open' and a['showReferences'] and a['landed'] == {roadmap: 3}, [a, b])
     record(name + ': the progress given is kept', before['progress'] == 37 and after['progress'] == 37, [before['progress'], after['progress']])
@@ -549,7 +864,7 @@ with sync_playwright() as p:
     probe.close()
     numbers['context'] = info
     record('A WebGL2 context is available', bool(info), info)
-    for part, run in (('screenshots', screenshots), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors)):
+    for part, run in (('screenshots', screenshots), ('clouds', clouds), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors)):
         if only in (None, part):
             run(browser)
     browser.close()
