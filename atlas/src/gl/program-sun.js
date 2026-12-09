@@ -3,8 +3,7 @@
    disc of 2.1 radii), the disc (a gradient darkening to its rim), 90 faint granules and two spots of two discs each.
    SVG gradients blend their stops' colours and opacities apart (not premultiplied), as here; the layers are then laid
    over one another premultiplied. Edges are covered by area (context.js, discCover); while the sun is small on screen
-   each pixel is sampled 4 by 4, so that its spots, then under a pixel or two, give their share of light (its granules
-   are left out below 12 device pixels of radius, OPTIONS).
+   each pixel is sampled 4 by 4, so that its granules and spots, then under a pixel or two, give their share of light.
    Nothing about the sun changes with the disk's state or with time: it is drawn as part of each frame and asks for none. */
 (function () {
   'use strict';
@@ -24,10 +23,6 @@
   };
   // Granules #fff4cc; spots: an outer disc of 1.8 times the size, #b8621f at .35, then the size, #7a3510 at .6.
   const SPOTS = [[-.36, .22, .075], [.3, -.32, .05]];
-  // Below this radius on screen (device px) the granules (each under a pixel there, faint on a pale disc) are left out:
-  // they changed the picture by less than the limits allow, and cost 90 discs per sample of 16 per pixel. A setting so
-  // that the tests can measure the cost both ways.
-  const OPTIONS = { granulesFrom: 12 };
 
   const VERTEX = `#version 300 es
 precision highp float;
@@ -52,7 +47,6 @@ ${COVERAGE_GLSL}
 uniform float u_r;
 uniform vec4 u_granules[90];
 uniform int u_samples;
-uniform int u_granulesOn;  // 0 while the sun is too small on screen for its granules to show (draw)
 in vec2 v_local;
 out vec4 colour;
 ${ramp('corona', CORONA, ([, c, a]) => `vec4(${hex(c)}, ${a.toFixed(3)})`)}
@@ -69,7 +63,7 @@ vec4 sunAt(vec2 q, float w) {
   c = lay(c, disc(d).rgb, discCover(d / w, 1. / w));
   // Granules reach .96 radii (.9 out, .06 wide), and their antialiasing a pixel and a half past that; the spots lie inside.
   if (d < .96 + 1.5 * w) {
-    if (u_granulesOn == 1) for (int i = 0; i < 90; i++) {
+    for (int i = 0; i < 90; i++) {
       vec4 n = u_granules[i];
       float cover = discCover(length(q - n.xy) / w, n.z / w);
       if (cover > 0.) c = lay(c, ${hex('#fff4cc')}, n.w * cover);
@@ -93,7 +87,7 @@ void main() {
 }`;
 
   function create(gl) {
-    const prog = TauGL.program(gl, 'sun', VERTEX, FRAGMENT, ['a_corner'], [...CAMERA_UNIFORMS, 'u_sunHi', 'u_sunLo', 'u_r', 'u_granules', 'u_samples', 'u_granulesOn']);
+    const prog = TauGL.program(gl, 'sun', VERTEX, FRAGMENT, ['a_corner'], [...CAMERA_UNIFORMS, 'u_sunHi', 'u_sunLo', 'u_r', 'u_granules', 'u_samples']);
     const quad = gl.createVertexArray(), buffers = [];
     gl.bindVertexArray(quad); TauGL.addQuad(gl, prog, 'a_corner', buffers); gl.bindVertexArray(null);
     let sun = null;
@@ -109,8 +103,7 @@ void main() {
         gl.useProgram(prog.program); TauGL.setCamera(gl, prog, frame);
         gl.uniform2f(u.u_sunHi, TauGL.high(sun.x), TauGL.high(sun.y)); gl.uniform2f(u.u_sunLo, TauGL.low(sun.x), TauGL.low(sun.y));
         gl.uniform1f(u.u_r, sun.r); gl.uniform4fv(u.u_granules, sun.granules);
-        const radius = sun.r * frame.k * devicePx;
-        gl.uniform1i(u.u_samples, radius < 40 ? 4 : 1); gl.uniform1i(u.u_granulesOn, radius >= OPTIONS.granulesFrom ? 1 : 0);
+        gl.uniform1i(u.u_samples, sun.r * frame.k * devicePx < 40 ? 4 : 1);
         gl.bindVertexArray(quad); gl.drawArrays(gl.TRIANGLES, 0, 6); gl.bindVertexArray(null);
         return 1;
       },
@@ -119,5 +112,5 @@ void main() {
     };
   }
 
-  window.TauGLSun = { create, OPTIONS };
+  window.TauGLSun = { create };
 })();
