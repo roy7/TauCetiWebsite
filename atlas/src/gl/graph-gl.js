@@ -25,10 +25,10 @@
   const SCENE_KEYS = ['labelVisible', 'headingVisible', 'resolved', 'nameVisible', 'systemVisible', 'kindVisible', 'cardVisible', 'moonsVisible', 'moonNamesVisible', 'progress', 'progressLabel', 'unlocked'];
   const MOON_KEYS = ['x', 'y', 'r', 'planetId', 'id'], PROGRESS_KEYS = ['progress', 'progressLabel', 'unlocked'];
   const KEPT = new WeakMap();
-  // The marks' looks as drawn: the beacons' radius, the strokes' width, and the strokes' and roadmap discs' opacity, each
-  // times 1. The checks set graph.testLooks to other factors to prove that a small change of look is caught
-  // (validate_gl_browser.py, marks).
-  const LOOKS = [1, 1, 1];
+  // The marks' looks as drawn: the beacons' radius, the strokes' width, the routes' and roadmap discs' opacity, the
+  // figure lines' opacity, the layers' stars' size and the papers' size, each times 1. The checks set graph.testLooks to
+  // other factors (any left out are 1) to prove that a small change of look is caught (validate_gl_browser.py, marks).
+  const LOOKS = new Float32Array([1, 1, 1, 1, 1, 1]);
 
   class TauGraphGL {
     constructor(container, options) {
@@ -370,7 +370,7 @@
       const N = Math.hypot(ox, oy), split = v => [TauGL.high(v), TauGL.low(v)];
       const gl = this.gl, buffer = [gl.drawingBufferWidth, gl.drawingBufferHeight];
       return {
-        k: kk, scale: t.k, width, height, buffer, px: [buffer[0] / width, buffer[1] / height], looks: this.testLooks || LOOKS,
+        k: kk, scale: t.k, width, height, buffer, px: [buffer[0] / width, buffer[1] / height], looks: this.testLooks ? Float32Array.from(LOOKS, (one, i) => this.testLooks[i] === undefined ? one : this.testLooks[i]) : LOOKS,
         camHi: [TauGL.high(ox), TauGL.high(oy)], camLo: [TauGL.low(ox), TauGL.low(oy)],
         polar: { N: split(N), theta: split(Math.atan2(oy, ox)), er: N > 0 ? [ox / N, oy / N] : [1, 0], twoPi: split(Math.PI * 2), ruleInner: split(this.ruleInnerAt(now)) }
       };

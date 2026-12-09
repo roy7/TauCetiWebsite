@@ -100,7 +100,7 @@ void main() {
     const beaconReach = (b, ratio) => 4.8 * b + .55 + 1.5 / ratio;
     let mesh = null, dots = null, count = 0;
     const use = (prog, frame, state) => {
-      gl.useProgram(prog.program); TauGL.setCamera(gl, prog, frame); gl.uniform1f(prog.uniforms.u_scale, frame.scale); gl.uniform1f(prog.uniforms.u_maxPoint, maxPoint); gl.uniform3fv(prog.uniforms.u_looks, frame.looks);
+      gl.useProgram(prog.program); TauGL.setCamera(gl, prog, frame); gl.uniform1f(prog.uniforms.u_scale, frame.scale); gl.uniform1f(prog.uniforms.u_maxPoint, maxPoint); gl.uniform3fv(prog.uniforms.u_looks, frame.looks, 0, 3);
       TauGL.setState(gl, prog, state, 0);
     };
     return {

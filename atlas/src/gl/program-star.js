@@ -11,6 +11,7 @@
 precision highp float;
 ${CAMERA_GLSL}
 ${STATE_GLSL}
+uniform float u_size;     // the checks' factor (graph-gl.js, LOOKS): the radius
 in vec2 a_corner;
 in vec4 a_pos;
 in vec4 a_shape;          // radius (map units), has progress, index, its roadmap's index
@@ -23,7 +24,7 @@ flat out vec3 v_stroke;
 void main() {
   if (!shown(stateOf(a_shape.z))) { gl_Position = ${NOWHERE}; return; }
   bool lit = a_shape.y > .5;
-  float s = devicePx(), r = a_shape.x * u_k, width = lit ? 1. : 1.3;
+  float s = devicePx(), r = a_shape.x * u_k * u_size, width = lit ? 1. : 1.3;
   float reach = r + width * .5 + 1.5 / s;
   v_local = a_corner * reach; v_sizes = vec3(r, width, lit ? 0. : 2.); v_fill = a_fill.rgb; v_stroke = a_stroke.rgb;
   gl_Position = toClip(toScreen(a_pos) + v_local);
@@ -57,7 +58,7 @@ void main() {
 }`;
 
   function create(gl) {
-    const prog = TauGL.program(gl, 'stars', VERTEX, FRAGMENT, ['a_corner', 'a_pos', 'a_shape', 'a_fill', 'a_stroke'], [...CAMERA_UNIFORMS, 'u_state']);
+    const prog = TauGL.program(gl, 'stars', VERTEX, FRAGMENT, ['a_corner', 'a_pos', 'a_shape', 'a_fill', 'a_stroke'], [...CAMERA_UNIFORMS, 'u_state', 'u_size']);
     let mesh = null, count = 0;
     return {
       upload(scene) {
@@ -70,7 +71,7 @@ void main() {
       // runs: the layers of the resolved roadmaps (pass.js, runsOf); none at the overview, and no draw call.
       draw(frame, state, runs) {
         if (!mesh || !count || !runs.length) return 0;
-        gl.useProgram(prog.program); TauGL.setCamera(gl, prog, frame); TauGL.setState(gl, prog, state, 0);
+        gl.useProgram(prog.program); TauGL.setCamera(gl, prog, frame); TauGL.setState(gl, prog, state, 0); gl.uniform1f(prog.uniforms.u_size, frame.looks[4]);
         return TauGL.drawRuns(gl, prog, mesh, TauGLScene.STAR_LAYOUT, runs);
       },
       release() { if (mesh) { gl.deleteVertexArray(mesh.vao); mesh.buffers.forEach(b => gl.deleteBuffer(b)); mesh = null; count = 0; } },

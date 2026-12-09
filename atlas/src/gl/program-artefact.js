@@ -15,6 +15,7 @@ precision highp float;
 ${CAMERA_GLSL}
 ${STATE_GLSL}
 uniform float u_scale;    // the camera's own scale: u_k / u_scale is the box's fit
+uniform float u_size;     // the checks' factor (graph-gl.js, LOOKS): the diamond's size
 in vec2 a_corner;
 in vec4 a_pos;
 in vec4 a_info;           // index, filled (0-1), unlocked, its roadmap's index
@@ -24,7 +25,7 @@ flat out vec3 v_info;     // filled, unlocked, CSS px per diamond px
 flat out vec3 v_colour;
 void main() {
   if (!shown(stateOf(a_info.x))) { gl_Position = ${NOWHERE}; return; }
-  float s = devicePx(), unit = u_k / u_scale, reach = 10.5 + 1.5 / (s * unit);
+  float s = devicePx(), unit = u_k / u_scale * u_size, reach = 10.5 + 1.5 / (s * unit);
   v_local = a_corner * reach; v_info = vec3(a_info.y, a_info.z, unit); v_colour = a_colour.rgb;
   gl_Position = toClip(toScreen(a_pos) + v_local * unit);
 }`;
@@ -64,7 +65,7 @@ void main() {
 }`;
 
   function create(gl) {
-    const prog = TauGL.program(gl, 'papers', VERTEX, FRAGMENT, ['a_corner', 'a_pos', 'a_info', 'a_colour'], [...CAMERA_UNIFORMS, 'u_scale', 'u_state']);
+    const prog = TauGL.program(gl, 'papers', VERTEX, FRAGMENT, ['a_corner', 'a_pos', 'a_info', 'a_colour'], [...CAMERA_UNIFORMS, 'u_scale', 'u_state', 'u_size']);
     let mesh = null, count = 0;
     return {
       upload(scene) {
@@ -76,7 +77,7 @@ void main() {
       },
       draw(frame, state, runs) {
         if (!mesh || !count || !runs.length) return 0;
-        gl.useProgram(prog.program); TauGL.setCamera(gl, prog, frame); gl.uniform1f(prog.uniforms.u_scale, frame.scale);
+        gl.useProgram(prog.program); TauGL.setCamera(gl, prog, frame); gl.uniform1f(prog.uniforms.u_scale, frame.scale); gl.uniform1f(prog.uniforms.u_size, frame.looks[5]);
         TauGL.setState(gl, prog, state, 0);
         return TauGL.drawRuns(gl, prog, mesh, TauGLScene.ARTEFACT_LAYOUT, runs);
       },

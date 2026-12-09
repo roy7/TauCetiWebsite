@@ -17,7 +17,8 @@ ${CAMERA_GLSL}
 ${STATE_GLSL}
 uniform float u_area;     // the area highlighted (its index in universe.galaxies), or -1
 uniform float u_roadmaps; // the roadmaps' first index in the state texture
-uniform vec3 u_looks;     // the checks' factors (graph-gl.js, LOOKS): the width and the opacity here
+uniform vec3 u_looks;     // the checks' factors (graph-gl.js, LOOKS): the width and the routes' opacity here
+uniform float u_figureLook; // and the figure lines' opacity
 in vec2 a_corner;
 in vec4 a_p0;
 in vec4 a_p1;
@@ -51,7 +52,7 @@ void main() {
     along = (atEnd ? len : 0.) + out_;
   }
   v_place = vec2(along, side * halfW);
-  float alpha = a_paint.a * u_looks.z;
+  float alpha = a_paint.a * (route ? u_looks.z : u_figureLook);
   v_paint = vec4(a_paint.rgb * alpha, alpha);
   v_piece = vec4(len, width, dot(a_joins.xy, a_joins.xy) > .25 ? 0. : 1., dot(a_joins.zw, a_joins.zw) > .25 ? 0. : 1.);
   gl_Position = toClip((atEnd ? s1 : s0) + offset);
@@ -74,7 +75,7 @@ void main() {
 }`;
 
   function create(gl) {
-    const prog = TauGL.program(gl, 'strokes', VERTEX, FRAGMENT, ['a_corner', 'a_p0', 'a_p1', 'a_joins', 'a_paint', 'a_info'], [...CAMERA_UNIFORMS, 'u_state', 'u_area', 'u_roadmaps', 'u_looks']);
+    const prog = TauGL.program(gl, 'strokes', VERTEX, FRAGMENT, ['a_corner', 'a_p0', 'a_p1', 'a_joins', 'a_paint', 'a_info'], [...CAMERA_UNIFORMS, 'u_state', 'u_area', 'u_roadmaps', 'u_looks', 'u_figureLook']);
     let figures = null, scene = null, roadmapBase = 0;  // roadmapBase: the roadmaps' first index in the state texture (scene.js)
     // Each area's routes as made the first time it is highlighted at a scale that needs that level (scene.js,
     // packAreaRoutes): per area and level, its chunks and its pieces' vertex array (the pieces themselves are not kept
@@ -96,7 +97,7 @@ void main() {
     const use = (frame, state, area) => {
       const u = prog.uniforms;
       gl.useProgram(prog.program); TauGL.setCamera(gl, prog, frame); TauGL.setState(gl, prog, state, 0);
-      gl.uniform1f(u.u_area, area); gl.uniform1f(u.u_roadmaps, roadmapBase); gl.uniform3fv(u.u_looks, frame.looks);
+      gl.uniform1f(u.u_area, area); gl.uniform1f(u.u_roadmaps, roadmapBase); gl.uniform3fv(u.u_looks, frame.looks, 0, 3); gl.uniform1f(u.u_figureLook, frame.looks[3]);
     };
     return {
       // The figures' pieces (scene.strokes, packed with the universe); the routes wait for a highlight.
