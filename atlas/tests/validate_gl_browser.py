@@ -14,10 +14,14 @@
 - step G2a: the roadmaps' marks against the SVG's, each picture taken with and without the marks so that only the
   marks' own part is compared (the background's antialiasing left out): the overview (beacons), an area (beacons and
   resolved roadmaps), an area highlighted (its routes), a roadmap framed (disc, figure, layers, papers; then each kind
-  alone), scale 900 on a dashed and a solid layer's rim and on a figure's line, unmapped beacons (made so in the test's
-  own universe), papers in every look (put in the test's universe: the published map has none), pixel ratio 2, a phone
-  held sideways; each with a control that hides the SVG's layer and must fail; at every camera the per-frame pass draws
-  as many areas, roadmaps, resolved roadmaps, layers and papers as the SVG renderer;
+  alone), scale 900 on a dashed and a solid layer's rim, on a figure's line and where the most bent route bends most,
+  the roadmap just under and just over the resolve size, unmapped beacons (made so in the test's own universe), papers
+  in every look (put in the test's universe: the published map has none), pixel ratio 2, a phone held sideways; each
+  with a control that hides the SVG's layer and must fail, and GL's own look changed a little (beacons 15% larger,
+  strokes 20% wider, 20% fainter: graph-gl.js, testLooks), which must fail too; at every camera the per-frame pass
+  draws the SVG renderer's areas, roadmaps, resolved roadmaps, layers and papers, id for id, and costs under 1 ms; the
+  picture after the context is lost and comes back is the one before; the routes' pieces counted (the per-frame
+  pass's own replay in Node, with no GL: gl-pass.test.mjs);
 - export through a hidden SVG graph (D11): the SVG renderer's file for the same state, element by element but for the
   declared differences, well-formed, nothing left behind (nodes, listeners), the Download button's file; print:
   beforeprint builds the graph, print shows it and hides the canvas, afterprint removes everything;
@@ -31,8 +35,11 @@
   pull requests) and the progress given; no fallback when the context comes back in time, several times in a row;
 - the canvas on whole device pixels at pixel ratios 1, 1.25, 1.5, 1.75 and 2 and after a resize to an odd size: its box
   in device pixels is whole and its drawing buffer's size, and a pattern of one-device-pixel lines drawn into the
-  buffer comes out of the browser's screenshot unblurred (control: the alignment switched off blurs it at 1.25); at
-  1.25 the sun lands where the SVG renderer draws it (to half a device pixel), and its pick and hover follow it;
+  buffer comes out of the browser's screenshot unblurred (control: the alignment switched off blurs it at 1.25, 1.5
+  and 1.75); the sun lands where the SVG renderer draws it (to half a device pixel; control: the GL camera a pixel off)
+  at 1.25, 1.5 and 1.75 under the site bar and at 1.25 with the box a fraction of a pixel from the left too; at 1.25
+  its pick and hover follow it, the browser's count of the canvas's device pixels one more than the buffer's keeps the
+  sun on its buffer pixels, the box cannot be scrolled, and a page scroll draws a frame;
 - a device pixel ratio changed at run time (DevTools' device metrics) sizes the canvas again (where the browser fires
   no media query change for an emulated ratio, as headless Chromium does, at the next resize);
 - #renderer=gl kept in the address through navigation;
@@ -95,6 +102,8 @@ LIMITS = {'Sector zoom highlighted': {'mean': .2, 'share24': .0012}, 'Deep zoom'
           'Marks deep dashed layer': {'mean': .03, 'share24': .0002}, 'Marks deep solid layer': {'mean': .045, 'share24': .0007},
           'Marks deep figure': {'mean': .0025, 'block8': .0025}, 'Marks ratio 2 roadmap': {'mean': .07, 'share24': .0011, 'block8': .04},
           'Marks phone roadmap open': {'mean': .55, 'share24': .003},
+          'Marks deep route': {'mean': .02, 'block8': .006}, 'Marks just under the resolve size': {'mean': .1, 'share12': .0012},
+          'Marks just over the resolve size': {'mean': .12, 'share24': .0005},
           }
 
 # Every layer of the SVG renderer that the GL renderer does not draw in this step, and the page's own controls over the
@@ -111,7 +120,9 @@ HIDE_CONTROLS = """.graph-tools, .graph-hint, .atlas-progress, #graph-empty { di
 HIDE_SVG_G2A = HIDE_SVG_G1B.replace('.tau-layer-route, .tau-layer-constellation, .tau-layer-figure,\n  .tau-layer-link, .tau-layer-star, ', '.tau-layer-link, ').replace('.tau-layer-planet, .tau-layer-artefact, ', '.tau-layer-planet, ')
 MARK_LAYERS = '.tau-layer-route, .tau-layer-constellation, .tau-layer-figure, .tau-layer-star, .tau-layer-artefact'
 MARKS_GL = """arg => { const g = TauExplorer.graph, kept = g.__marks || (g.__marks = {}), [on, names] = Array.isArray(arg) ? arg : [arg, ['strokes', 'roadmaps', 'stars', 'artefacts']];
-  names.forEach(n => { const p = g.programs[n]; if (!p) return; if (!kept[n] || kept[n].p !== p) kept[n] = { p, draw: p.draw }; p.draw = on ? kept[n].draw : () => 0; });
+  names.forEach(n => { const p = g.programs[n]; if (!p) return; const ways = ['draw', 'drawFigures', 'drawRoutes'].filter(w => typeof p[w] === 'function' || (kept[n] && kept[n].p === p && kept[n][w]));
+    if (!kept[n] || kept[n].p !== p) { kept[n] = { p }; ways.forEach(w => { kept[n][w] = p[w]; }); }
+    ways.forEach(w => { p[w] = on ? kept[n][w] : () => 0; }); });
   g.render(); }"""
 
 
@@ -427,8 +438,9 @@ def pixels(browser):
         numbers['pattern ' + name + ', alignment off'] = off
         print('pattern', name, 'alignment off', json.dumps(off), flush=True)
         page.evaluate("() => { const g = TauExplorer.graph; g.alignCanvas = true; g.resize(); }"); settle(page, 300)
+        if ratio in (1.25, 1.5, 1.75):
+            record('Control: at pixel ratio %g with the alignment off the lines blur' % ratio, not sharp(off), off)
         if ratio == 1.25:
-            record('Control: at pixel ratio 1.25 with the alignment off the lines blur', not sharp(off), off)
             # After a resize to an odd size, and back.
             for size in ({'width': 1367, 'height': 771}, viewport):
                 page.set_viewport_size(size); settle(page, 600)
@@ -439,11 +451,22 @@ def pixels(browser):
                 record('Canvas at %s: on whole device pixels and unblurred' % label, placed(again['placement']) and sharp(again), again)
         ctx.close()
 
-    # At 1.25 the sun lands where the SVG renderer draws it, its pick and hover follow it. A camera that puts its centre at
-    # a fraction of a pixel, the sun about 40 px across, nothing but the sun and its neighbours drawn.
-    ctx_svg, svg = open_page(browser, 'svg', viewport={'width': 1440, 'height': 900}, device_scale_factor=1.25)
-    ctx_gl, gl = open_page(browser, 'gl', viewport={'width': 1440, 'height': 900}, device_scale_factor=1.25)
-    svg.add_style_tag(content=HIDE_SVG_G1B + HIDE_CONTROLS + SITE_BAR); gl.add_style_tag(content=HIDE_CONTROLS + SITE_BAR); gl.evaluate(MARKS_GL, False)
+    # The sun lands where the SVG renderer draws it: at 1.25 (also with the browser's count of the canvas's device pixels
+    # one more than the buffer's, its pick and hover too), 1.5 and 1.75 under the site bar, and at 1.25 with the chart's
+    # box also a fraction of a pixel from the left.
+    sun_place(browser, 1.25, {'width': 1440, 'height': 900}, SITE_BAR, '1.25', full=True)
+    sun_place(browser, 1.5, {'width': 1440, 'height': 900}, SITE_BAR, '1.5')
+    sun_place(browser, 1.75, {'width': 1301, 'height': 847}, SITE_BAR, '1.75')
+    sun_place(browser, 1.25, {'width': 1440, 'height': 900}, SITE_BAR + ' body { padding-left: .6px !important; }', '1.25, the box .6 px from the left')
+
+
+def sun_place(browser, ratio, viewport, css, label, full=False):
+    """The sun about 40 px across, its centre at a fraction of a pixel, nothing but the sun and its neighbours drawn: its
+    centroid in a device-pixel screenshot on both renderers, within half a device pixel; the GL camera a pixel off is
+    caught (the control)."""
+    ctx_svg, svg = open_page(browser, 'svg', viewport=viewport, device_scale_factor=ratio)
+    ctx_gl, gl = open_page(browser, 'gl', viewport=viewport, device_scale_factor=ratio)
+    svg.add_style_tag(content=HIDE_SVG_G1B + HIDE_CONTROLS + css); gl.add_style_tag(content=HIDE_CONTROLS + css); gl.evaluate(MARKS_GL, False)
     for page in (svg, gl):
         page.evaluate("() => TauExplorer.graph.setLanded({})")
     home(svg); home(gl)
@@ -454,8 +477,8 @@ def pixels(browser):
     where = gl.evaluate("""() => { const g = TauExplorer.graph, c = TauExplorer.getUniverse().core, s = g.screenOf(c.id), b = g.chartBox();
       return { screen: s, box: [b.left, b.top], ratio: devicePixelRatio, canvasBox: g.canvasBox }; }""")
     svg_where = svg.evaluate("() => TauExplorer.graph.screenOf(TauExplorer.getUniverse().core.id)")
-    record('Pixel ratio 1.25 under the site bar: the canvas lies off the box\'s corner (the camera must make up for it)', abs(where['canvasBox']['y']) > .1, where)
-    record('Pixel ratio 1.25: the sun\'s place on screen (screenOf) is the SVG renderer\'s', all(abs(where['screen'][key] - svg_where[key]) < 1e-6 for key in ('x', 'y', 'r')), [where, svg_where])
+    record('Pixel ratio %s under the site bar: the canvas lies off the box\'s corner (the camera must make up for it)' % label, abs(where['canvasBox']['y']) > .1 or abs(where['canvasBox']['x']) > .1, where)
+    record('Pixel ratio %s: the sun\'s place on screen (screenOf) is the SVG renderer\'s' % label, all(abs(where['screen'][key] - svg_where[key]) < 1e-6 for key in ('x', 'y', 'r')), [where, svg_where])
     r = where['ratio']
     expected = [(where['box'][0] + where['screen']['x']) * r, (where['box'][1] + where['screen']['y']) * r]
     size = int(where['screen']['r'] * 2.3 * r)
@@ -464,15 +487,38 @@ def pixels(browser):
         return sun_centroid(image, expected[0] + dx * r, expected[1], size)
     a, b = centre(svg), centre(gl)
     offset = [round(b[0] - a[0], 3), round(b[1] - a[1], 3)]
-    numbers['sun centre at 1.25, device px'] = {'expected': expected, 'svg': a, 'gl': b, 'gl - svg': offset, 'canvas offset (CSS px)': where['canvasBox']}
-    print('sun centre at 1.25', json.dumps(numbers['sun centre at 1.25, device px']), flush=True)
-    record('Pixel ratio 1.25: the GL sun is drawn where the SVG\'s is, within half a device pixel', max(map(abs, offset)) <= .5, numbers['sun centre at 1.25, device px'])
+    numbers['sun centre at %s, device px' % label] = {'expected': expected, 'svg': a, 'gl': b, 'gl - svg': offset, 'canvas offset (CSS px)': where['canvasBox']}
+    print('sun centre at', label, json.dumps(numbers['sun centre at %s, device px' % label]), flush=True)
+    record('Pixel ratio %s: the GL sun is drawn where the SVG\'s is, within half a device pixel' % label, max(map(abs, offset)) <= .5, numbers['sun centre at %s, device px' % label])
     # The control: the GL camera a CSS pixel off is caught.
     gl.evaluate("c => TauExplorer.graph.restoreCamera({ ...c, x: c.x + 1 })", camera); settle(gl, 500)
     moved = centre(gl, 1)
-    numbers['sun centre at 1.25, GL camera 1 px off'] = moved
-    record('Control: the GL camera a pixel off moves the sun by more than half a device pixel', abs(moved[0] - a[0]) > .5, [a, moved])
+    numbers['sun centre at %s, GL camera 1 px off' % label] = moved
+    record('Control at %s: the GL camera a pixel off moves the sun by more than half a device pixel' % label, abs(moved[0] - a[0]) > .5, [a, moved])
     camera_to(gl, camera); settle(gl, 500)
+    if not full:
+        ctx_svg.close(); ctx_gl.close()
+        return
+    # The browser's count of the canvas's device pixels taken (graph-gl.js, devicePixels): one more each way than the
+    # buffer's here (made up: headless Chromium counts what it was asked, and would show the larger buffer squeezed).
+    # The buffer takes it, and each buffer pixel is still one device pixel from the canvas's corner (px exactly the
+    # ratio): the sun's centroid in the buffer itself (read back) stays where it was, within a tenth of a pixel. (With
+    # the screen left at the old size, it would move by about half a pixel at the chart's middle.)
+    BUFFER_SUN = """() => { const g = TauExplorer.graph, gl = g.gl, s = g.screenOf(TauExplorer.getUniverse().core.id), r = devicePixelRatio, half = Math.ceil(s.r * 2.3 * r);
+      g.render(); const cx = (s.x - g.canvasBox.x) * r, cy = (s.y - g.canvasBox.y) * r, x0 = Math.round(cx) - half, y0 = Math.round(cy) - half, n = 2 * half;
+      const px = new Uint8Array(n * n * 4); gl.readPixels(x0, gl.drawingBufferHeight - y0 - n, n, n, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      let w = 0, sx = 0, sy = 0; for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const o = ((n - 1 - j) * n + i) * 4, v = Math.max(0, (px[o] + px[o + 1] + px[o + 2]) / 3 - 20); w += v; sx += v * (x0 + i + .5); sy += v * (y0 + j + .5); }
+      return { centre: [sx / w, sy / w], buffer: [gl.drawingBufferWidth, gl.drawingBufferHeight], px: g.frameCamera(performance.now()).px, ratio: r }; }"""
+    plain = gl.evaluate(BUFFER_SUN)
+    gl.evaluate("""() => { const g = TauExplorer.graph, c = g.canvas;
+      g.devicePixels({ devicePixelContentBoxSize: [{ inlineSize: c.width + 1, blockSize: c.height + 1 }], contentRect: { width: g.canvasBox.laid[0], height: g.canvasBox.laid[1] } }); }""")
+    counted = gl.evaluate(BUFFER_SUN)
+    moved = [round(counted['centre'][i] - plain['centre'][i], 4) for i in (0, 1)]
+    numbers['sun in the buffer at %s, the browser\'s count one device pixel more' % label] = {'plain': plain, 'counted': counted, 'moved': moved}
+    record('Pixel ratio %s, the browser\'s count one device pixel more: the buffer takes it and the frame\'s px is the ratio' % label,
+           counted['buffer'] == [plain['buffer'][0] + 1, plain['buffer'][1] + 1] and all(abs(p - counted['ratio']) < 1e-9 for p in counted['px']), [plain, counted])
+    record('Pixel ratio %s, the browser\'s count one device pixel more: the sun stays on its buffer pixels (within 0.1)' % label, max(map(abs, moved)) <= .1, moved)
+    gl.evaluate("() => { const g = TauExplorer.graph; g.counted = null; g.resize(); g.render(); }"); settle(gl, 300)
     # Pick and hover: inside the sun's hit (2.1 radii) and just outside it, as the SVG renderer's.
     s, reach = where['screen'], where['screen']['r'] * 2.1
     points = [(s['x'], s['y']), (s['x'] + reach - 1.5, s['y']), (s['x'] + reach + 1.5, s['y']), (s['x'], s['y'] - reach + 1.5), (s['x'], s['y'] - reach - 1.5)]
@@ -486,6 +532,16 @@ def pixels(browser):
     gl.mouse.move(5, 5); settle(gl, 300)
     numbers['sun hover at 1.25'] = hovers
     record('Pixel ratio 1.25: the pointer over the sun\'s hit shows the hand, just outside it does not', hovers[0]['cursor'] == 'pointer' and hovers[1]['cursor'] == 'pointer' and hovers[2]['cursor'] == '', hovers)
+    # The box cannot be scrolled by the canvas's overhang (overflow: clip; else hidden, its offsets put back each frame).
+    scroll = gl.evaluate("""() => { const g = TauExplorer.graph, b = g.container; b.scrollLeft = 5; b.scrollTop = 5; const at = [b.scrollLeft, b.scrollTop];
+      g.render(); return { overflow: getComputedStyle(b).overflow, asked: at, after: [b.scrollLeft, b.scrollTop] }; }""")
+    numbers['box scroll'] = scroll
+    record('The chart\'s box stays unscrolled (overflow clip, or its offsets put back in a frame)', scroll['after'] == [0, 0] and scroll['overflow'] in ('clip', 'hidden'), scroll)
+    # A scroll of the page asks for a frame that places the canvas again.
+    asked = gl.evaluate("""() => new Promise(done => { const g = TauExplorer.graph, before = g.frames; window.dispatchEvent(new Event('scroll'));
+      requestAnimationFrame(() => requestAnimationFrame(() => done({ before, after: g.frames }))); })""")
+    numbers['frame on a page scroll'] = asked
+    record('A page scroll draws a frame (the canvas placed again)', asked['after'] > asked['before'], asked)
     ctx_svg.close(); ctx_gl.close()
 
 
@@ -732,7 +788,27 @@ MARK_CAMERAS = """setup => { const g = TauExplorer.graph, u = TauExplorer.getUni
   // Scale 900 on a layer's rim (its rightmost point, a little below, where its dashes run) and on a figure line's middle.
   return { overview: { x: o.x, y: o.y, k: o.k, width: W, height: H }, area: frame(c.galaxyId, 44), routes: frame(setup.area, 44), roadmap: frame(c.id, 36),
     dashed: at(dashed.x + dashed.r * Math.cos(.3), dashed.y + dashed.r * Math.sin(.3), 900), solid: at(solid.x + solid.r * Math.cos(.3), solid.y + solid.r * Math.sin(.3), 900),
-    figure: at((a.x + b.x) / 2, (a.y + b.y) / 2, 900) }; }"""
+    figure: at((a.x + b.x) / 2, (a.y + b.y) / 2, 900),
+    // Either side of the resolve threshold (the roadmap 17.9 and 18.1 px in radius).
+    under: at(c.x, c.y, 17.9 / c.r), over: at(c.x, c.y, 18.1 / c.r), route: deepRoute() };
+  // The route that bends most (its largest curvature, sampled), framed at scale 900 where it bends most, with its area.
+  function deepRoute() {
+    let best = null;
+    u.routes.forEach(r => {
+      const n = String(r.path).match(/-?\\d*\\.?\\d+(?:e[-+]?\\d+)?/gi).map(Number);
+      for (let i = 0; i <= 400; i++) {
+        const t = i / 400, v = 1 - t, dx = 3 * (v * v * (n[2] - n[0]) + 2 * v * t * (n[4] - n[2]) + t * t * (n[6] - n[4])), dy = 3 * (v * v * (n[3] - n[1]) + 2 * v * t * (n[5] - n[3]) + t * t * (n[7] - n[5]));
+        const ex = 6 * (v * (n[4] - 2 * n[2] + n[0]) + t * (n[6] - 2 * n[4] + n[2])), ey = 6 * (v * (n[5] - 2 * n[3] + n[1]) + t * (n[7] - 2 * n[5] + n[3])), sp = Math.hypot(dx, dy), kappa = Math.abs(dx * ey - dy * ex) / sp ** 3;
+        if (!best || kappa > best.kappa) {
+          const w = [v * v * v, 3 * v * v * t, 3 * v * t * t, t * t * t], rough = Math.hypot(n[2] - n[0], n[3] - n[1]) + Math.hypot(n[4] - n[2], n[5] - n[3]) + Math.hypot(n[6] - n[4], n[7] - n[5]);
+          const pieces = Math.max(8, Math.min(4096, Math.ceil(rough / 4))), chord = sp / pieces;
+          best = { kappa, t, area: r.source, x: w[0] * n[0] + w[1] * n[2] + w[2] * n[4] + w[3] * n[6], y: w[0] * n[1] + w[1] * n[3] + w[2] * n[5] + w[3] * n[7],
+            length: rough, oldPieces: pieces, oldSagPx: chord * chord * kappa / 8 * 900 };
+        }
+      }
+    });
+    return { ...best, camera: at(best.x, best.y, 900) };
+  } }"""
 # The published map has no papers: four are put on the roadmap chosen, in each page's universe (the test's own), where
 # universe.js puts papers (an arc along the bottom of the roadmap's rim), and both renderers are given it again.
 PAPERS = """id => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), c = u.byId.get(id), ring = c.r * 1.16, step = Math.min(Math.PI / 9, Math.PI * .8 / 4);
@@ -741,6 +817,10 @@ PAPERS = """id => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), 
       u.artefacts.push(a); u.byId.set(a.id, a); return a.id; }); }
   g.setUniverse(u, { camera: g.captureCamera() }); }"""
 VISIBLE = "() => { const v = TauExplorer.graph.debugState().visible; return [v.galaxies, v.constellations, v.resolved, v.stars, v.artefacts]; }"
+# What each renderer drew, by id: graph.js's visible scene, and the GL pass's (visibleIds).
+VISIBLE_IDS = {'svg': """() => { const v = TauExplorer.graph.visible, id = d => d.id;
+  return { areas: v.galaxies.map(id), roadmaps: v.constellations.map(id), resolved: v.constellations.filter(d => d.resolved).map(id), stars: v.stars.map(id), artefacts: (v.artefacts || []).map(id) }; }""",
+               'gl': "() => TauExplorer.graph.visibleIds()"}
 
 
 ALL_MARKS = (MARK_LAYERS, ['strokes', 'roadmaps', 'stars', 'artefacts'])
@@ -811,7 +891,7 @@ def marks(browser):
         page.evaluate(PAPERS, setup['id'])
     record('Marks: the GL page draws with GL', drawing(gl) == 'gl', gl.evaluate("() => TauExplorer.renderer"))
 
-    def pair(name, camera, highlight=None, controls=(), kind=ALL_MARKS, focus=None):
+    def pair(name, camera, highlight=None, controls=(), kind=ALL_MARKS, focus=None, looks=()):
         for page in (svg, gl):
             page.evaluate("id => TauExplorer.graph.select(id)", highlight)
             camera_to(page, camera)
@@ -820,23 +900,38 @@ def marks(browser):
         record(name + ': both renderers have the same camera', same)
         counts = [svg.evaluate(VISIBLE), gl.evaluate(VISIBLE)]
         numbers[name + ': visible areas, roadmaps, resolved, layers, papers (SVG, GL)'] = counts
-        record(name + ': the per-frame pass draws what the SVG renderer draws (areas, roadmaps, resolved, layers, papers)', counts[0] == counts[1], counts)
+        ids = [svg.evaluate(VISIBLE_IDS['svg']), gl.evaluate(VISIBLE_IDS['gl'])]
+        differ = {key: [sorted(set(ids[0][key]) - set(ids[1][key]))[:5], sorted(set(ids[1][key]) - set(ids[0][key]))[:5]] for key in ids[0] if set(ids[0][key]) != set(ids[1][key])}
+        record(name + ': the per-frame pass draws what the SVG renderer draws, id for id (areas, roadmaps, resolved, layers, papers)', counts[0] == counts[1] and not differ, {'counts': counts, 'differ (svg only, gl only)': differ})
         points = svg.evaluate(focus) if focus else None
         result = mark_compare(name, svg, gl, kind=kind, focus=points)
         record(within(name), passes(result, name), result)
         for label, hide in controls:
             control = mark_compare('Control %s, %s' % (name, label), svg, gl, hide, keep=False, kind=kind, focus=points)
             record('Control %s, %s fails the thresholds of its camera' % (name, label), not passes(control, name), control)
+        # GL's own look changed a little (graph-gl.js, testLooks: beacon radius, stroke width, stroke opacity): caught.
+        for label, factors in looks:
+            gl.evaluate("f => { const g = TauExplorer.graph; g.testLooks = f; g.render(); }", factors)
+            control = mark_compare('Control %s, %s' % (name, label), svg, gl, None, keep=False, kind=kind, focus=points)
+            gl.evaluate("() => { const g = TauExplorer.graph; g.testLooks = null; g.render(); }")
+            record('Control %s, %s fails the thresholds of its camera' % (name, label), not passes(control, name), control)
         return result
-    pair('Marks overview', cams['overview'], None, (('the SVG beacons hidden', '.tau-beacon'),))
+    pair('Marks overview', cams['overview'], None, (('the SVG beacons hidden', '.tau-beacon'),), looks=(('GL beacons 15% larger', [1.15, 1, 1]),))
     pair('Marks area', cams['area'], None, (('the SVG roadmaps hidden', '.tau-layer-constellation'),))
-    pair('Marks routes', cams['routes'], setup['area'], (('the SVG routes hidden', '.tau-route'),))
+    pair('Marks routes', cams['routes'], setup['area'], (('the SVG routes hidden', '.tau-route'),), looks=(('GL strokes 20% wider', [1, 1.2, 1]),))
+    # The route that bends most, at scale 900 where it bends most: its pieces follow the curve (scene.js, ROUTE_SAG).
+    route = cams['route']
+    numbers['deep route: the route bending most, and the sag of 4-unit pieces there at scale 900 (before)'] = {key: route[key] for key in ('kappa', 'length', 'oldPieces', 'oldSagPx', 'area')}
+    pair('Marks deep route', route['camera'], route['area'], (('the SVG routes hidden', '.tau-route'),))
     pair('Marks roadmap', cams['roadmap'], None, (('the SVG layers hidden', '.tau-layer-star'), ('the SVG disc hidden', '.tau-constellation-disc')))
     # Each kind of mark there on its own (the others drawn in both pictures): its own light, compared.
     pair('Marks figure alone', cams['roadmap'], None, (('the SVG figure hidden', '.tau-layer-figure'),), ('.tau-layer-figure', ['strokes']))
+    # The roadmap either side of the resolve threshold: a beacon at 17.9 px, a disc with its figure and layers at 18.1.
+    pair('Marks just under the resolve size', cams['under'], None, (('the SVG roadmaps hidden', '.tau-layer-constellation'),))
+    pair('Marks just over the resolve size', cams['over'], None, (('the SVG roadmaps hidden', '.tau-layer-constellation'),))
     pair('Marks layers alone', cams['roadmap'], None, (('the SVG layers hidden', '.tau-layer-star'),), ('.tau-layer-star', ['stars']))
     pair('Marks papers alone', cams['roadmap'], None, (('the SVG papers hidden', '.tau-layer-artefact'),), ('.tau-layer-artefact', ['artefacts']))
-    pair('Marks disc alone', cams['roadmap'], None, (('the SVG roadmaps hidden', '.tau-layer-constellation'),), ('.tau-layer-constellation', ['roadmaps']))
+    pair('Marks disc alone', cams['roadmap'], None, (('the SVG roadmaps hidden', '.tau-layer-constellation'),), ('.tau-layer-constellation', ['roadmaps']), looks=(('GL discs 20% fainter', [1, 1, .8]),))
     pair('Marks deep dashed layer', cams['dashed'], None, (('the SVG layers hidden', '.tau-layer-star'),))
     pair('Marks deep solid layer', cams['solid'], None, (('the SVG layers hidden', '.tau-layer-star'),))
     pair('Marks deep figure', cams['figure'], None, (('the SVG figure hidden', '.tau-layer-figure'),))
@@ -853,10 +948,34 @@ def marks(browser):
     for page in (svg, gl):
         page.evaluate("""() => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), camera = g.captureCamera();
           u.constellations.forEach((c, i) => { if (i % 25 === 3) delete c.unmapped; }); g.setUniverse(u, { camera }); }""")
-    # A frame with the marks: what the per-frame pass costs (its own time, the texture's upload included).
+    # A frame with the marks: what the per-frame pass costs (its own time, the texture's upload included), under its
+    # budget of 1 ms (D7), with the camera moving a little each frame so that its flags change.
     for name in ('overview', 'roadmap'):
         camera_to(gl, cams[name]); settle(gl, 300)
-        numbers['GL frame and pass at the %s (software GL)' % name] = gl.evaluate("() => { const g = TauExplorer.graph; g.render(); const d = g.debugState().gl; return { frameMs: d.frameMs, passMs: d.passMs, draws: d.draws }; }")
+        cost = gl.evaluate("""c => { const g = TauExplorer.graph, out = [];
+          for (let i = 0; i < 30; i++) { g.restoreCamera({ ...c, x: c.x + (i % 7) * 13, y: c.y - (i % 5) * 11 }); g.render(); out.push(g.debugState().gl.passMs); }
+          g.restoreCamera(c); g.render(); const d = g.debugState().gl; return { frameMs: d.frameMs, passMsMax: Math.max(...out), passMsMean: out.reduce((a, b) => a + b, 0) / out.length, draws: d.draws }; }""", cams[name])
+        numbers['GL frame and pass at the %s (software GL)' % name] = cost
+        record('Marks: the per-frame pass at the %s stays under 1 ms (D7)' % name, cost['passMsMax'] < 1, cost)
+    # The routes' pieces: those made so far (the areas highlighted here) and, for every area, what packAreaRoutes makes
+    # at each level, against the 4-unit pieces made for every route at setUniverse before.
+    stats = gl.evaluate("""() => { const g = TauExplorer.graph, s = g.scene.strokes, t0 = performance.now(), levels = [0, 0, 0];
+      let bytes = 0, made = 0; s.areaRoutes.forEach((list, area) => { [0, 1, 2].forEach(i => { const l = TauGLScene.packAreaRoutes(s, area, i); levels[i] += l.data.length / 20; bytes += l.data.byteLength + l.chunks.byteLength; }); made++; });
+      const ms = performance.now() - t0, before = s.routes.reduce((t, r) => { const c = r.c, rough = Math.hypot(c[2] - c[0], c[3] - c[1]) + Math.hypot(c[4] - c[2], c[5] - c[3]) + Math.hypot(c[6] - c[4], c[7] - c[5]); return t + Math.max(8, Math.min(4096, Math.ceil(rough / 4))); }, 0);
+      return { routes: s.routes.length, areas: made, 'pieces per level, all areas (a route under each of its two areas)': levels, 'bytes, all areas': bytes, 'ms to make all areas': ms,
+        'pieces before (each route once, at setUniverse)': before, 'bytes before (Float32Array; the JS array before it about 20 boxed numbers a piece)': before * 80,
+        'made here (areas highlighted here, levels made)': g.programs.strokes.routeStats() }; }""")
+    numbers['route pieces'] = stats
+    print('route pieces', json.dumps(stats), flush=True)
+    # The context lost and given back with the marks drawn: the same picture as before.
+    camera_to(gl, cams['roadmap']); settle(gl, 400)
+    before = shot(gl)
+    gl.evaluate("() => { window.__lose = TauExplorer.graph.gl.getExtension('WEBGL_lose_context'); window.__lose.loseContext(); }"); settle(gl, 300)
+    gl.evaluate("() => window.__lose.restoreContext()"); settle(gl, 1200)
+    after = shot(gl)
+    restored = {'max': int(np.abs(before - after).max()), 'drawing': drawing(gl)}
+    numbers['marks after the context came back'] = restored
+    record('Marks: after the context is lost and comes back the picture is the same as before', restored['max'] <= 2 and restored['drawing'] == 'gl', restored)
     ctx_svg.close(); ctx_gl.close()
     # A pixel ratio of 2 (the roadmap framed), and a phone held sideways with the roadmap open (its chart under 160 px,
     # the map scaled into it: the papers and beacons with it, the non-scaling strokes not).
@@ -1031,6 +1150,8 @@ def export_and_print(browser):
     # The printed picture: headless Chromium does not take screenshots in print media (they time out), so the print rule
     # is applied on screen for the picture, and compared with the SVG page's chart.
     shown = gl.add_style_tag(content='canvas.tau-graph-gl { display: none !important; } .tau-gl-twin { visibility: visible !important; }'); settle(gl, 300)
+    states = [page.evaluate("() => { const s = TauExplorer.graph.captureState(); delete s.stars; return s; }") for page in (svg, gl)]
+    record('Print: both pages in the same state before the printed chart is compared', states[0] == states[1], states)
     result = compare('Print GL page against the SVG page', shot(svg, 180000), shot(gl, 180000))
     shown.evaluate("e => e.remove()")
     gl.evaluate("() => window.dispatchEvent(new Event('afterprint'))")

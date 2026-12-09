@@ -660,6 +660,14 @@
         gl: { frames: this.frames, draws: this.draws, frameMs: this.lastFrameMs, passMs: this.passMs === undefined ? null : this.passMs, lost: this.lost, failed: this.failed, buffer: [this.gl.drawingBufferWidth, this.gl.drawingBufferHeight], twinMs: this.twinMs === undefined ? null : this.twinMs, keepMs: this.keepMs === undefined ? null : this.keepMs }
       };
     }
+    // What the last frame's pass drew, by id, in the scene's order: areas, roadmaps, resolved roadmaps, layers, papers (as
+    // graph.js's visible scene lists them: its galaxies, constellations, those resolved, stars and artefacts).
+    visibleIds() {
+      const seen = this.visibleMarks, m = this.scene && this.scene.marks, u = this.universe;
+      if (!seen || !m) return null;
+      const id = list => i => list[i].id;
+      return { areas: seen.areas.map(i => u.galaxies[i].id), roadmaps: seen.roadmaps.map(id(m.roadmaps)), resolved: seen.resolved.map(id(m.roadmaps)), stars: seen.stars.map(id(m.stars)), artefacts: seen.artefacts.map(id(m.artefacts)) };
+    }
     progressOf(node) {
       if (!this.progressValues.has(node.id)) return node.progress;
       const value = this.progressValues.get(node.id);

@@ -1,0 +1,55 @@
+// The GL renderer's per-frame pass (atlas/src/gl/pass.js) replayed in plain Node, with no GL (DESIGN-V2.md section 3):
+//   node --test atlas/tests/gl-pass.test.mjs
+// The fixture (atlas/tests/fixtures/gl/pass.json) holds the pass's inputs as the GL scene packs them and, at six
+// cameras, what the SVG renderer's collectScene drew there; record_gl_pass_fixture.py records it from the SVG page.
+// At every camera the pass must draw the same areas, roadmaps, resolved roadmaps, layers and papers, in the same order.
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {dirname, join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import vm from 'node:vm';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const window = {};
+vm.runInNewContext(readFileSync(join(ROOT, 'atlas/src/gl/pass.js'), 'utf8'), {window});
+const {run, SHOWN, RESOLVED} = window.TauGLPass;
+const fixture = JSON.parse(readFileSync(join(ROOT, 'atlas/tests/fixtures/gl/pass.json'), 'utf8'));
+
+// The fixture's lists as the typed arrays scene.js's layoutMarks makes.
+function inputs(f) {
+  const f64 = a => Float64Array.from(a), i32 = a => Int32Array.from(a);
+  const R = f.roadmaps.ids.length, S = f.stars.ids.length, A = f.artefacts.ids.length;
+  return {
+    areas: {x: f64(f.areas.x), y: f64(f.areas.y), reach: f64(f.areas.reach), first: i32(f.areas.first), count: i32(f.areas.count)},
+    roadmaps: {x: f64(f.roadmaps.x), y: f64(f.roadmaps.y), r: f64(f.roadmaps.r), unmapped: Uint8Array.from(f.roadmaps.unmapped),
+      starFirst: i32(f.roadmaps.starFirst), starCount: i32(f.roadmaps.starCount), artFirst: i32(f.roadmaps.artFirst), artCount: i32(f.roadmaps.artCount)},
+    stars: {x: f64(f.stars.x), y: f64(f.stars.y), room: f64(f.stars.room)},
+    artefacts: {x: f64(f.artefacts.x), y: f64(f.artefacts.y)},
+    offsets: {roadmaps: 0, stars: R, artefacts: R + S}, total: R + S + A
+  };
+}
+
+const f = fixture.inputs, pass = inputs(f), flags = new Uint8Array(pass.total * 2);
+const ids = {areas: f.areas.ids, roadmaps: f.roadmaps.ids, resolved: f.roadmaps.ids, stars: f.stars.ids, artefacts: f.artefacts.ids};
+
+for (const camera of fixture.cameras) {
+  test(`the pass draws what the SVG renderer drew: ${camera.name}`, () => {
+    const {lists} = run(pass, {rect: camera.rect, k: camera.k, resolve: fixture.resolve}, flags);
+    for (const key of ['areas', 'roadmaps', 'resolved', 'stars', 'artefacts']) {
+      // (Array.from: an array of this realm; the pass runs in a context of its own.)
+      assert.deepEqual(Array.from(lists[key], i => ids[key][i]), camera[key], `${camera.name}: ${key}`);
+    }
+    // The flags say the same: each roadmap shown (and resolved), each layer and paper shown, and nothing else.
+    const shown = new Set(lists.roadmaps), resolved = new Set(lists.resolved), stars = new Set(lists.stars);
+    for (let c = 0; c < f.roadmaps.ids.length; c++) assert.equal(flags[c * 2], shown.has(c) ? SHOWN | (resolved.has(c) ? RESOLVED : 0) : 0);
+    for (let s = 0; s < f.stars.ids.length; s++) assert.equal(flags[(pass.offsets.stars + s) * 2], stars.has(s) ? SHOWN : 0);
+  });
+}
+
+test('the fixture covers the resolve threshold and deep zoom', () => {
+  const by = Object.fromEntries(fixture.cameras.map(c => [c.name, c]));
+  assert.equal(by['under the resolve threshold'].resolved.includes(fixture.subject), false);
+  assert.equal(by['over the resolve threshold'].resolved.includes(fixture.subject), true);
+  assert.ok(by['over the resolve threshold'].resolved.length > 0 && by['scale 900 on a layer'].stars.length > 0);
+});
