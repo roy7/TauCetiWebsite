@@ -91,7 +91,7 @@
       // The texture the speck passes draw into (context.js), made with the context's other resources.
       this.scratch = TauGL.scratch(gl);
       this.programs = { field: TauGLField.create(gl), polar: TauGLPolar.create(gl), sun: TauGLSun.create(gl), dust: TauGLDust.create(gl, this.scratch), landed: TauGLLanded.create(gl, this.scratch),
-        roadmaps: TauGLRoadmaps.create(gl) };
+        strokes: TauGLStrokes.create(gl), roadmaps: TauGLRoadmaps.create(gl) };
       this.table = null; this.tableKey = null; this.state = null;
       if (this.scene) this.upload();
     }
@@ -368,7 +368,7 @@
       gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       const table = this.galaxyTable();
       this.markColours();
-      const marks = this.markPass();
+      const marks = this.markPass(), activeNode = this.universe.byId.get(this.activeId()), area = activeNode && activeNode.level === 'galaxy' ? this.scene.strokes.galaxyIndex.get(activeNode.id) : undefined;
       let draws = p.field.draw(frame);
       draws += p.polar.draw(frame, 'guides', table);
       draws += p.sun.draw(frame);
@@ -378,7 +378,9 @@
       draws += p.polar.draw(frame, 'outlines', table);
       draws += p.landed.draw(frame);
       // The roadmaps' layers (graph.js's order: route, constellation, figure, then link, star, planet, artefact).
+      draws += p.strokes.draw(frame, 'routes', this.state, area === undefined ? -1 : area, area === undefined ? null : this.scene.strokes.areaRoutes.get(area));
       draws += p.roadmaps.draw(frame, this.state, marks.roadmaps);
+      draws += p.strokes.draw(frame, 'figures', this.state, -1, marks.figures);
       this.frames++; this.draws = draws; this.lastFrameMs = performance.now() - started;
       // The sun moved under a pointer at rest (a wheel, a travel): the browser tells its hit of the pointer then too, so its
       // hover is tested again at the pointer (graph.js's sun hit does not wait for the pointer to move: no pointerResting).

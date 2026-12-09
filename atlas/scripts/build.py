@@ -397,6 +397,7 @@ def build(output: Path, blueprints: Path | None = None, variant: str | None = No
         "GL_SUN": "src/gl/program-sun.js",
         "GL_DUST": "src/gl/program-dust.js",
         "GL_LANDED": "src/gl/program-landed.js",
+        "GL_STROKE": "src/gl/program-stroke.js",
         "GL_ROADMAP": "src/gl/program-roadmap.js",
         "GL_GRAPH": "src/gl/graph-gl.js",
         "CAMERA": "src/camera.js",

@@ -4,7 +4,7 @@
    Step G1 packs the background: the field (its stars, the distance rings and the sector rules), the sun, on the
    sector map each area's tint, outline and dust, and the landed pull requests' clouds (packLanded, again whenever the
    landed counts change). Step G2a packs the roadmaps' marks: their layout for the per-frame pass (layoutMarks), their
-   instances (packMarks, again whenever progress changes). */
+   instances (packMarks, again whenever progress changes) and the strokes of routes and figures (packStrokes). */
 (function () {
   'use strict';
   const { high, low } = window.TauGL;
@@ -310,15 +310,68 @@
     return { roadmaps: roadmapData, stars: starData, artefacts: artefactData, roadmapIndex };
   }
 
+  // ----- strokes of a width in px: the areas' routes and the roadmaps' figures (inventory 1.16, 1.18) -----
+  // Each straight piece is one instance: its ends (two parts each, map units), the unit tangents of the pieces before and
+  // after it (0, 0 where there is none: a butt end), its colour and opacity, and (width in CSS px, kind, owner, other
+  // owner). kind 0 a route, shown while one of its two areas (owner, other owner: indices into universe.galaxies) is
+  // highlighted; kind 1 a figure's line, shown while its roadmap (owner, a roadmap index) is resolved. Consecutive pieces
+  // of one curve meet at a mitre the vertex shader builds from both tangents, so they neither overlap nor leave a gap.
+  const STROKE_LAYOUT = [['a_p0', 4], ['a_p1', 4], ['a_joins', 4], ['a_paint', 4], ['a_info', 4]], STROKE_FLOATS = 20;
+  // A route's cubic is cut into pieces of about ROUTE_STEP map units (at most ROUTE_PIECES): at scale 900 such a piece
+  // departs from the curve by well under a pixel where a route bends most.
+  const ROUTE_STEP = 4, ROUTE_PIECES = 4096;
+  function polyline(out, points, paint, info) {
+    const n = points.length - 1, tangent = j => { const dx = points[j + 1][0] - points[j][0], dy = points[j + 1][1] - points[j][1], l = Math.hypot(dx, dy) || 1; return [dx / l, dy / l]; };
+    for (let j = 0; j < n; j++) {
+      const a = points[j], b = points[j + 1], before = j > 0 ? tangent(j - 1) : [0, 0], after = j < n - 1 ? tangent(j + 1) : [0, 0];
+      out.push(high(a[0]), high(a[1]), low(a[0]), low(a[1]), high(b[0]), high(b[1]), low(b[0]), low(b[1]), ...before, ...after, ...paint, ...info);
+    }
+  }
+  // The route's path as universe.js writes it (M start C c1 c2 end), read back as numbers.
+  const cubicOf = path => { const n = String(path).match(/-?\d*\.?\d+(?:e[-+]?\d+)?/gi); return n && n.length === 8 ? n.map(Number) : null; };
+  // Beside the pieces, where each set's pieces lie, so that a frame draws only those it can show (graph-gl.js, runs):
+  // each area's routes (a route under both its areas), as [first piece, count], and each roadmap's figure (its first
+  // piece and count, in the pass's roadmap arrays).
+  function packStrokes(universe, layout) {
+    const routes = [], figures = [], galaxyIndex = new Map((universe.galaxies || []).map((g, i) => [g.id, i])), areaRoutes = new Map();
+    const pieces = list => list.length / STROKE_FLOATS, p = layout.pass.roadmaps;
+    p.figFirst = new Int32Array(layout.roadmaps.length); p.figCount = new Int32Array(layout.roadmaps.length);
+    const route = rgb('#6f8496'), figure = rgb('#4f5f6d');
+    (universe.routes || []).forEach(r => {
+      const c = cubicOf(r.path), a = galaxyIndex.get(r.source), b = galaxyIndex.get(r.target);
+      if (!c || a === undefined || b === undefined) return;
+      const [x0, y0, x1, y1, x2, y2, x3, y3] = c, rough = Math.hypot(x1 - x0, y1 - y0) + Math.hypot(x2 - x1, y2 - y1) + Math.hypot(x3 - x2, y3 - y2);
+      const n = Math.max(8, Math.min(ROUTE_PIECES, Math.ceil(rough / ROUTE_STEP))), points = [];
+      for (let j = 0; j <= n; j++) {
+        const t = j / n, u = 1 - t, w0 = u * u * u, w1 = 3 * u * u * t, w2 = 3 * u * t * t, w3 = t * t * t;
+        points.push([w0 * x0 + w1 * x1 + w2 * x2 + w3 * x3, w0 * y0 + w1 * y1 + w2 * y2 + w3 * y3]);
+      }
+      const first = pieces(routes);
+      polyline(routes, points, [...route, .6], [.7 + Math.min(1, Math.log1p(r.dependencies) * .18), 0, a, b]);
+      [a, b].forEach(area => (areaRoutes.get(area) || areaRoutes.set(area, []).get(area)).push([first, pieces(routes) - first]));
+    });
+    // A figure's lines, roadmap by roadmap in the order of the marks (graph.js, renderConstellations).
+    layout.roadmaps.forEach((c, i) => {
+      p.figFirst[i] = pieces(figures);
+      (c.figure || []).forEach(segment => {
+        const a = universe.byId.get(segment.source), b = universe.byId.get(segment.target);
+        if (!a || !b) return;
+        polyline(figures, [[a.x, a.y], [b.x, b.y]], [...figure, segment.real ? .32 : .14], [segment.real ? .8 : .6, 1, i, 0]);
+      });
+      p.figCount[i] = pieces(figures) - p.figFirst[i];
+    });
+    return { routes: new Float32Array(routes), figures: new Float32Array(figures), galaxyIndex, areaRoutes };
+  }
+
   function pack(universe, progressOf) {
     const polar = packPolar(universe), marks = layoutMarks(universe);
     return {
       universe, field: packField(universe.bounds), polar, dust: packDust(polar.galaxies), sun: packSun(universe.core),
       galaxies: polar.galaxies, galaxyTable: (active, activeNode) => galaxyTable(polar.galaxies, progressOf, active, activeNode),
-      marks
+      marks, strokes: packStrokes(universe, marks)
     };
   }
 
   window.TauGLScene = { pack, packLanded, packMarks, progressValue, progressColor, rgb, colours: { ACCENT, TINT, BACKGROUND: '#0b1016' }, FIELD_LAYOUT, POLAR_LAYOUT, DUST_LAYOUT, LANDED_LAYOUT,
-    ROADMAP_LAYOUT, STAR_LAYOUT, ARTEFACT_LAYOUT };
+    ROADMAP_LAYOUT, STAR_LAYOUT, ARTEFACT_LAYOUT, STROKE_LAYOUT, STROKE_FLOATS };
 })();
