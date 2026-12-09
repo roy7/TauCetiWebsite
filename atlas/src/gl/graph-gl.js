@@ -203,8 +203,13 @@
       box.addEventListener('pointermove', this.onPointerMove, { passive: true });
       box.addEventListener('pointerleave', this.onPointerLeave, { passive: true });
       // A scroll of the page or of any box round the chart, or of the visual viewport (a pinch-zoomed page), can move the
-      // box off whole device pixels without a resize: a frame then places the canvas again (render).
-      this.onScroll = () => { if (this.placedAt) this.scheduleRender(); };
+      // box off whole device pixels without a resize: a frame then places the canvas again (render). Only a scroll that
+      // moved the box does (any other, of a list or a panel elsewhere on the page, leaves the map idle).
+      this.onScroll = () => {
+        if (!this.placedAt || this.renderScheduled) return;
+        const rect = this.container.getBoundingClientRect(), [left, top, ratio] = this.placedAt;
+        if (rect.left !== left || rect.top !== top || (window.devicePixelRatio || 1) !== ratio) this.scheduleRender();
+      };
       const viewport = window.visualViewport;
       window.addEventListener('scroll', this.onScroll, { passive: true, capture: true });
       if (viewport) { viewport.addEventListener('scroll', this.onScroll, { passive: true }); viewport.addEventListener('resize', this.onScroll, { passive: true }); }

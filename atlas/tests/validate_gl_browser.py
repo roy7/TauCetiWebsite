@@ -545,11 +545,22 @@ def sun_place(browser, ratio, viewport, css, label, full=False, against='svg'):
       g.render(); return { overflow: getComputedStyle(b).overflow, asked: at, after: [b.scrollLeft, b.scrollTop] }; }""")
     numbers['box scroll'] = scroll
     record('The chart\'s box stays unscrolled (overflow clip, or its offsets put back in a frame)', scroll['after'] == [0, 0] and scroll['overflow'] in ('clip', 'hidden'), scroll)
-    # A scroll of the page asks for a frame that places the canvas again.
-    asked = gl.evaluate("""() => new Promise(done => { const g = TauExplorer.graph, before = g.frames; window.dispatchEvent(new Event('scroll'));
-      requestAnimationFrame(() => requestAnimationFrame(() => done({ before, after: g.frames }))); })""")
+    # A scroll that moves the box (here: the box shifted 3 px, then a scroll event) asks for a frame that places the
+    # canvas again; a scroll of anything else on the page (a list scrolled in its own box) draws none.
+    settle(gl, 300)
+    asked = gl.evaluate("""() => new Promise(done => { const g = TauExplorer.graph, b = g.container, before = g.frames; b.style.translate = '0 3px';
+      window.dispatchEvent(new Event('scroll'));
+      requestAnimationFrame(() => requestAnimationFrame(() => { const after = g.frames; b.style.translate = ''; g.render(); done({ before, after }); })); })""")
     numbers['frame on a page scroll'] = asked
     record('A page scroll draws a frame (the canvas placed again)', asked['after'] > asked['before'], asked)
+    settle(gl, 300)
+    idle = gl.evaluate("""() => new Promise(done => { const g = TauExplorer.graph, list = document.createElement('div'), before = g.frames;
+      list.style.cssText = 'position: fixed; left: 0; top: 0; width: 80px; height: 60px; overflow: auto; z-index: 5';
+      list.innerHTML = '<div style="height: 600px">rows</div>'; document.body.appendChild(list);
+      requestAnimationFrame(() => { list.scrollTop = 200; setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(() => {
+        const after = g.frames, scrolled = list.scrollTop; list.remove(); done({ before, after, scrolled }); })), 100); }); })""")
+    numbers['frames on a scroll elsewhere on the page'] = idle
+    record('A scroll of something else on the page draws no frame (the map stays idle)', idle['scrolled'] == 200 and idle['after'] == idle['before'], idle)
     ctx_svg.close(); ctx_gl.close()
 
 
