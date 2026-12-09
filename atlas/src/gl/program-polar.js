@@ -123,8 +123,11 @@ void main() {
     if (v_kind.x == 2) cover = edgeCover(inside * s);
     else {
       // The outline is drawn in four pieces whose bounds overlap at the corners: each pixel is drawn by the piece of
-      // the boundary nearest it (the smallest inside distance), so none is drawn twice.
-      int nearest = i0 <= i1 && i0 <= i2 && i0 <= i3 ? 0 : i1 <= i2 && i1 <= i3 ? 1 : i2 <= i3 ? 2 : 3;
+      // the boundary nearest it (the smallest inside distance), so none is drawn twice. Of the two rays, that is the
+      // one whose distance makes the angular one: the nearer for a wedge up to π wide, the farther for a wider one
+      // (where a pixel near one ray can lie far on the outer side of the other ray's line).
+      int ray = (v_a.z > .5 ? i2 >= i3 : i2 <= i3) ? 2 : 3;
+      int nearest = i0 <= i1 && i0 <= angular ? 0 : i1 <= angular ? 1 : ray;
       if (nearest != v_kind.y) discard;
       cover = strokeCover(inside * s, s);
     }
