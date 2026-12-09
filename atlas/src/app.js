@@ -267,13 +267,17 @@ function makeGraph(){
 }
 let graph=makeGraph();
 // The SVG renderer in the same box, handed the GL one's state (camera, selection, references, disk, landed counts, open
-// pull requests and their clocks) and the progress it was given, with no reload.
+// pull requests and their clocks) and the progress it was given, with no reload. A swap that can wait (forced colours;
+// a choice in the page, later) waits for the end of a gesture under way (DESIGN-V2.md D1); a lost context cannot.
 function fallBack(reason){
  if(!window.TauGraphGL||!(graph instanceof TauGraphGL))return;
- const old=graph,state=old.captureState(),focus=old.lastFocus,progressValues=old.progressValues;
+ const old=graph;
+ if(reason!=='context lost'&&old.gesturing()){old.zoom.on('end.swap',()=>{old.zoom.on('end.swap',null);setTimeout(()=>{if(graph===old)fallBack(reason);});});return;}
+ const state=old.captureState(),focus=old.lastFocus,progressValues=old.progressValues;
  rendererNote=reason;old.destroy();
  graph=new TauGraph($('graph'),graphOptions);graph.lastFocus=focus;
- if(!universe)return;
+ // Before the first universe only the landed counts and open pull requests given so far are kept: the universe brings the rest.
+ if(!universe){if(Object.keys(state.landed).length)graph.setLanded(state.landed);if(state.live.length)graph.setLive(state.live);return;}
  graph.setUniverse(universe,{selectedId:state.selectedId,showReferences:state.showReferences,camera:state.camera});
  if(progressValues&&progressValues.size)graph.setProgress(progressValues);
  graph.restoreState(state);

@@ -138,13 +138,17 @@
       };
     }
 
-    // The renderer cannot go on (a context lost for good, forced colours): the page is told, once, and builds the SVG
-    // renderer in its place (app.js). Until then this one stays as it is.
+    // The renderer cannot go on (a context lost for good, forced colours): the page is told, once for each reason (a lost
+    // context after forced colours, whose swap may be waiting for a gesture's end), and builds the SVG renderer in its
+    // place (app.js). Until then this one stays as it is.
     fail(reason) {
-      if (this.failed || this.destroyed) return;
+      if (this.destroyed || this.failed === reason || (this.failed && reason !== 'context lost')) return;
       this.failed = reason;
       if (this.options.onFail) this.options.onFail(reason);
     }
+
+    // A camera gesture under way (d3-zoom keeps it on the box until its end event): a drag, a wheel's run, a pinch, a travel.
+    gesturing() { return !!this.container.__zooming; }
 
     // ----- size ------------------------------------------------------------------
     // The chart's size, as the SVG renderer takes it (graph.js, resize): at least 160 by 160 (a smaller box shows the map
