@@ -563,8 +563,12 @@ def clouds(browser):
         camera_to(page, cams['landedWhole'])
     settle(svg, 500); settle(gl, 500)
     result = light_ratio(svg, gl, '.tau-layer-landed', 'landed light, GL over SVG (cloud whole)')
-    # Software Skia draws the faint .8 px specks with less light than their area (as the dust's, program-dust.js): here GL
-    # comes out about 1.3 times the SVG's. To be measured against GPU-rasterised SVG (open).
+    # GL's specks carry their area's light; Skia's do not, and by how much depends on the path's size on screen (it picks
+    # its rasteriser by the path's points and bounds): measured on isolated round dots, a path of 1,444 dots across the
+    # chart gives .89-.93 of the area at 1.2-2.3 px, paths of 36 dots 130 px across give .62-.82, and dots of 1 px or
+    # less 1.5-1.7 times the area. Each cloud is one path per brightness, so its light against GL's follows its size on
+    # screen and the specks' growth: about 1.3 here, 1.2 at the area's zoom, 1.0-1.07 at the overview (where the faint
+    # sub-pixel specks are the brighter ones) and 1.02-1.04 close up. The same on a GPU. A declared difference.
     record("Landed: the GL clouds' light is the software SVG's times 1.15 to 1.45", 1.15 <= result['gl over svg'] <= 1.45, result)
     for page in (svg, gl):
         camera_to(page, cams['overview'])
