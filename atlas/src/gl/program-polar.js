@@ -28,7 +28,6 @@ precision highp float;
 ${CAMERA_GLSL}
 ${POLAR_GLSL}
 uniform highp sampler2D u_galaxies;
-uniform int u_galaxyCount;
 uniform vec3 u_accent;
 uniform vec3 u_tint;
 in vec4 a_pos;
@@ -147,7 +146,7 @@ void main() {
 }`;
 
   function create(gl) {
-    const uniforms = [...CAMERA_UNIFORMS, 'u_N', 'u_theta', 'u_er', 'u_twoPi', 'u_ruleInner', 'u_one', 'u_galaxies', 'u_galaxyCount', 'u_accent', 'u_tint'];
+    const uniforms = [...CAMERA_UNIFORMS, 'u_N', 'u_theta', 'u_er', 'u_twoPi', 'u_ruleInner', 'u_one', 'u_galaxies', 'u_accent', 'u_tint'];
     const prog = TauGL.program(gl, 'polar', VERTEX, FRAGMENT, TauGLScene.POLAR_LAYOUT.map(([name]) => name), uniforms);
     const accent = TauGLScene.rgb(TauGLScene.colours.ACCENT), tint = TauGLScene.rgb(TauGLScene.colours.TINT);
     let mesh = null, ranges = null;

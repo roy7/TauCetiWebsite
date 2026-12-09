@@ -47,7 +47,7 @@
     }
     graph.zoomHost.interrupt().on('.zoom', null); delete container.__zooming; delete container.__zoom;
     delete container.createSVGPoint; delete container.getScreenCTM;
-    graph.hostStyles.forEach(([name, value, priority]) => value ? container.style.setProperty(name, value, priority) : container.style.removeProperty(name));
+    (graph.hostStyles || []).forEach(([name, value, priority]) => value ? container.style.setProperty(name, value, priority) : container.style.removeProperty(name));
   }
 
   // The camera's methods, installed on TauGraphGL.prototype (graph-gl.js). Each is graph.js's, line for line.

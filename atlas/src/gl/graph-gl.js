@@ -36,6 +36,10 @@
       this.liveItems = []; this.liveClocks = new Map(); this.landedCounts = new Map(); this.progressValues = new Map();
       this.frames = 0; this.draws = 0; this.lastFrameMs = 0; this.lost = false; this.failed = null;
       this.loop = new TauGL.FrameLoop(() => this.render());
+      // Whatever fails from here on, the box is left as it was and the context let go, for the SVG renderer.
+      try { this.build(container, canvas); } catch (error) { this.destroy(); throw error; }
+    }
+    build(container, canvas) {
       // Compiled before anything is attached, for the same reason.
       this.buildPrograms();
 
@@ -87,6 +91,7 @@
     listen() {
       const canvas = this.canvas, listen = (query, handler, on) => query && (query.addEventListener ? query[on ? 'addEventListener' : 'removeEventListener']('change', handler) : query[on ? 'addListener' : 'removeListener'](handler));
       this.onLost = event => {
+        if (this.destroyed) return;
         event.preventDefault();  // asks the browser to give the context back when it can
         this.lost = true; this.loop.stop();
         clearTimeout(this.lostTimer);
@@ -206,10 +211,15 @@
     // dust far and near, and outline (graph.js, drawField, drawGalaxies). Each mark's look follows the scale uniform.
     render() {
       this.loop.drawn();
-      if (!this.universe || !this.scene || this.destroyed || this.lost) return;
-      const started = performance.now(), gl = this.gl, frame = this.frameCamera(started), p = this.programs;
-      gl.viewport(0, 0, frame.buffer[0], frame.buffer[1]);
+      if (this.destroyed || this.lost) return;
+      const gl = this.gl;
+      // A buffer with no pixels (a box with no size) draws nothing; before a universe comes the map is the page's
+      // background, not the canvas's black.
+      if (!(gl.drawingBufferWidth > 0 && gl.drawingBufferHeight > 0)) return;
+      gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
       gl.clearColor(BACKGROUND[0], BACKGROUND[1], BACKGROUND[2], 1); gl.clear(gl.COLOR_BUFFER_BIT);
+      if (!this.universe || !this.scene) return;
+      const started = performance.now(), frame = this.frameCamera(started), p = this.programs;
       // Premultiplied colours, painter's order (D8).
       gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       const table = this.galaxyTable();
@@ -406,7 +416,7 @@
         selectedId: this.selectedId, hoveredId: this.hoveredId, focus: this.focus(), lastFocus: this.lastFocus, busy: this.busy, clicksSuppressed: Date.now() < this.suppressClicksUntil,
         counts: { galaxies: universe.galaxies.length, constellations: universe.constellations.length, stars: universe.stars.length, planets: universe.planets.length, routes: universe.routes.length, strongRoutes: universe.routes.filter(r => r.strong).length },
         visible: { galaxies: 0, constellations: 0, resolved: 0, stars: 0, planets: 0, artefacts: 0, labels: 0 },
-        artefacts: (universe.artefacts || []).map(a => ({ id: a.id, constellationId: a.constellationId, x: a.x, y: a.y, progress: TauGLScene.progressValue(this.progressOf(a)), unlocked: !!a.unlocked })),
+        artefacts: (universe.artefacts || []).map(a => ({ id: a.id, constellationId: a.constellationId, x: a.x, y: a.y, progress: TauGLScene.progressValue(this.progressOf(a)), unlocked: this.unlockedOf(a) })),
         rendered: 0,
         fields: (universe.fields || []).map(f => ({ id: f.id, label: f.label, galaxyIds: f.galaxyIds, labelVisible: false })),
         galaxies: universe.galaxies.map(g => ({ id: g.id, label: g.label, fieldId: g.fieldId || null, x: g.x, y: g.y, rx: g.rx, ry: g.ry, count: g.count, headingVisible: false })),
@@ -425,23 +435,34 @@
       const value = this.progressValues.get(node.id);
       return value && typeof value === 'object' ? value.progress : value;
     }
+    // A paper's unlocked flag as given with its progress ({ progress, progressLabel, unlocked }), else its own.
+    unlockedOf(node) {
+      const value = this.progressValues.get(node.id);
+      return !!(value && typeof value === 'object' && 'unlocked' in value ? value.unlocked : node.unlocked);
+    }
 
     // The SVG export comes from the SVG renderer mounted for it (D11), a later step: nothing yet.
     exportSVG() { return null; }
 
+    // Also undoes a constructor that failed part-way: each step is undone only if it was made.
     destroy() {
       if (this.destroyed) return;
       this.destroyed = true; this.loop.stop();
       clearTimeout(this.focusTimer); clearTimeout(this.lostTimer); clearTimeout(this.diskTimer);
-      if (this.observer) this.observer.disconnect(); else window.removeEventListener('resize', this.resize);
-      this.unlisten();
-      TauGLCamera.unbindZoom(this);
-      if (!this.gl.isContextLost()) {
-        Object.values(this.programs).forEach(p => p.destroy());
-        if (this.table) this.gl.deleteTexture(this.table);
+      if (this.observer) this.observer.disconnect(); else if (this.resize) window.removeEventListener('resize', this.resize);
+      if (this.unlisten) this.unlisten();
+      if (this.zoomHost) TauGLCamera.unbindZoom(this);
+      const gl = this.gl;
+      if (!gl.isContextLost()) {
+        if (this.programs) Object.values(this.programs).forEach(p => p.destroy());
+        if (this.table) gl.deleteTexture(this.table);
+        // The browser keeps only so many contexts: this one is given back now rather than when it is collected. Its
+        // loss event finds no listener (unlisten) and the renderer destroyed.
+        const lose = gl.getExtension('WEBGL_lose_context');
+        if (lose) lose.loseContext();
       }
       this.table = null; this.scene = null;
-      this.canvas.remove(); this.scale.remove();
+      this.canvas.remove(); if (this.scale) this.scale.remove();
       if (this.containerPosition !== undefined) this.container.style.position = this.containerPosition;
     }
 
