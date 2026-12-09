@@ -2584,23 +2584,29 @@
     // top-left corner at 0, 0. A box under 160 pixels either way shows the map's this.width by this.height scaled down
     // into it and centred (resize, drawStars): boxFit is that scale and offset, 1 and 0 otherwise.
     boxFit() {
-      const [width, height] = this.box || [0, 0], fit = width > 0 && height > 0 ? Math.min(width / this.width, height / this.height) : 1;
-      return { fit, x: width > 0 ? (width - this.width * fit) / 2 : 0, y: height > 0 ? (height - this.height * fit) / 2 : 0 };
+      const [width, height] = this.box || [0, 0];
+      if (!(width > 0 && height > 0)) return { fit: 1, x: 0, y: 0 };
+      const fit = Math.min(width / this.width, height / this.height);
+      return { fit, x: (width - this.width * fit) / 2, y: (height - this.height * fit) / 2 };
     }
     // The chart's box (the container, which has no padding or border) in client coordinates: its left and top added to a
     // point of pick or screenOf give the point on the page, at any size (under 160 pixels too, since those speak the box's
     // pixels). Settled, it is also the map's SVG's rect; while a drag slides, that SVG reaches beyond it.
     chartBox() { const box = this.container.getBoundingClientRect(); return { left: box.left, top: box.top, width: box.width, height: box.height }; }
 
-    // What a pointer at (x, y) would act on, as the DOM finds it: the topmost element there that takes the pointer, mapped
-    // to its object as the click handlers map it (pickOf). Passed over: what is not the chart's (the page's controls over
-    // it), and the 1-pixel guides that take the pointer but act on nothing (distance rings, sector rules, a system's
-    // links). The map's SVG or the box itself is the bare background: null. It settles nothing and forces no render: it
-    // reads the DOM as the last frame left it.
+    // What a pointer at (x, y) would act on in the chart, as the DOM finds it: the topmost element there that takes the
+    // pointer, mapped to its object as the click handlers map it (pickOf). A point under something not the chart's (the
+    // page's controls over it) acts on nothing in the chart: null. Passed over: the 1-pixel guides that take the pointer
+    // but act on nothing (distance rings, sector rules, a system's links), and an open pull request's star faded to
+    // nothing (a merged one after its flare, a closed one after its fade; inventory 7.10). A merged star's hit grows with
+    // its flare's scale, as the DOM has it: SVG-only behaviour, which a comparison with another renderer tolerates. The
+    // map's SVG or the box itself is the bare background: null. The point must lie inside the browser's viewport, where
+    // elementsFromPoint finds anything (outside it, null). It settles nothing and forces no render: it reads the DOM as the
+    // last frame left it.
     pick(x, y) {
       const box = this.container.getBoundingClientRect();
       for (const element of document.elementsFromPoint(box.left + x, box.top + y)) {
-        if (!this.container.contains(element)) continue;
+        if (!this.container.contains(element)) return null;
         const hit = this.pickOf(element);
         if (hit !== undefined) return hit;
       }
@@ -2616,42 +2622,53 @@
       if (label) return label.__data__ ? { id: label.__data__.nodeId, kind: label.__data__.kind, tier: 'name' } : undefined;
       // The selected link's card (it stays in the DOM with any renderer): an end opens its object; the rest of it does nothing.
       if (end) return { id: end.getAttribute('data-node-id'), kind: 'card', tier: 'card' };
-      if (element.closest('g.tau-link-card')) return { id: null, kind: 'card', tier: 'card' };
-      if (live) return live.__data__ ? { id: live.__data__.key, kind: 'live', tier: 'live' } : undefined;
+      if (element.closest('.tau-link-card')) return { id: null, kind: 'card', tier: 'card' };
+      if (live) return live.__data__ && !this.liveFaded(live) ? { id: live.__data__.key, kind: 'live', tier: 'live' } : undefined;
       if (element.classList.contains('tau-link-hit')) return element.__data__ ? { id: element.__data__.id, kind: 'link', tier: 'link' } : undefined;
       if (element.classList.contains('tau-core-hit')) return { id: this.universe.core.id, kind: 'core', tier: 'core' };
       const d = node && node.__data__, tier = d && { constellation: 'roadmap', star: 'star', planet: 'planet', artefact: 'artefact', mathlib: 'disk' }[d.level];
       return tier ? { id: d.id, kind: d.level, tier } : undefined;
     }
 
+    // Whether an open pull request's star shows nothing now (starLook: its opacity, or its group's, at 0).
+    liveFaded(star) { const look = this.starLook(star, performance.now(), !!(this.reducedMotion && this.reducedMotion.matches), {}); return look.opacity <= 0 || look.group <= 0; }
+    liveStar(key) { for (const star of this.layers.live.node().children) if (star.__data__ && star.__data__.key === key) return star; return null; }
+
     // Where an object's mark is drawn now, { x, y, r }: its centre in the box's pixels and its radius there (a roadmap's
     // disc once resolved, else its beacon; a layer's or planet's disc; a paper's diamond, 6 pixels to its points; a disk
     // item's core dot; the sun's disc; an open pull request's halo), from the scene and the camera; null when it is not
-    // drawn (outside the scene's cull, or not shown at this scale).
+    // drawn (outside the scene's cull, or not shown at this scale; a star outside the box by drawStars' reach, or faded to
+    // nothing). A disk item is placed at the disk's present scale, read from its group as the transition writes it.
     screenOf(id) {
       const u = this.universe;
       if (!u || id == null) return null;
       const t = this.transform, k = t.k, fit = this.boxFit(), at = (x, y, r) => ({ x: fit.x + (x * k + t.x) * fit.fit, y: fit.y + (y * k + t.y) * fit.fit, r: r * fit.fit });
-      if (u.core && id === u.core.id) return at(u.core.x, u.core.y, u.core.r * k);
+      if (u.core && id === u.core.id) {
+        const c = u.core, rect = this.cullRect(), reach = c.r * 2.1;  // the corona
+        return c.x + reach > rect.x && c.x - reach < rect.x + rect.w && c.y + reach > rect.y && c.y - reach < rect.y + rect.h ? at(c.x, c.y, c.r * k) : null;
+      }
       const node = u.byId.get(id), visible = this.visible || {}, drawn = list => (list || []).includes(node);
       if (!node) {
-        for (const star of this.layers.live.node().children) if (star.__data__ && star.__data__.key === id) return at(star.__data__.x, star.__data__.y, LIVE_HALO * this.liveGrow(k));
-        return null;
+        const star = this.liveStar(id);
+        if (!star || this.liveFaded(star)) return null;
+        const d = star.__data__, grow = this.liveGrow(k), place = at(d.x, d.y, LIVE_HALO * grow), [width, height] = this.box || [0, 0], reach = LIVE_HALO * grow * 2.3 * fit.fit + 2;
+        return place.x + reach < 0 || place.y + reach < 0 || place.x - reach > width || place.y - reach > height ? null : place;
       }
       if (node.level === 'constellation') return drawn(visible.constellations) ? at(node.x, node.y, node.resolved ? node.r * 1.12 * k : roadmapBeaconR(node, k) * k) : null;
       if (node.level === 'star') return drawn(visible.stars) ? at(node.x, node.y, node.r * k) : null;
       if (node.level === 'planet') return drawn(visible.planets) ? at(node.x, node.y, node.r * k) : null;
       if (node.level === 'artefact') return drawn(visible.artefacts) ? at(node.x, node.y, 6) : null;
       if (node.level === 'mathlib') {
-        if (!drawn(visible.disk)) return null;
-        const scale = this.diskState === 'open' ? 1 : DISK_PEEK;  // the disk group's scale (a peek's, or while it closes)
+        if (!drawn(visible.disk) || !this.diskGroup || (this.diskState === 'closed' && !this.diskAnimating)) return null;
+        const written = /scale\(([-\d.e]+)/.exec(this.diskGroup.attr('transform') || ''), scale = written ? +written[1] : this.diskState === 'open' ? 1 : DISK_PEEK;
         return at(node.x * scale, node.y * scale, diskCoreWidth(node, this.diskGrow(k), this.activeId()) / 2);
       }
       return null;
     }
 
     // The objects Tab walks through, in its order (the DOM's: every stop has tabindex 0), with what each is called to
-    // assistive technology. As a Tab keydown does first (tabKey), a drag's wide scene is drawn for the view.
+    // assistive technology. It first settles a pan exactly as a Tab keydown does (tabKey: a drag's wide scene is drawn for
+    // the view), a deliberate side effect, so that the answer is the order a Tab would walk.
     tabStops() {
       this.tabKey({ key: 'Tab' });
       const stops = [];
@@ -2664,13 +2681,14 @@
     }
 
     // The text the browser shows over an object as its tooltip (its mark's own <title>), or null: only the marks that take
-    // the pointer and have one (roadmaps, layers, planets, papers, the sun's hit, open pull requests), and only while drawn.
+    // the pointer and have one (roadmaps, layers, planets, papers, the sun's hit, open pull requests not faded to nothing),
+    // and only while drawn.
     tooltipOf(id) {
       const u = this.universe;
       if (!u || id == null) return null;
       let mark = null;
       if (u.core && id === u.core.id) mark = this.layers.core.select('.tau-core-hit').node();
-      else if (!u.byId.has(id)) mark = Array.from(this.layers.live.node().children).find(star => star.__data__ && star.__data__.key === id) || null;
+      else if (!u.byId.has(id)) { mark = this.liveStar(id); if (mark && this.liveFaded(mark)) mark = null; }
       else mark = Array.from(this.viewport.node().querySelectorAll('.tau-node')).find(element => element.__data__ && element.__data__.id === id) || null;
       const title = mark && Array.from(mark.children).find(child => child.tagName.toLowerCase() === 'title');
       return title ? title.textContent : null;
@@ -2694,7 +2712,11 @@
       this.showReferences = !!state.showReferences;
       if (state.diskState) this.setDisk(state.diskState, false);
       this.selectedId = this.universe.byId.has(state.selectedId) ? state.selectedId : null;
-      this.hoveredId = state.hoveredId == null ? null : state.hoveredId; this.hoveredLinkId = null; this.selectedLinkId = state.selectedLinkId == null ? null : state.selectedLinkId;
+      // A link's id is its edge's place in its list (renderLinks); an id this universe does not have is dropped.
+      const lists = { star: u => u.starEdges, roadmap: u => u.constellationEdges, related: u => u.relatedEdges, paper: u => u.artefactEdges };
+      const link = /^(\w+):(\d+)$/.exec(state.selectedLinkId || ''), edges = link && lists[link[1]] && lists[link[1]](this.universe);
+      this.hoveredId = this.universe.byId.has(state.hoveredId) ? state.hoveredId : null; this.hoveredLinkId = null;
+      this.selectedLinkId = edges && +link[2] < edges.length ? state.selectedLinkId : null;
       this.setLive(state.live || []);
       // The CSS animations run on the document's timeline, whose time is the frame's (it lags performance.now() while a
       // script runs): their start is set on that clock.
