@@ -139,7 +139,13 @@
       this.onTouchEnd = event => { if (event.touches && event.touches.length) return; if (this.gestureTouches >= 2) this.suppressClicksUntil = Date.now() + 700; this.gestureTouches = 0; };
       this.onBeforePrint = () => this.printStart(); this.onAfterPrint = () => this.printEnd();
       window.addEventListener('beforeprint', this.onBeforePrint); window.addEventListener('afterprint', this.onAfterPrint);
-      this.onPointerMove = event => { this.pointer = [event.clientX, event.clientY]; this.pointerIn = true; this.hoverTransform = this.transform; this.hoverSun(event); };
+      // A touch is no hover (the SVG's mouseenter does not follow a finger's drag); a pen's is, as a mouse's.
+      this.onPointerMove = event => {
+        this.pointer = [event.clientX, event.clientY];
+        if (event.pointerType === 'touch') { this.pointerIn = false; return; }
+        this.pointerIn = true; this.hoverTransform = this.transform; this.pointerBox = this.container.getBoundingClientRect();
+        this.hoverSun(event);
+      };
       this.onPointerLeave = () => { this.pointerIn = false; this.hoverSun(null); };
       box.addEventListener('touchstart', this.onTouchStart, { passive: true, capture: true });
       box.addEventListener('touchend', this.onTouchEnd, { passive: true, capture: true });
@@ -262,9 +268,12 @@
       this.frames++; this.draws = draws; this.lastFrameMs = performance.now() - started;
       // The sun moved under a pointer at rest (a wheel, a travel): the browser tells its hit of the pointer then too, so its
       // hover is tested again at the pointer (graph.js's sun hit does not wait for the pointer to move: no pointerResting).
+      // The geometry first, with the box where the pointer last moved over it; the page's layout is read only when the
+      // answer would change.
       if (this.pointerIn && this.pointer && this.hoverTransform !== this.transform) {
         this.hoverTransform = this.transform;
-        this.hoverSun({ clientX: this.pointer[0], clientY: this.pointer[1], target: document.elementFromPoint(this.pointer[0], this.pointer[1]) });
+        const box = this.pointerBox, over = !!box && this.sunUnder(this.pointer[0] - box.left, this.pointer[1] - box.top);
+        if (over !== !!this.overSun) this.hoverSun({ clientX: this.pointer[0], clientY: this.pointer[1], target: document.elementFromPoint(this.pointer[0], this.pointer[1]) });
       }
       // The sector rules' inner end follows the disk while it opens or closes (setDisk): a frame each until it is there.
       if (this.ruleTween && started < this.ruleTween.start + this.ruleTween.duration) this.loop.request();
