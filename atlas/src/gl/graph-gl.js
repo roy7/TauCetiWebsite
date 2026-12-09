@@ -1,9 +1,9 @@
 /* TauGraphGL: the map drawn with WebGL2 (DESIGN-V2.md), behind the same surface as TauGraph (D1), chosen with
    #renderer=gl in the address (app.js). Step G1: the context, its size and its loss, frames on demand, the camera and
    its gestures, the background (the field, the sector map's guides and areas, their dust), the sun (which opens the
-   disk on hover and click) and the landed clouds. Everything else on
+   disk on hover and click), the landed clouds, and export and print through the SVG renderer (D11). Everything else on
    the surface exists and keeps its state, so that the page runs: the marks, names, links and the disk come in later
-   steps, and until then pick() finds only the sun, tabStops() is empty and exportSVG() gives null.
+   steps, and until then pick() finds only the sun and tabStops() is empty.
 
    The renderer never writes onto the universe's objects (D1): its own records (progress, the stars' clocks) are kept
    here, so that an SVG graph built beside it, or after it, shares the universe safely. */
@@ -137,6 +137,8 @@
       this.gestureTouches = 0; this.suppressClicksUntil = 0; this.pointer = null; this.pointerAtTravel = null;
       this.onTouchStart = event => { this.gestureTouches = Math.max(this.gestureTouches, event.touches.length); if (event.touches.length >= 2) this.suppressClicksUntil = Infinity; };
       this.onTouchEnd = event => { if (event.touches && event.touches.length) return; if (this.gestureTouches >= 2) this.suppressClicksUntil = Date.now() + 700; this.gestureTouches = 0; };
+      this.onBeforePrint = () => this.printStart(); this.onAfterPrint = () => this.printEnd();
+      window.addEventListener('beforeprint', this.onBeforePrint); window.addEventListener('afterprint', this.onAfterPrint);
       this.onPointerMove = event => { this.pointer = [event.clientX, event.clientY]; this.pointerIn = true; this.hoverTransform = this.transform; this.hoverSun(event); };
       this.onPointerLeave = () => { this.pointerIn = false; this.hoverSun(null); };
       box.addEventListener('touchstart', this.onTouchStart, { passive: true, capture: true });
@@ -149,6 +151,7 @@
         canvas.removeEventListener('click', this.onClick);
         box.removeEventListener('touchstart', this.onTouchStart, { capture: true }); box.removeEventListener('touchend', this.onTouchEnd, { capture: true });
         box.removeEventListener('touchcancel', this.onTouchEnd, { capture: true }); box.removeEventListener('pointermove', this.onPointerMove); box.removeEventListener('pointerleave', this.onPointerLeave);
+        window.removeEventListener('beforeprint', this.onBeforePrint); window.removeEventListener('afterprint', this.onAfterPrint);
         listen(this.forcedColours, this.forcedChanged, false); if (this.unwatchRatio) this.unwatchRatio();
       };
     }
@@ -494,7 +497,7 @@
         routes: universe.routes.map(({ source, target, dependencies, witnesses, strong }) => ({ source, target, dependencies, witnesses, strong: !!strong })),
         labelBoxes: [],
         diskState: this.diskState || null,
-        gl: { frames: this.frames, draws: this.draws, frameMs: this.lastFrameMs, lost: this.lost, failed: this.failed, buffer: [this.gl.drawingBufferWidth, this.gl.drawingBufferHeight] }
+        gl: { frames: this.frames, draws: this.draws, frameMs: this.lastFrameMs, lost: this.lost, failed: this.failed, buffer: [this.gl.drawingBufferWidth, this.gl.drawingBufferHeight], twinMs: this.twinMs === undefined ? null : this.twinMs }
       };
     }
     progressOf(node) {
@@ -508,8 +511,68 @@
       return !!(value && typeof value === 'object' && 'unlocked' in value ? value.unlocked : node.unlocked);
     }
 
-    // The SVG export comes from the SVG renderer mounted for it (D11), a later step: nothing yet.
-    exportSVG() { return null; }
+    // ----- export and print through the SVG renderer (D11) -----------------------------------------------------------
+    // A TauGraph in a hidden box beside this one's, of its size and at its place (its code reads computed styles, measures
+    // text and reads the page's controls over the map), handed this renderer's state and progress as a renderer switch
+    // hands them (app.js, fallBack), and drawn at once until its names are settled. It shares the universe: this
+    // renderer keeps nothing on the universe's objects (D1). { graph, box, destroy() }, or null with no universe.
+    svgTwin() {
+      const host = this.container.parentNode, mine = this.container;
+      if (!host || !this.universe || !window.TauGraph) return null;
+      const box = document.createElement('div');
+      box.className = 'tau-gl-twin'; box.setAttribute('aria-hidden', 'true');
+      // Placed as the box is: as a share of the containing block when they share it (#graph in .graph-shell), so that a
+      // print layout sizes both alike; else in pixels.
+      const own = mine.getBoundingClientRect(), outer = host.getBoundingClientRect(), style = window.getComputedStyle(host);
+      if (mine.offsetParent === host) {
+        const left = outer.left + parseFloat(style.borderLeftWidth), top = outer.top + parseFloat(style.borderTopWidth);
+        const width = outer.width - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth), height = outer.height - parseFloat(style.borderTopWidth) - parseFloat(style.borderBottomWidth);
+        const share = (value, whole) => (whole > 0 ? value / whole * 100 : 0) + '%';
+        Object.assign(box.style, { left: share(own.left - left, width), top: share(own.top - top, height), width: share(own.width, width), height: share(own.height, height) });
+      }
+      else Object.assign(box.style, { left: mine.offsetLeft + 'px', top: mine.offsetTop + 'px', width: own.width + 'px', height: own.height + 'px' });
+      // Hidden, not undisplayed, so that it has a size; before the box in the page, so that the box (positioned) lies over
+      // it and takes the pointer.
+      Object.assign(box.style, { position: 'absolute', visibility: 'hidden', pointerEvents: 'none' });
+      host.insertBefore(box, mine);
+      let graph = null;
+      try {
+        graph = new TauGraph(box, {});
+        const state = this.captureState();
+        graph.setUniverse(this.universe, { selectedId: state.selectedId, showReferences: state.showReferences, camera: state.camera });
+        if (this.progressValues.size) graph.setProgress(this.progressValues);
+        graph.restoreState(state);
+        // Names measured for the first time move others: drawn again until none is (graph.js does it in later frames).
+        for (let i = 0; i < 8 && graph.labelsDue; i++) graph.render();
+      } catch (error) { if (graph) graph.destroy(); box.remove(); throw error; }
+      return { graph, box, destroy: () => { graph.destroy(); box.remove(); } };
+    }
+    // The file the SVG renderer would give for this state (graph.js, exportSVG), from a hidden SVG graph made for it and
+    // destroyed at once. twinMs: what that took, in ms.
+    exportSVG() {
+      const started = performance.now(), twin = this.svgTwin();
+      if (!twin) return null;
+      // The file takes each element's computed look: the box is shown while it is written (in this one task, so never on
+      // screen), or every element would be written as hidden.
+      try { twin.box.style.visibility = 'visible'; return twin.graph.exportSVG(); } finally { twin.destroy(); this.twinMs = performance.now() - started; }
+    }
+    // Print (beforeprint, afterprint): the same hidden SVG graph, made at once, with what its own print step writes
+    // (graph.js, beforePrint); a print-only style shows it and hides the canvas. Both go when printing ends.
+    printStart() {
+      if (this.destroyed || this.printTwin) return;
+      const started = performance.now(), twin = this.svgTwin();
+      if (!twin) return;
+      twin.graph.beforePrint();
+      const style = document.createElement('style');
+      style.className = 'tau-gl-print';
+      style.textContent = '@media print { canvas.tau-graph-gl { display: none !important; } .tau-gl-twin { visibility: visible !important; } }';
+      document.head.appendChild(style);
+      this.printTwin = twin; this.printStyle = style; this.twinMs = performance.now() - started;
+    }
+    printEnd() {
+      if (this.printTwin) { this.printTwin.destroy(); this.printTwin = null; }
+      if (this.printStyle) { this.printStyle.remove(); this.printStyle = null; }
+    }
 
     // Also undoes a constructor that failed part-way: each step is undone only if it was made.
     destroy() {
@@ -518,6 +581,7 @@
       clearTimeout(this.focusTimer); clearTimeout(this.lostTimer); clearTimeout(this.diskTimer);
       if (this.observer) this.observer.disconnect(); else if (this.resize) window.removeEventListener('resize', this.resize);
       if (this.unlisten) this.unlisten();
+      this.printEnd();
       if (this.zoomHost) TauGLCamera.unbindZoom(this);
       const gl = this.gl;
       if (!gl.isContextLost()) {
