@@ -49,11 +49,13 @@
       this.buildPrograms();
 
       if (window.getComputedStyle(container).position === 'static') { this.containerPosition = container.style.position; container.style.position = 'relative'; }
-      // The canvas is the map: its role and name are the SVG map's. It always fills the box; under 160 pixels either way
-      // the map is drawn scaled down into it (frameCamera), as the SVG's viewBox does.
+      // The canvas, on whole device pixels, may reach past the box by a few device pixels (sizeCanvas): the box clips it.
+      if (window.getComputedStyle(container).overflow === 'visible') { this.containerOverflow = container.style.overflow; container.style.overflow = 'hidden'; }
+      // The canvas is the map: its role and name are the SVG map's. It covers the box, on whole device pixels (sizeCanvas);
+      // under 160 pixels either way the map is drawn scaled down into it (frameCamera), as the SVG's viewBox does.
       canvas.className = 'tau-graph-gl';
       canvas.setAttribute('role', 'group'); canvas.setAttribute('aria-label', LABEL);
-      Object.assign(canvas.style, { display: 'block', width: '100%', height: '100%', touchAction: 'none' });
+      Object.assign(canvas.style, { display: 'block', position: 'relative', left: '0px', top: '0px', width: '100%', height: '100%', touchAction: 'none' });
       container.appendChild(canvas);
       // d3 reads a pointer on a box under 160 pixels in the map's units through an SVG's conversion (graph.js, resize):
       // an empty, unseen SVG of the map's size lends it.
@@ -65,10 +67,20 @@
       TauGLCamera.bindZoom(this);
       this.listen();
       this.width = 800; this.height = 600;
+      this.alignCanvas = this.options.alignCanvas !== false;
       this.resize = () => this.fitBox();
       this.resize();
-      if (window.ResizeObserver) { this.observer = new ResizeObserver(this.resize); this.observer.observe(container); }
-      else window.addEventListener('resize', this.resize);
+      if (window.ResizeObserver) {
+        this.observer = new ResizeObserver(this.resize); this.observer.observe(container);
+        // The canvas's size in device pixels as the browser lays it out, where it can tell it (sizeCanvas). A browser
+        // without this box type refuses it, and the size worked out from the box's position stands alone.
+        this.onDevicePixels = entries => this.devicePixels(entries[entries.length - 1]);
+        try { this.pixelObserver = new ResizeObserver(this.onDevicePixels); this.pixelObserver.observe(canvas, { box: 'device-pixel-content-box' }); }
+        catch (error) { if (this.pixelObserver) this.pixelObserver.disconnect(); this.pixelObserver = null; }
+      }
+      // A box that moves without changing its size (the page's layout above it) takes the canvas off whole device pixels,
+      // and no observer tells: the window's resize places it again, as every frame does (render).
+      window.addEventListener('resize', this.resize);
     }
 
     // ----- the context and its resources ----------------------------------------
@@ -202,7 +214,7 @@
       if (fits) { delete container.createSVGPoint; delete container.getScreenCTM; }
       else { container.createSVGPoint = () => scale.createSVGPoint(); container.getScreenCTM = () => scale.getScreenCTM(); }
       this.zoom.extent([[0, 0], [this.width, this.height]]);
-      const sized = this.sizeCanvas();
+      const sized = this.sizeCanvas(box);
       if (this.awaitingFit && box.width > 0 && box.height > 0) { this.awaitingFit = false; this.fitAll(false); this.render(); return; }
       const aspectBefore = previousWidth / previousHeight, aspectAfter = this.width / this.height;
       if (this.universe && Math.abs(aspectAfter / aspectBefore - 1) > .25 && this.options.onAspectChange) this.options.onAspectChange({ width: previousWidth, height: previousHeight });
@@ -212,16 +224,73 @@
     // The box's size in CSS pixels: the chart's, except under 160 pixels, where the map (this.width by this.height) is
     // shown scaled into the smaller box. With no box (hidden), the chart's.
     viewSize() { const [width, height] = this.box || [0, 0]; return width > 0 && height > 0 ? [width, height] : [this.width, this.height]; }
-    // The drawing buffer for the box's size and the device pixel ratio; true if it changed (and so was cleared). It stays
-    // within the largest texture too, which the speck passes' texture must hold it in (context.js, scratch).
-    sizeCanvas() {
-      const gl = this.gl, ratio = window.devicePixelRatio || 1, [w, h] = this.viewSize();
+    // The canvas's place in the box and its drawing buffer, for the box's size and position and the device pixel ratio;
+    // true if the buffer changed (and so was cleared). It stays within the largest texture too, which the speck passes'
+    // texture must hold it in (context.js, scratch).
+    // The canvas lies on whole device pixels, one buffer pixel to each: otherwise, at a fractional ratio (1.25: a box at
+    // 137 CSS px starts at 171.25 device px), the browser resamples the whole canvas and every mark blurs. Layout keeps
+    // lengths in 64ths of a pixel, of a CSS pixel where the ratio is emulated (DevTools) and of a device pixel where the
+    // browser zooms for it: so the canvas's edges are put on device pixels that are also 64ths of a CSS pixel (at 1.25
+    // every fifth device pixel, at 1.5 every third, at 1 and 2 every one), out from the box's edges to the nearest such
+    // pixel, and the box clips what lies outside it. frameCamera moves the camera with the canvas: every map point stays
+    // where it lies in the box. The browser's own count of the canvas's device pixels (devicePixels), where it gives a
+    // plausible one, is taken for the buffer when it differs. Where the buffer must be smaller than the ratio asks (the
+    // size limit) or with no box, the canvas fills the box as an image.
+    // rect: the box's getBoundingClientRect() (fitBox), read again if not given.
+    sizeCanvas(rect) {
+      const gl = this.gl, ratio = window.devicePixelRatio || 1, [w, h] = this.viewSize(), style = this.canvas.style;
       const limit = Math.min(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) || 4096, gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096);
-      const scale = Math.min(ratio, limit / w, limit / h);
-      const width = Math.max(1, Math.round(w * scale)), height = Math.max(1, Math.round(h * scale));
+      const fits = this.box && this.box[0] > 0 && this.box[1] > 0;
+      // The step between device pixels that are 64ths of a CSS pixel (none within 16 for a ratio such as 1.1111...: then
+      // every device pixel, right where the browser zooms for the ratio).
+      let step = 1;
+      while (step <= 16 && Math.abs(step / ratio * 64 - Math.round(step / ratio * 64)) > 1e-6) step++;
+      if (step > 16) step = 1;
+      let width, height, place;
+      if (this.alignCanvas && fits && Math.max(w, h) * ratio + 2 * step <= limit) {
+        rect = rect || this.container.getBoundingClientRect();
+        // The box's content corner (CSS pixels, as layout placed it), and the stepped device pixels round the box.
+        const left = rect.left + this.container.clientLeft, top = rect.top + this.container.clientTop;
+        const down = v => Math.floor(v / step + 1e-6) * step, up = v => Math.ceil(v / step - 1e-6) * step;
+        const x0 = down(left * ratio), y0 = down(top * ratio), x1 = up((left + w) * ratio), y1 = up((top + h) * ratio);
+        width = Math.max(1, x1 - x0); height = Math.max(1, y1 - y0);
+        const x = x0 / ratio - left, y = y0 / ratio - top;
+        // CSS lengths a 256th of a device pixel further from 0, so that layout, which may cut a length's last fraction of
+        // a 64th off, lands on the mark and not a 64th short of it (the offsets are never above 0).
+        const css = (v, sign) => v + sign / (256 * ratio) + 'px';
+        place = { left: css(x, -1), top: css(y, -1), width: css(width / ratio, 1), height: css(height / ratio, 1) };
+        this.canvasBox = { x, y, width: width / ratio, height: height / ratio }; this.placedAt = [rect.left, rect.top, ratio];
+      } else {
+        const scale = Math.min(ratio, limit / w, limit / h);
+        width = Math.max(1, Math.round(w * scale)); height = Math.max(1, Math.round(h * scale));
+        place = { left: '0px', top: '0px', width: '100%', height: '100%' };
+        this.canvasBox = { x: 0, y: 0, width: w, height: h }; this.placedAt = null;
+      }
+      const key = [place.left, place.top, place.width, place.height].join(' ');
+      if (key !== this.placed) { Object.assign(style, place); this.placed = key; }
+      // The browser counted another size for this very placement, by a pixel at most (an emulated ratio counts CSS
+      // pixels: not taken): its count is the size the canvas is shown at.
+      else if (place.width !== '100%' && this.counted && this.counted.key === key) {
+        const [cw, ch] = this.counted.size;
+        if (Math.abs(cw - width) <= 1 && Math.abs(ch - height) <= 1) { width = cw; height = ch; }
+      }
       if (this.canvas.width === width && this.canvas.height === height) return false;
       this.canvas.width = width; this.canvas.height = height;
       return true;
+    }
+    // The canvas's size in device pixels as the browser lays it out (a ResizeObserver's device-pixel-content-box): kept
+    // for the placement it was counted for, and the canvas placed again when it differs from the buffer (a new ratio, a
+    // move of the box, or the browser's count against sizeCanvas's). A count made for an earlier placement (its CSS size
+    // is not the canvas's now) is left for the one that follows.
+    devicePixels(entry) {
+      const size = entry && entry.devicePixelContentBoxSize && entry.devicePixelContentBoxSize[0];
+      if (!size || this.destroyed) return;
+      const box = this.canvasBox, rect = entry.contentRect;
+      if (!box || Math.abs(rect.width - box.width) > .02 || Math.abs(rect.height - box.height) > .02) return;
+      const before = this.counted;
+      this.counted = { key: this.placed, size: [size.inlineSize, size.blockSize] };
+      if (before && before.key === this.placed && before.size[0] === size.inlineSize && before.size[1] === size.blockSize) return;
+      if (size.inlineSize !== this.canvas.width || size.blockSize !== this.canvas.height) this.fitBox();
     }
 
     // ----- frames ----------------------------------------------------------------
@@ -233,12 +302,17 @@
     // the box's CSS pixels: under 160 pixels the map's scale is the camera's times the box's fit (boxFit) and the box's
     // centre is the map's (the SVG renderer's viewBox does the same). Strokes and specks keep their pixel sizes there, as
     // non-scaling strokes do. k: the scale on screen; scale: the camera's own, which the looks that follow the scale use.
+    // The canvas may reach a few device pixels past the box (sizeCanvas): the screen is the canvas's, width by height CSS
+    // pixels, and the camera's centre the map point at the canvas's centre, so that every map point is drawn where it
+    // lies in the box.
     frameCamera(now) {
-      const t = this.transform, k = t.k, ox = (this.width / 2 - t.x) / k, oy = (this.height / 2 - t.y) / k, [width, height] = this.viewSize();
+      const t = this.transform, [boxWidth, boxHeight] = this.viewSize(), kk = t.k * this.boxFit().fit;
+      const c = this.canvasBox || { x: 0, y: 0, width: boxWidth, height: boxHeight }, width = c.width, height = c.height;
+      const ox = (this.width / 2 - t.x) / t.k + (c.x + width / 2 - boxWidth / 2) / kk, oy = (this.height / 2 - t.y) / t.k + (c.y + height / 2 - boxHeight / 2) / kk;
       const N = Math.hypot(ox, oy), split = v => [TauGL.high(v), TauGL.low(v)];
       const gl = this.gl, buffer = [gl.drawingBufferWidth, gl.drawingBufferHeight];
       return {
-        k: k * this.boxFit().fit, scale: k, width, height, buffer, px: [buffer[0] / width, buffer[1] / height],
+        k: kk, scale: t.k, width, height, buffer, px: [buffer[0] / width, buffer[1] / height],
         camHi: [TauGL.high(ox), TauGL.high(oy)], camLo: [TauGL.low(ox), TauGL.low(oy)],
         polar: { N: split(N), theta: split(Math.atan2(oy, ox)), er: N > 0 ? [ox / N, oy / N] : [1, 0], twoPi: split(Math.PI * 2), ruleInner: split(this.ruleInnerAt(now)) }
       };
@@ -254,6 +328,12 @@
       // A buffer with no pixels (a box with no size) draws nothing; before a universe comes the map is the page's
       // background, not the canvas's black.
       if (!(gl.drawingBufferWidth > 0 && gl.drawingBufferHeight > 0)) return;
+      // The box moved on the page without changing its size (the layout above it, which no observer reports): the canvas
+      // is placed on whole device pixels again before it is drawn. Layout is clean in a frame, so the read is cheap.
+      if (this.placedAt) {
+        const rect = this.container.getBoundingClientRect(), [left, top, ratio] = this.placedAt;
+        if (rect.left !== left || rect.top !== top || (window.devicePixelRatio || 1) !== ratio) this.sizeCanvas(rect);
+      }
       gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
       gl.clearColor(BACKGROUND[0], BACKGROUND[1], BACKGROUND[2], 1); gl.clear(gl.COLOR_BUFFER_BIT);
       if (!this.universe || !this.scene) return;
@@ -645,7 +725,9 @@
       if (this.destroyed) return;
       this.destroyed = true; this.loop.stop();
       clearTimeout(this.focusTimer); clearTimeout(this.lostTimer); clearTimeout(this.diskTimer);
-      if (this.observer) this.observer.disconnect(); else if (this.resize) window.removeEventListener('resize', this.resize);
+      if (this.observer) this.observer.disconnect();
+      if (this.pixelObserver) this.pixelObserver.disconnect();
+      if (this.resize) window.removeEventListener('resize', this.resize);
       if (this.unlisten) this.unlisten();
       this.printEnd();
       if (this.zoomHost) TauGLCamera.unbindZoom(this);
@@ -662,6 +744,7 @@
       this.table = null; this.scene = null;
       this.canvas.remove(); if (this.scale) this.scale.remove();
       if (this.containerPosition !== undefined) this.container.style.position = this.containerPosition;
+      if (this.containerOverflow !== undefined) this.container.style.overflow = this.containerOverflow;
     }
 
     static progressColor(value) { return TauGLScene.progressColor(value); }
