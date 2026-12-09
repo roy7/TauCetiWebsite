@@ -1,0 +1,432 @@
+/* TauGraphGL: the map drawn with WebGL2 (DESIGN-V2.md), behind the same surface as TauGraph (D1), chosen with
+   #renderer=gl in the address (app.js). Step G1a: the context, its size and its loss, frames on demand, the camera and
+   its gestures, and the background (the field, the sector map's guides and areas, their dust). Everything else on the
+   surface exists and keeps its state, so that the page runs: the marks, names, links and the disk come in later steps,
+   and until then pick() finds nothing, tabStops() is empty and exportSVG() gives null.
+
+   The renderer never writes onto the universe's objects (D1): its own records (progress, the stars' clocks) are kept
+   here, so that an SVG graph built beside it, or after it, shares the universe safely. */
+(function () {
+  'use strict';
+  const { DISK_PEEK, DISK_TIMES } = window.TauGLCamera;
+  const BACKGROUND = [11 / 255, 16 / 255, 22 / 255];
+  const LABEL = 'Interactive mathematics universe. Tab to an object and press Enter to open it.';
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  // A context lost for longer than this is given up for the SVG renderer (D1).
+  const LOSS_GRACE_MS = 2000;
+  const nameHash = text => Array.from(String(text)).reduce((seed, character) => ((seed * 31 + character.charCodeAt(0)) >>> 0), 7);
+  const liveState = d => d.state === 'merged' ? 'merged' : d.state === 'closed' ? 'closed' : d.fresh ? 'new' : 'open';
+  const hasProgress = node => TauGLScene.progressValue(node.progress) !== null;
+  const accentOf = node => TauGLScene.progressColor(node.progress) || '#6f7f8c';
+
+  class TauGraphGL {
+    constructor(container, options) {
+      if (!window.d3) throw new Error('The local graph library did not load. Keep the vendor folder beside the explorer.');
+      if (typeof container === 'string') container = document.querySelector(container);
+      if (!container) throw new Error('Graph container is missing.');
+      // The context first: without one nothing is attached to the page, and the page builds the SVG renderer instead.
+      const canvas = document.createElement('canvas'), gl = TauGL.createContext(canvas);
+      if (!gl) throw new Error('TauGraphGL: no WebGL2 context');
+      this.canvas = canvas; this.gl = gl;
+      this.container = container; this.options = options || {};
+      this.universe = null; this.selectedId = null; this.hoveredId = null; this.transform = d3.zoomIdentity; this.destroyed = false;
+      this.isCoarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+      this.showReferences = false; this.lastFocus = null; this.busy = false;
+      this.selectedLinkId = null; this.hoveredLinkId = null; this.diskAnimating = false;
+      this.liveItems = []; this.liveClocks = new Map(); this.landedCounts = new Map(); this.progressValues = new Map();
+      this.frames = 0; this.draws = 0; this.lastFrameMs = 0; this.lost = false; this.failed = null;
+      this.loop = new TauGL.FrameLoop(() => this.render());
+      // Compiled before anything is attached, for the same reason.
+      this.buildPrograms();
+
+      if (window.getComputedStyle(container).position === 'static') { this.containerPosition = container.style.position; container.style.position = 'relative'; }
+      // The canvas is the map: its role and name are the SVG map's. Under 160 pixels either way it is drawn at 160 and
+      // shown scaled down into the box, centred, as the SVG's viewBox does (object-fit).
+      canvas.className = 'tau-graph-gl';
+      canvas.setAttribute('role', 'group'); canvas.setAttribute('aria-label', LABEL);
+      Object.assign(canvas.style, { display: 'block', width: '100%', height: '100%', touchAction: 'none', objectFit: 'contain' });
+      container.appendChild(canvas);
+      // d3 reads a pointer on a box under 160 pixels in the map's units through an SVG's conversion (graph.js, resize):
+      // an empty, unseen SVG of the map's size lends it.
+      this.scale = document.createElementNS(SVG_NS, 'svg');
+      this.scale.setAttribute('aria-hidden', 'true');
+      Object.assign(this.scale.style, { position: 'absolute', left: 0, top: 0, width: '100%', height: '100%', visibility: 'hidden', pointerEvents: 'none' });
+      container.appendChild(this.scale);
+
+      TauGLCamera.bindZoom(this);
+      this.listen();
+      this.width = 800; this.height = 600;
+      this.resize = () => this.fitBox();
+      this.resize();
+      if (window.ResizeObserver) { this.observer = new ResizeObserver(this.resize); this.observer.observe(container); }
+      else window.addEventListener('resize', this.resize);
+    }
+
+    // ----- the context and its resources ----------------------------------------
+    buildPrograms() {
+      const gl = this.gl;
+      this.programs = { field: TauGLField.create(gl), polar: TauGLPolar.create(gl), dust: TauGLDust.create(gl) };
+      this.table = null; this.tableKey = null;
+      if (this.scene) this.upload();
+    }
+    upload() {
+      Object.values(this.programs).forEach(p => p.upload(this.scene));
+      this.tableKey = null;
+    }
+    // The galaxies' table (scene.js, galaxyTable) for what is highlighted now and the progress known now.
+    galaxyTable() {
+      const active = this.activeId(), key = active + '|' + this.progressVersion;
+      if (this.table && this.tableKey === key) return this.table;
+      const gl = this.gl, activeNode = (this.universe && this.universe.byId.get(active)) || null, { data, width } = this.scene.galaxyTable(active, activeNode);
+      if (this.table) gl.deleteTexture(this.table);
+      this.table = TauGL.tableTexture(gl, width, 2, data); this.tableKey = key;
+      return this.table;
+    }
+
+    // Window and canvas listeners: the context's loss and return, forced colours, the pixel ratio, the pointer.
+    listen() {
+      const canvas = this.canvas, listen = (query, handler, on) => query && (query.addEventListener ? query[on ? 'addEventListener' : 'removeEventListener']('change', handler) : query[on ? 'addListener' : 'removeListener'](handler));
+      this.onLost = event => {
+        event.preventDefault();  // asks the browser to give the context back when it can
+        this.lost = true; this.loop.stop();
+        clearTimeout(this.lostTimer);
+        this.lostTimer = setTimeout(() => { if (this.lost && !this.destroyed) this.fail('context lost'); }, LOSS_GRACE_MS);
+      };
+      this.onRestored = () => {
+        if (this.destroyed) return;
+        clearTimeout(this.lostTimer); this.lost = false;
+        // Every resource of the old context is gone: programs and buffers are made again from the packed scene.
+        this.buildPrograms(); this.loop.start(); this.render();
+      };
+      canvas.addEventListener('webglcontextlost', this.onLost);
+      canvas.addEventListener('webglcontextrestored', this.onRestored);
+      // Forced colours remap the SVG's colours, not a canvas's: the SVG renderer then (D1).
+      this.forcedColours = window.matchMedia ? window.matchMedia('(forced-colors: active)') : null;
+      this.forcedChanged = () => { if (this.forcedColours.matches) this.fail('forced colours'); };
+      listen(this.forcedColours, this.forcedChanged, true);
+      // A range round the present ratio (graph.js): on a change the canvas is sized again for it.
+      const watchRatio = () => {
+        if (this.destroyed || !window.matchMedia) return;
+        const ratio = window.devicePixelRatio || 1, low = ratio - .005, high = ratio + .005;
+        const query = window.matchMedia(`(min-resolution: ${low}dppx) and (max-resolution: ${high}dppx), (-webkit-min-device-pixel-ratio: ${low}) and (-webkit-max-device-pixel-ratio: ${high})`);
+        const changed = () => { listen(query, changed, false); if (this.sizeCanvas()) this.render(); watchRatio(); };
+        listen(query, changed, true); this.unwatchRatio = () => listen(query, changed, false);
+      };
+      watchRatio();
+      // A click on the map's background clears the selection (graph.js: a click on the map's SVG itself). In this step
+      // the canvas has no marks, so every click that reaches it is on the background; d3-zoom stops the click that
+      // ends a drag.
+      this.onClick = event => { if (event.target === canvas) this.select(null, true); };
+      canvas.addEventListener('click', this.onClick);
+      // A pinch is a camera gesture: the click a browser may synthesise after it is ignored for 700 ms (graph.js).
+      this.gestureTouches = 0; this.suppressClicksUntil = 0; this.pointer = null; this.pointerAtTravel = null;
+      this.onTouchStart = event => { this.gestureTouches = Math.max(this.gestureTouches, event.touches.length); if (event.touches.length >= 2) this.suppressClicksUntil = Infinity; };
+      this.onTouchEnd = event => { if (event.touches && event.touches.length) return; if (this.gestureTouches >= 2) this.suppressClicksUntil = Date.now() + 700; this.gestureTouches = 0; };
+      this.onPointerMove = event => { this.pointer = [event.clientX, event.clientY]; };
+      canvas.addEventListener('touchstart', this.onTouchStart, { passive: true, capture: true });
+      canvas.addEventListener('touchend', this.onTouchEnd, { passive: true, capture: true });
+      canvas.addEventListener('touchcancel', this.onTouchEnd, { passive: true, capture: true });
+      canvas.addEventListener('pointermove', this.onPointerMove, { passive: true });
+      this.unlisten = () => {
+        canvas.removeEventListener('webglcontextlost', this.onLost); canvas.removeEventListener('webglcontextrestored', this.onRestored);
+        canvas.removeEventListener('click', this.onClick);
+        canvas.removeEventListener('touchstart', this.onTouchStart, { capture: true }); canvas.removeEventListener('touchend', this.onTouchEnd, { capture: true });
+        canvas.removeEventListener('touchcancel', this.onTouchEnd, { capture: true }); canvas.removeEventListener('pointermove', this.onPointerMove);
+        listen(this.forcedColours, this.forcedChanged, false); if (this.unwatchRatio) this.unwatchRatio();
+      };
+    }
+
+    // The renderer cannot go on (a context lost for good, forced colours): the page is told, once, and builds the SVG
+    // renderer in its place (app.js). Until then this one stays as it is.
+    fail(reason) {
+      if (this.failed || this.destroyed) return;
+      this.failed = reason;
+      if (this.options.onFail) this.options.onFail(reason);
+    }
+
+    // ----- size ------------------------------------------------------------------
+    // The chart's size, as the SVG renderer takes it (graph.js, resize): at least 160 by 160 (a smaller box shows the map
+    // scaled down into it), the zoom's extent, the canvas's drawing buffer; then the first fit, or the aspect change.
+    fitBox() {
+      if (this.destroyed) return;
+      const box = this.container.getBoundingClientRect(), previousWidth = this.width, previousHeight = this.height;
+      this.width = Math.max(160, box.width || 800); this.height = Math.max(160, box.height || 600); this.box = [box.width, box.height];
+      const container = this.container, scale = this.scale, fits = box.width >= 160 && box.height >= 160;
+      scale.setAttribute('viewBox', `0 0 ${this.width} ${this.height}`);
+      if (fits) { delete container.createSVGPoint; delete container.getScreenCTM; }
+      else { container.createSVGPoint = () => scale.createSVGPoint(); container.getScreenCTM = () => scale.getScreenCTM(); }
+      this.zoom.extent([[0, 0], [this.width, this.height]]);
+      const sized = this.sizeCanvas();
+      if (this.awaitingFit && box.width > 0 && box.height > 0) { this.awaitingFit = false; this.fitAll(false); this.render(); return; }
+      const aspectBefore = previousWidth / previousHeight, aspectAfter = this.width / this.height;
+      if (this.universe && Math.abs(aspectAfter / aspectBefore - 1) > .25 && this.options.onAspectChange) this.options.onAspectChange({ width: previousWidth, height: previousHeight });
+      // A canvas given a new size is blank until drawn: drawn now, before the browser paints (this runs after layout).
+      if (sized) this.render(); else this.scheduleRender();
+    }
+    // The drawing buffer for the chart's size and the device pixel ratio; true if it changed (and so was cleared).
+    sizeCanvas() {
+      const gl = this.gl, ratio = window.devicePixelRatio || 1, limit = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) || 4096;
+      const scale = Math.min(ratio, limit / this.width, limit / this.height);
+      const width = Math.max(1, Math.round(this.width * scale)), height = Math.max(1, Math.round(this.height * scale));
+      if (this.canvas.width === width && this.canvas.height === height) return false;
+      this.canvas.width = width; this.canvas.height = height;
+      return true;
+    }
+
+    // ----- frames ----------------------------------------------------------------
+    scheduleRender() { if (!this.destroyed) this.loop.request(); }
+    get renderScheduled() { return this.loop.pending; }
+    activeId() { return this.isCoarse ? (this.selectedId || this.hoveredId) : (this.hoveredId || this.selectedId); }
+
+    // The camera of this frame, worked out once in double precision and split for the shaders (D7).
+    frameCamera(now) {
+      const t = this.transform, k = t.k, ox = (this.width / 2 - t.x) / k, oy = (this.height / 2 - t.y) / k;
+      const N = Math.hypot(ox, oy), split = v => [TauGL.high(v), TauGL.low(v)];
+      const gl = this.gl, buffer = [gl.drawingBufferWidth, gl.drawingBufferHeight];
+      return {
+        k, width: this.width, height: this.height, buffer, px: [buffer[0] / this.width, buffer[1] / this.height],
+        camHi: [TauGL.high(ox), TauGL.high(oy)], camLo: [TauGL.low(ox), TauGL.low(oy)],
+        polar: { N: split(N), theta: split(Math.atan2(oy, ox)), er: N > 0 ? [ox / N, oy / N] : [1, 0], twoPi: split(Math.PI * 2), ruleInner: split(this.ruleInnerAt(now)) }
+      };
+    }
+
+    // Draws the frame now, in the SVG renderer's layer order: the field (its stars, rings, rules), then each area's tint,
+    // dust far and near, and outline (graph.js, drawField, drawGalaxies). Each mark's look follows the scale uniform.
+    render() {
+      this.loop.drawn();
+      if (!this.universe || !this.scene || this.destroyed || this.lost) return;
+      const started = performance.now(), gl = this.gl, frame = this.frameCamera(started), p = this.programs;
+      gl.viewport(0, 0, frame.buffer[0], frame.buffer[1]);
+      gl.clearColor(BACKGROUND[0], BACKGROUND[1], BACKGROUND[2], 1); gl.clear(gl.COLOR_BUFFER_BIT);
+      // Premultiplied colours, painter's order (D8).
+      gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      const table = this.galaxyTable();
+      let draws = p.field.draw(frame);
+      draws += p.polar.draw(frame, 'guides', table);
+      draws += p.polar.draw(frame, 'tints', table);
+      draws += p.dust.draw(frame, 'far', table);
+      draws += p.dust.draw(frame, 'near', table);
+      draws += p.polar.draw(frame, 'outlines', table);
+      this.frames++; this.draws = draws; this.lastFrameMs = performance.now() - started;
+      // The sector rules' inner end follows the disk while it opens or closes (setDisk): a frame each until it is there.
+      if (this.ruleTween && started < this.ruleTween.start + this.ruleTween.duration) this.loop.request();
+      else this.ruleTween = null;
+    }
+
+    // ----- data ------------------------------------------------------------------
+    setUniverse(universe, settings) {
+      settings = settings || {};
+      this.universe = universe; this.busy = false;
+      this.selectedId = universe.byId.has(settings.selectedId) ? settings.selectedId : null;
+      this.showReferences = !!settings.showReferences;
+      this.progressVersion = (this.progressVersion || 0) + 1;
+      if (universe.disk) this.diskState = this.diskState || 'closed';
+      this.ruleTween = null;
+      this.scene = TauGLScene.pack(universe, node => this.progressOf(node));
+      if (!this.lost) this.upload();
+      if (settings.camera) this.restoreCamera(settings.camera);
+      else if (settings.keepCamera && this.transform !== d3.zoomIdentity) this.scheduleRender();
+      else { this.awaitingFit = true; this.resize(); }
+      this.placeLive();
+      this.scheduleRender();
+      return this;
+    }
+
+    // Progress kept here as given (a value, or { progress, progressLabel, unlocked }), not on the universe's nodes (D1);
+    // the areas' dust takes its colour from it, and the page hands it on if the SVG renderer takes over (app.js).
+    setProgress(values) {
+      if (!this.universe) return this;
+      const progress = values instanceof Map ? values : new Map(Object.entries(values || {}));
+      progress.forEach((value, id) => { if (this.universe.byId.has(id)) this.progressValues.set(id, value); });
+      this.progressVersion++;
+      this.scheduleRender();
+      return this;
+    }
+
+    setReferences(show) { this.showReferences = !!show; this.scheduleRender(); return this; }
+    setLanded(counts) { this.landedCounts = counts instanceof Map ? counts : new Map(Object.entries(counts || {})); this.landedOwners = this.landedOwnerCounts(); this.scheduleRender(); return this; }
+    setLive(items) { this.liveItems = items || []; this.placeLive(); this.scheduleRender(); return this; }
+
+    // The roadmaps that carry landed pull requests and how many (graph.js, drawLanded): an umbrella with no layers
+    // spreads its count over its sub-roadmaps with layers. Kept for the open pull requests' places (a later step).
+    landedOwnerCounts() {
+      const owners = new Map();
+      if (!this.universe) return owners;
+      const byId = this.universe.byId, children = this.umbrellaChildren();
+      this.landedCounts.forEach((count, id) => {
+        const node = byId.get(id), kids = node && !(node.starIds || []).length ? children.get(node.id) : null;
+        if (!node || !(count > 0)) return;
+        if (kids && kids.length) kids.forEach((kid, index) => owners.set(kid.id, (owners.get(kid.id) || 0) + Math.floor(count / kids.length) + (index < count % kids.length ? 1 : 0)));
+        else if (Number.isFinite(node.x)) owners.set(node.id, (owners.get(node.id) || 0) + count);
+      });
+      return owners;
+    }
+    umbrellaChildren() {
+      const children = new Map();
+      (this.universe.constellations || []).forEach(c => {
+        if (c.parentRoadmapId && (c.starIds || []).length) (children.get(c.parentRoadmapId) || children.set(c.parentRoadmapId, []).get(c.parentRoadmapId)).push(c);
+      });
+      return children;
+    }
+    // Each open pull request shown (graph.js, drawLive: those whose roadmap, or an umbrella's sub-roadmap, is on the map),
+    // with the time it entered its present state and the time it first appeared, for captureState and the stars' step.
+    placeLive() {
+      if (!this.universe) return;
+      const byId = this.universe.byId, children = this.umbrellaChildren(), now = performance.now(), clocks = new Map();
+      this.liveItems.forEach(item => {
+        let node = byId.get(item.roadmapId);
+        if (node && !(node.starIds || []).length && children.has(node.id)) { const kids = children.get(node.id); node = kids[nameHash(String(item.number)) % kids.length]; }
+        if (!node || !Number.isFinite(node.x)) return;
+        const was = this.liveClocks.get(item.key), state = liveState(item);
+        clocks.set(item.key, { state, since: was && was.state === state ? was.since : now, born: was ? was.born : now });
+      });
+      this.liveClocks = clocks;
+    }
+
+    select(id, fromBackground) {
+      this.selectedId = this.universe && this.universe.byId.has(id) ? id : null;
+      if (this.selectedId && this.universe.byId.get(this.selectedId).level === 'mathlib' && this.diskState !== 'open') this.setDisk('open', false);
+      this.selectedLinkId = null;
+      this.scheduleRender();
+      if (fromBackground && this.options.onClear) this.options.onClear();
+      return this;
+    }
+
+    // ----- the Mathlib disk (its drawing is a later step; its state and the rules' inner end are here) ----------------
+    setDisk(state, animate = true) {
+      const disk = this.universe && this.universe.disk;
+      if (!disk || !['closed', 'peek', 'open'].includes(state)) return this;
+      this.diskState = state;
+      const still = !animate || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+      clearTimeout(this.diskTimer);
+      this.diskAnimating = !still;
+      if (!still) this.diskTimer = setTimeout(() => { this.diskAnimating = false; this.scheduleRender(); }, DISK_TIMES[state]);
+      // The sector rules start at the disk's rim while it is open, moving there with d3's default easing (graph.js,
+      // setDisk; inventory 9, 7.5).
+      const guides = this.universe.guides;
+      if (guides) {
+        const to = state === 'open' ? Math.max(guides.inner, disk.outer) : guides.inner, from = this.ruleInnerAt(performance.now());
+        this.ruleTween = still || from === to ? null : { from, to, start: performance.now(), duration: DISK_TIMES[state] };
+        this.ruleInner = to;
+      }
+      this.scheduleRender();
+      return this;
+    }
+    ruleInnerAt(now) {
+      const guides = this.universe && this.universe.guides;
+      if (!guides) return 0;
+      const tween = this.ruleTween, settled = this.ruleInner === undefined ? guides.inner : this.ruleInner;
+      if (!tween) return settled;
+      const t = Math.min(1, Math.max(0, (now - tween.start) / tween.duration));
+      return tween.from + (tween.to - tween.from) * d3.easeCubic(t);
+    }
+    toggleDisk() {
+      if (this.diskState === 'open') {
+        const selected = this.selectedId && this.universe.byId.get(this.selectedId);
+        if (selected && selected.level === 'mathlib') this.select(null, true);
+        this.setDisk('closed'); this.fitAll(true);
+      }
+      else { this.setDisk('open'); this.zoomToDisk(true); }
+      return this;
+    }
+
+    // ----- queries and state (G0's surface) ------------------------------------------------
+    // A box under 160 pixels shows the map scaled into it and centred (resize): that scale and offset, else 1 and 0.
+    boxFit() {
+      const [width, height] = this.box || [0, 0];
+      if (!(width > 0 && height > 0)) return { fit: 1, x: 0, y: 0 };
+      const fit = Math.min(width / this.width, height / this.height);
+      return { fit, x: (width - this.width * fit) / 2, y: (height - this.height * fit) / 2 };
+    }
+    chartBox() { const box = this.container.getBoundingClientRect(); return { left: box.left, top: box.top, width: box.width, height: box.height }; }
+    // Nothing on the map takes the pointer in this step: no marks, names or links are drawn yet.
+    pick() { return null; }
+    // Where an object's mark is drawn: null for all, since no object's mark (roadmap, layer, paper, disk item, the sun,
+    // an open pull request) is drawn in this step.
+    screenOf() { return null; }
+    tabStops() { return []; }
+    tooltipOf() { return null; }
+
+    // The same shape as TauGraph's captureState (graph.js): camera, selection, hover, references, disk, landed counts,
+    // open pull requests and each star's state, age and time shown.
+    captureState() {
+      const now = performance.now(), stars = {};
+      this.liveClocks.forEach((clock, key) => { stars[key] = { state: clock.state, age: now - clock.since, born: now - clock.born }; });
+      return JSON.parse(JSON.stringify({ camera: this.captureCamera(), selectedId: this.selectedId, selectedLinkId: this.selectedLinkId, hoveredId: this.hoveredId,
+        showReferences: !!this.showReferences, diskState: this.diskState || null, landed: Object.fromEntries(this.landedCounts), live: this.liveItems, stars }));
+    }
+    restoreState(state) {
+      if (!state || !this.universe) return this;
+      this.setLanded(state.landed || {});
+      this.showReferences = !!state.showReferences;
+      if (state.diskState) this.setDisk(state.diskState, false);
+      this.selectedId = this.universe.byId.has(state.selectedId) ? state.selectedId : null;
+      const lists = { star: u => u.starEdges, roadmap: u => u.constellationEdges, related: u => u.relatedEdges, paper: u => u.artefactEdges };
+      const link = /^(\w+):(\d+)$/.exec(state.selectedLinkId || ''), edges = link && lists[link[1]] && lists[link[1]](this.universe);
+      this.hoveredId = this.universe.byId.has(state.hoveredId) ? state.hoveredId : null; this.hoveredLinkId = null;
+      this.selectedLinkId = edges && +link[2] < edges.length ? state.selectedLinkId : null;
+      this.setLive(state.live || []);
+      const now = performance.now(), saved = state.stars || {};
+      this.liveClocks.forEach((clock, key) => {
+        const was = saved[key];
+        if (!was || was.state !== clock.state || !Number.isFinite(was.age)) return;
+        clock.since = now - was.age; clock.born = now - (Number.isFinite(was.born) ? was.born : was.age);
+      });
+      this.restoreCamera(state.camera);
+      this.render();
+      return this;
+    }
+
+    // TauGraph's debugState with what this step knows: no marks or names are drawn, so the visible counts are 0 and
+    // labelBoxes is empty. gl: the renderer's own figures (frames drawn, draw calls in the last, its time in ms).
+    debugState() {
+      const universe = this.universe || { galaxies: [], constellations: [], stars: [], planets: [], routes: [] }, k = this.transform.k;
+      return {
+        layout: 'universe', width: this.width, height: this.height, transform: { x: this.transform.x, y: this.transform.y, k },
+        selectedId: this.selectedId, hoveredId: this.hoveredId, focus: this.focus(), lastFocus: this.lastFocus, busy: this.busy, clicksSuppressed: Date.now() < this.suppressClicksUntil,
+        counts: { galaxies: universe.galaxies.length, constellations: universe.constellations.length, stars: universe.stars.length, planets: universe.planets.length, routes: universe.routes.length, strongRoutes: universe.routes.filter(r => r.strong).length },
+        visible: { galaxies: 0, constellations: 0, resolved: 0, stars: 0, planets: 0, artefacts: 0, labels: 0 },
+        artefacts: (universe.artefacts || []).map(a => ({ id: a.id, constellationId: a.constellationId, x: a.x, y: a.y, progress: TauGLScene.progressValue(this.progressOf(a)), unlocked: !!a.unlocked })),
+        rendered: 0,
+        fields: (universe.fields || []).map(f => ({ id: f.id, label: f.label, galaxyIds: f.galaxyIds, labelVisible: false })),
+        galaxies: universe.galaxies.map(g => ({ id: g.id, label: g.label, fieldId: g.fieldId || null, x: g.x, y: g.y, rx: g.rx, ry: g.ry, count: g.count, headingVisible: false })),
+        constellations: universe.constellations.map(c => { const progress = this.progressOf(c), node = { progress };
+          return { id: c.id, galaxyId: c.galaxyId, x: c.x, y: c.y, r: c.r, stars: c.starIds.length, resolved: c.r * k >= 18 && !c.unmapped, nameVisible: false, progress: TauGLScene.progressValue(progress), hasProgress: hasProgress(node), accent: accentOf(node), unmapped: !!c.unmapped }; }),
+        stars: universe.stars.map(s => { const progress = this.progressOf(s), node = { progress };
+          return { id: s.id, constellationId: s.constellationId, x: s.x, y: s.y, r: s.r, room: s.room, planets: s.planetIds.length, rank: s.rank, dependencyOrderValid: s.dependencyOrderValid, progress: TauGLScene.progressValue(progress), accent: accentOf(node) }; }),
+        routes: universe.routes.map(({ source, target, dependencies, witnesses, strong }) => ({ source, target, dependencies, witnesses, strong: !!strong })),
+        labelBoxes: [],
+        diskState: this.diskState || null,
+        gl: { frames: this.frames, draws: this.draws, frameMs: this.lastFrameMs, lost: this.lost, failed: this.failed, buffer: [this.gl.drawingBufferWidth, this.gl.drawingBufferHeight] }
+      };
+    }
+    progressOf(node) {
+      if (!this.progressValues.has(node.id)) return node.progress;
+      const value = this.progressValues.get(node.id);
+      return value && typeof value === 'object' ? value.progress : value;
+    }
+
+    // The SVG export comes from the SVG renderer mounted for it (D11), a later step: nothing yet.
+    exportSVG() { return null; }
+
+    destroy() {
+      if (this.destroyed) return;
+      this.destroyed = true; this.loop.stop();
+      clearTimeout(this.focusTimer); clearTimeout(this.lostTimer); clearTimeout(this.diskTimer);
+      if (this.observer) this.observer.disconnect(); else window.removeEventListener('resize', this.resize);
+      this.unlisten();
+      TauGLCamera.unbindZoom(this);
+      if (!this.gl.isContextLost()) {
+        Object.values(this.programs).forEach(p => p.destroy());
+        if (this.table) this.gl.deleteTexture(this.table);
+      }
+      this.table = null; this.scene = null;
+      this.canvas.remove(); this.scale.remove();
+      if (this.containerPosition !== undefined) this.container.style.position = this.containerPosition;
+    }
+
+    static progressColor(value) { return TauGLScene.progressColor(value); }
+  }
+  Object.assign(TauGraphGL.prototype, TauGLCamera.methods);
+  window.TauGraphGL = TauGraphGL;
+})();
