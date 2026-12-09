@@ -539,6 +539,7 @@
       Object.assign(box.style, { position: 'absolute', visibility: 'hidden', pointerEvents: 'none' });
       host.insertBefore(box, mine);
       let graph = null;
+      const restore = this.keepUniverse();
       try {
         graph = new TauGraph(box, {});
         const state = this.captureState();
@@ -547,8 +548,21 @@
         graph.restoreState(state);
         // Names measured for the first time move others: drawn again until none is (graph.js does it in later frames).
         for (let i = 0; i < 8 && graph.labelsDue; i++) graph.render();
-      } catch (error) { if (graph) graph.destroy(); box.remove(); throw error; }
-      return { graph, box, destroy: () => { graph.destroy(); box.remove(); } };
+      } catch (error) { if (graph) graph.destroy(); box.remove(); restore(); throw error; }
+      return { graph, box, destroy: () => { graph.destroy(); box.remove(); restore(); } };
+    }
+    // The SVG renderer writes onto the universe's objects (graph.js: setProgress's progress, progressLabel and unlocked;
+    // each render's scene flags, resolved, nameVisible and more), which this renderer and a later fallback would then
+    // read. Each object's own fields are kept before a hidden SVG graph is made, and a function is returned that puts
+    // them back (fields added are removed): the universe is left as it was found (D1).
+    keepUniverse() {
+      const u = this.universe, objects = new Set(u.byId.values()), own = Object.prototype.hasOwnProperty;
+      if (u.core) objects.add(u.core);
+      if (u.disk) (u.disk.items || []).forEach(item => objects.add(item));
+      Object.values(u).forEach(list => { if (Array.isArray(list)) list.forEach(o => { if (o && typeof o === 'object' && !Array.isArray(o)) objects.add(o); }); });
+      const kept = [];
+      objects.forEach(o => kept.push([o, Object.assign({}, o)]));
+      return () => kept.forEach(([o, was]) => { for (const key of Object.keys(o)) if (!own.call(was, key)) delete o[key]; Object.assign(o, was); });
     }
     // The file the SVG renderer would give for this state (graph.js, exportSVG), from a hidden SVG graph made for it and
     // destroyed at once. twinMs: what that took, in ms.
