@@ -457,13 +457,16 @@ def pixels(browser):
     sun_place(browser, 1.25, {'width': 1440, 'height': 900}, SITE_BAR, '1.25', full=True)
     sun_place(browser, 1.5, {'width': 1440, 'height': 900}, SITE_BAR, '1.5')
     sun_place(browser, 1.75, {'width': 1301, 'height': 847}, SITE_BAR, '1.75')
-    sun_place(browser, 1.25, {'width': 1440, 'height': 900}, SITE_BAR + ' body { padding-left: .6px !important; }', '1.25, the box .6 px from the left')
+    # (With the box a fraction of a pixel from the left, headless Chromium draws the SVG renderer's chart about half a
+    # device pixel right of where its own layout puts it; GL draws it where layout puts it (screenOf): compared with that.)
+    sun_place(browser, 1.25, {'width': 1440, 'height': 900}, SITE_BAR + ' body { padding-left: .6px !important; }', '1.25, the box .6 px from the left', against='layout')
 
 
-def sun_place(browser, ratio, viewport, css, label, full=False):
+def sun_place(browser, ratio, viewport, css, label, full=False, against='svg'):
     """The sun about 40 px across, its centre at a fraction of a pixel, nothing but the sun and its neighbours drawn: its
     centroid in a device-pixel screenshot on both renderers, within half a device pixel; the GL camera a pixel off is
-    caught (the control)."""
+    caught (the control). against='layout': the GL sun is compared with where layout puts it (screenOf's centre in
+    device pixels) rather than with the SVG's, which is recorded."""
     ctx_svg, svg = open_page(browser, 'svg', viewport=viewport, device_scale_factor=ratio)
     ctx_gl, gl = open_page(browser, 'gl', viewport=viewport, device_scale_factor=ratio)
     svg.add_style_tag(content=HIDE_SVG_G1B + HIDE_CONTROLS + css); gl.add_style_tag(content=HIDE_CONTROLS + css); gl.evaluate(MARKS_GL, False)
@@ -486,10 +489,15 @@ def sun_place(browser, ratio, viewport, css, label, full=False):
         image = np.asarray(Image.open(BytesIO(page.screenshot())).convert('RGB')).astype(float)
         return sun_centroid(image, expected[0] + dx * r, expected[1], size)
     a, b = centre(svg), centre(gl)
+    svg_offset = [round(a[0] - expected[0], 3), round(a[1] - expected[1], 3)]
+    if against == 'layout':
+        # The sun drawn by GL with no camera offset sits on the layout's place to within a hundredth of a pixel where the
+        # SVG matches its layout (the other cases): the layout's place stands in for the SVG's.
+        a = list(expected)
     offset = [round(b[0] - a[0], 3), round(b[1] - a[1], 3)]
-    numbers['sun centre at %s, device px' % label] = {'expected': expected, 'svg': a, 'gl': b, 'gl - svg': offset, 'canvas offset (CSS px)': where['canvasBox']}
+    numbers['sun centre at %s, device px' % label] = {'expected (layout)': expected, 'compared with': against, 'reference': a, 'gl': b, 'gl - reference': offset, 'svg - layout': svg_offset, 'canvas offset (CSS px)': where['canvasBox']}
     print('sun centre at', label, json.dumps(numbers['sun centre at %s, device px' % label]), flush=True)
-    record('Pixel ratio %s: the GL sun is drawn where the SVG\'s is, within half a device pixel' % label, max(map(abs, offset)) <= .5, numbers['sun centre at %s, device px' % label])
+    record('Pixel ratio %s: the GL sun is drawn where the %s puts it, within half a device pixel' % (label, 'SVG renderer' if against == 'svg' else 'layout'), max(map(abs, offset)) <= .5, numbers['sun centre at %s, device px' % label])
     # The control: the GL camera a CSS pixel off is caught.
     gl.evaluate("c => TauExplorer.graph.restoreCamera({ ...c, x: c.x + 1 })", camera); settle(gl, 500)
     moved = centre(gl, 1)
