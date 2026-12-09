@@ -105,8 +105,9 @@ void main() {
       draw(frame) {
         if (!mesh || !count) return 0;
         // The margin: the glow's half width at its largest growth now, and a pixel to spare, within the largest texture.
-        const s = .5 * (frame.px[0] + frame.px[1]), margin = scratch.margin(frame.buffer, Math.min(Math.ceil(maxPoint / 2), Math.ceil(WIDTHS[0] * grow(frame.scale) * .5 * s + 1.5)) + 1);
-        const into = scratch.get(frame.buffer, margin);
+        const s = .5 * (frame.px[0] + frame.px[1]), wanted = g => Math.min(Math.ceil(maxPoint / 2), Math.ceil(WIDTHS[0] * g * .5 * s + 1.5)) + 1;
+        const margin = scratch.margin(frame.buffer, wanted(grow(frame.scale)));
+        const into = scratch.get(frame.buffer, margin, wanted(4.5));
         gl.bindFramebuffer(gl.FRAMEBUFFER, into.fbo);
         gl.viewport(0, 0, into.width, into.height);
         gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);

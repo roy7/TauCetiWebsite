@@ -154,22 +154,25 @@ float discCover(float d, float r) { float e = max(r, .75); return clamp(sqrt(e *
     return {
       margin(buffer, wanted) { return Math.max(0, Math.min(wanted, Math.floor((most - Math.max(buffer[0], buffer[1])) / 2))); },
       // The target for a drawing buffer of this size with this margin: { texture, fbo, width, height }, the part of the
-      // texture to use from its corner. The texture is kept while it is large enough for the same drawing buffer (the
-      // passes' margins differ), and made again for another.
-      get(buffer, margin) {
+      // texture to use from its corner. largest: the largest margin the pass can ask for at any scale (its specks at
+      // their widest); the texture is made for the largest asked so far, so that a zoom, whose margins grow with the
+      // scale, does not make it again at each step. It is made again for another drawing buffer.
+      get(buffer, margin, largest) {
         const width = buffer[0] + 2 * margin, height = buffer[1] + 2 * margin;
         if (target && target.buffer[0] === buffer[0] && target.buffer[1] === buffer[1] && target.width >= width && target.height >= height) return { texture: target.texture, fbo: target.fbo, width, height };
+        const reserve = Math.max(margin, this.margin(buffer, largest || 0), target && target.buffer[0] === buffer[0] && target.buffer[1] === buffer[1] ? (target.width - buffer[0]) / 2 : 0);
         this.release();
         const texture = gl.createTexture();
         gl.bindTexture(gl.TEXTURE_2D, texture);
         [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER].forEach(p => gl.texParameteri(gl.TEXTURE_2D, p, gl.NEAREST));
         [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].forEach(p => gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE));
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        const made = [buffer[0] + 2 * reserve, buffer[1] + 2 * reserve];
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, made[0], made[1], 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
         const fbo = gl.createFramebuffer();
         gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        target = { width, height, texture, fbo, buffer: [buffer[0], buffer[1]] };
+        target = { width: made[0], height: made[1], texture, fbo, buffer: [buffer[0], buffer[1]] };
         return { texture, fbo, width, height };
       },
       release() { if (target) { gl.deleteFramebuffer(target.fbo); gl.deleteTexture(target.texture); target = null; } }

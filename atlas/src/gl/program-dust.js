@@ -133,7 +133,7 @@ void main() {
         // The margin: the largest speck's half width (the far class 2, at the grain's most) and a pixel to spare, within
         // the largest texture (scratch.margin).
         const s = .5 * (frame.px[0] + frame.px[1]), margin = scratch.margin(frame.buffer, Math.min(Math.ceil(maxPoint / 2), Math.ceil(1.6 * s + 1.5)) + 1);
-        const into = scratch.get(frame.buffer, margin), nearFlag = which === 'near' ? 1 : 0;
+        const into = scratch.get(frame.buffer, margin, margin), nearFlag = which === 'near' ? 1 : 0;
         let draws = 0;
         groups.forEach(group => {
           const [first, count] = group[which];
