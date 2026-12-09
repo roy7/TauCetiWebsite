@@ -1,9 +1,9 @@
 /* The GL renderer's scene (DESIGN-V2.md D3, D7, D8): the universe packed once, on setUniverse, into typed arrays that
    the programs upload as they are. Nothing here runs in a camera frame, and nothing is written onto the universe's
    objects (D1): what the renderer needs to remember lives in these arrays and the tables beside them.
-   Step G1 packs the background: the field (its stars, the distance rings and the sector rules), on the sector map each
-   area's tint, outline and dust, and the landed pull requests' clouds (packLanded, again whenever the landed counts
-   change). */
+   Step G1 packs the background: the field (its stars, the distance rings and the sector rules), the sun, on the
+   sector map each area's tint, outline and dust, and the landed pull requests' clouds (packLanded, again whenever the
+   landed counts change). */
 (function () {
   'use strict';
   const { high, low } = window.TauGL;
@@ -216,10 +216,27 @@
     return new Float32Array(out);
   }
 
+  // ----- the sun (graph.js, drawCore; inventory 1.10) -----
+  // Its place and radius, and its 90 granules from graph.js's seed, as the SVG renderer writes them (centre and radius
+  // toFixed(2) map units, opacity toFixed(3)), in units of the sun's radius: (x, y, radius, opacity) each. null without
+  // a core (the areas layout).
+  function packSun(core) {
+    if (!core || ![core.x, core.y, core.r].every(Number.isFinite)) return null;
+    const r = core.r, granules = new Float32Array(90 * 4);
+    let seed = 20260921;
+    const next = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+    for (let i = 0; i < 90; i++) {
+      const angle = next() * 2 * Math.PI, reach = Math.sqrt(next()) * r * .9;
+      const x = +(Math.cos(angle) * reach).toFixed(2), y = +(Math.sin(angle) * reach).toFixed(2), radius = +(r * (.025 + .035 * next())).toFixed(2), opacity = +(.08 + .1 * next()).toFixed(3);
+      granules.set([x / r, y / r, radius / r, opacity], i * 4);
+    }
+    return { id: core.id, x: core.x, y: core.y, r, granules };
+  }
+
   function pack(universe, progressOf) {
     const polar = packPolar(universe);
     return {
-      universe, field: packField(universe.bounds), polar, dust: packDust(polar.galaxies),
+      universe, field: packField(universe.bounds), polar, dust: packDust(polar.galaxies), sun: packSun(universe.core),
       galaxies: polar.galaxies, galaxyTable: (active, activeNode) => galaxyTable(polar.galaxies, progressOf, active, activeNode)
     };
   }

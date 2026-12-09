@@ -1,9 +1,9 @@
 /* TauGraphGL: the map drawn with WebGL2 (DESIGN-V2.md), behind the same surface as TauGraph (D1), chosen with
    #renderer=gl in the address (app.js). Step G1: the context, its size and its loss, frames on demand, the camera and
-   its gestures, the background (the field, the sector map's guides and areas, their dust) and the landed clouds.
-   Everything else on the surface exists and keeps its state, so that the page runs: the marks, names, links and the
-   disk come in later steps, and until then pick() finds nothing, tabStops() is empty and exportSVG() gives
-   null.
+   its gestures, the background (the field, the sector map's guides and areas, their dust), the sun (which opens the
+   disk on hover and click) and the landed clouds. Everything else on
+   the surface exists and keeps its state, so that the page runs: the marks, names, links and the disk come in later
+   steps, and until then pick() finds only the sun, tabStops() is empty and exportSVG() gives null.
 
    The renderer never writes onto the universe's objects (D1): its own records (progress, the stars' clocks) are kept
    here, so that an SVG graph built beside it, or after it, shares the universe safely. */
@@ -72,7 +72,7 @@
       const gl = this.gl;
       // The texture the speck passes draw into (context.js), made with the context's other resources.
       this.scratch = TauGL.scratch(gl);
-      this.programs = { field: TauGLField.create(gl), polar: TauGLPolar.create(gl), dust: TauGLDust.create(gl, this.scratch), landed: TauGLLanded.create(gl, this.scratch) };
+      this.programs = { field: TauGLField.create(gl), polar: TauGLPolar.create(gl), sun: TauGLSun.create(gl), dust: TauGLDust.create(gl, this.scratch), landed: TauGLLanded.create(gl, this.scratch) };
       this.table = null; this.tableKey = null;
       if (this.scene) this.upload();
     }
@@ -121,10 +121,15 @@
         listen(query, changed, true); this.unwatchRatio = () => listen(query, changed, false);
       };
       watchRatio();
-      // A click on the map's background clears the selection (graph.js: a click on the map's SVG itself). In this step
-      // the canvas has no marks, so every click that reaches it is on the background; d3-zoom stops the click that
-      // ends a drag.
-      this.onClick = event => { if (event.target === canvas) this.select(null, true); };
+      // A click on the sun opens or closes the disk, unless it comes within 700 ms of a pinch (graph.js, drawCore); a
+      // click anywhere else on the canvas is on the map's background, which clears the selection (graph.js: a click on
+      // the map's SVG itself). d3-zoom stops the click that ends a drag.
+      this.onClick = event => {
+        if (event.target !== canvas) return;
+        const box = this.container.getBoundingClientRect(), hit = this.pick(event.clientX - box.left, event.clientY - box.top);
+        if (hit && hit.tier === 'core') { if (Date.now() >= this.suppressClicksUntil) this.toggleDisk(); return; }
+        this.select(null, true);
+      };
       canvas.addEventListener('click', this.onClick);
       // A pinch is a camera gesture: the click a browser may synthesise after it is ignored for 700 ms (graph.js). These
       // listen on the box, where the zoom does, so that what comes to lie over the canvas (the link card) is covered.
@@ -132,16 +137,18 @@
       this.gestureTouches = 0; this.suppressClicksUntil = 0; this.pointer = null; this.pointerAtTravel = null;
       this.onTouchStart = event => { this.gestureTouches = Math.max(this.gestureTouches, event.touches.length); if (event.touches.length >= 2) this.suppressClicksUntil = Infinity; };
       this.onTouchEnd = event => { if (event.touches && event.touches.length) return; if (this.gestureTouches >= 2) this.suppressClicksUntil = Date.now() + 700; this.gestureTouches = 0; };
-      this.onPointerMove = event => { this.pointer = [event.clientX, event.clientY]; };
+      this.onPointerMove = event => { this.pointer = [event.clientX, event.clientY]; this.pointerIn = true; this.hoverTransform = this.transform; this.hoverSun(event); };
+      this.onPointerLeave = () => { this.pointerIn = false; this.hoverSun(null); };
       box.addEventListener('touchstart', this.onTouchStart, { passive: true, capture: true });
       box.addEventListener('touchend', this.onTouchEnd, { passive: true, capture: true });
       box.addEventListener('touchcancel', this.onTouchEnd, { passive: true, capture: true });
       box.addEventListener('pointermove', this.onPointerMove, { passive: true });
+      box.addEventListener('pointerleave', this.onPointerLeave, { passive: true });
       this.unlisten = () => {
         canvas.removeEventListener('webglcontextlost', this.onLost); canvas.removeEventListener('webglcontextrestored', this.onRestored);
         canvas.removeEventListener('click', this.onClick);
         box.removeEventListener('touchstart', this.onTouchStart, { capture: true }); box.removeEventListener('touchend', this.onTouchEnd, { capture: true });
-        box.removeEventListener('touchcancel', this.onTouchEnd, { capture: true }); box.removeEventListener('pointermove', this.onPointerMove);
+        box.removeEventListener('touchcancel', this.onTouchEnd, { capture: true }); box.removeEventListener('pointermove', this.onPointerMove); box.removeEventListener('pointerleave', this.onPointerLeave);
         listen(this.forcedColours, this.forcedChanged, false); if (this.unwatchRatio) this.unwatchRatio();
       };
     }
@@ -153,6 +160,18 @@
       if (this.destroyed || this.failed === reason || (this.failed && reason !== 'context lost')) return;
       this.failed = reason;
       if (this.options.onFail) this.options.onFail(reason);
+    }
+
+    // The pointer over the sun (graph.js, drawCore: its hit's mouseenter and mouseleave): a closed disk peeks while it is
+    // there (not on a coarse pointer) and closes again when it leaves; the cursor follows the pick (D5). event: a pointer
+    // move on the box, or null when the pointer has left it.
+    hoverSun(event) {
+      let over = false;
+      if (event && event.target === this.canvas) { const box = this.container.getBoundingClientRect(), hit = this.pick(event.clientX - box.left, event.clientY - box.top); over = !!hit && hit.tier === 'core'; }
+      if (over === !!this.overSun) return;
+      this.overSun = over; this.canvas.style.cursor = over ? 'pointer' : '';
+      if (over && !this.isCoarse && this.diskState === 'closed') this.setDisk('peek');
+      else if (!over && this.diskState === 'peek') this.setDisk('closed');
     }
 
     // A camera gesture under way (d3-zoom keeps it on the box until its end event): a drag, a wheel's run, a pinch, a travel.
@@ -212,9 +231,9 @@
       };
     }
 
-    // Draws the frame now, in the SVG renderer's layer order: the field (its stars, rings, rules), then each area's tint,
-    // dust far and near, and outline, then the landed clouds (graph.js, drawField, drawGalaxies, drawLanded). Each mark's
-    // look follows the scale uniform.
+    // Draws the frame now, in the SVG renderer's layer order: the field (its stars, rings, rules), the sun, then each
+    // area's tint, dust far and near, and outline, then the landed clouds (graph.js, drawField, drawCore, drawGalaxies,
+    // drawLanded). Each mark's look follows the scale uniform; nothing here animates by itself.
     render() {
       this.loop.drawn();
       if (this.destroyed || this.lost) return;
@@ -231,12 +250,19 @@
       const table = this.galaxyTable();
       let draws = p.field.draw(frame);
       draws += p.polar.draw(frame, 'guides', table);
+      draws += p.sun.draw(frame);
       draws += p.polar.draw(frame, 'tints', table);
       draws += p.dust.draw(frame, 'far', table);
       draws += p.dust.draw(frame, 'near', table);
       draws += p.polar.draw(frame, 'outlines', table);
       draws += p.landed.draw(frame);
       this.frames++; this.draws = draws; this.lastFrameMs = performance.now() - started;
+      // The sun moved under a pointer at rest (a wheel, a travel): the browser tells its hit of the pointer then too, so its
+      // hover is tested again at the pointer (graph.js's sun hit does not wait for the pointer to move: no pointerResting).
+      if (this.pointerIn && this.pointer && this.hoverTransform !== this.transform) {
+        this.hoverTransform = this.transform;
+        this.hoverSun({ clientX: this.pointer[0], clientY: this.pointer[1], target: document.elementFromPoint(this.pointer[0], this.pointer[1]) });
+      }
       // The sector rules' inner end follows the disk while it opens or closes (setDisk): a frame each until it is there.
       if (this.ruleTween && started < this.ruleTween.start + this.ruleTween.duration) this.loop.request();
       else this.ruleTween = null;
@@ -387,13 +413,36 @@
       return { fit, x: (width - this.width * fit) / 2, y: (height - this.height * fit) / 2 };
     }
     chartBox() { const box = this.container.getBoundingClientRect(); return { left: box.left, top: box.top, width: box.width, height: box.height }; }
-    // Nothing on the map takes the pointer in this step: no marks, names or links are drawn yet.
-    pick() { return null; }
-    // Where an object's mark is drawn: null for all, since no object's mark (roadmap, layer, paper, disk item, the sun,
-    // an open pull request) is drawn in this step.
-    screenOf() { return null; }
+    // The map point under a point of the box (CSS pixels, its top-left corner at 0, 0).
+    mapPoint(x, y) { const fit = this.boxFit(), t = this.transform; return [((x - fit.x) / fit.fit - t.x) / t.k, ((y - fit.y) / fit.fit - t.y) / t.k]; }
+    // graph.js's visibleRect: the view in map units with a margin (a share of its size) on each side.
+    visibleRect(margin) {
+      const t = this.transform, k = t.k, x0 = -t.x / k, y0 = -t.y / k, w = this.width / k, h = this.height / k;
+      return { x: x0 - w * margin, y: y0 - h * margin, w: w * (1 + 2 * margin), h: h * (1 + 2 * margin) };
+    }
+    // What takes the pointer at a point of the box: in this step only the sun, where it opens the disk (graph.js: its hit,
+    // a disc of 2.1 radii, drawn only with a disk), { id, kind: 'core', tier: 'core' }; the background is null. Roadmaps,
+    // names and the other tiers come with their marks (step G2).
+    pick(x, y) {
+      const sun = this.scene && this.scene.sun, [width, height] = this.box || [this.width, this.height];
+      if (!sun || !this.universe.disk || !(x >= 0 && y >= 0 && x < width && y < height)) return null;
+      const [mx, my] = this.mapPoint(x, y);
+      return Math.hypot(mx - sun.x, my - sun.y) <= sun.r * 2.1 ? { id: sun.id, kind: 'core', tier: 'core' } : null;
+    }
+    // Where an object's mark is drawn, { x, y, r } in the box's pixels: the sun's disc while its corona is within the
+    // view and 15% round it (graph.js, screenOf, with its cull); null for every other object, whose marks come later.
+    screenOf(id) {
+      const sun = this.scene && this.scene.sun;
+      if (!sun || id == null || id !== sun.id) return null;
+      const t = this.transform, k = t.k, fit = this.boxFit(), rect = this.visibleRect(.15), reach = sun.r * 2.1;
+      if (!(sun.x + reach > rect.x && sun.x - reach < rect.x + rect.w && sun.y + reach > rect.y && sun.y - reach < rect.y + rect.h)) return null;
+      return { x: fit.x + (sun.x * k + t.x) * fit.fit, y: fit.y + (sun.y * k + t.y) * fit.fit, r: sun.r * k * fit.fit };
+    }
     tabStops() { return []; }
-    tooltipOf() { return null; }
+    // The sun's tooltip (graph.js: its hit's <title>) while it is drawn and opens a disk. Shown on the page in step G2.
+    tooltipOf(id) {
+      return this.universe && this.universe.disk && this.screenOf(id) ? 'Mathlib: click to open its key definitions and theorems, each as far from the centre as the Mathlib needed to state and prove it. Click again to close.' : null;
+    }
 
     // The same shape as TauGraph's captureState (graph.js): camera, selection, hover, references, disk, landed counts,
     // open pull requests and each star's state, age and time shown.
