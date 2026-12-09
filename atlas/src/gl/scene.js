@@ -120,19 +120,29 @@
   // ----- the areas' dust (graph.js, drawGalaxies) -----
   // A sector's dust is specks of a fixed size on screen: for each brightness class one path of all its points (far)
   // and one of every third of them (near). Each point is written as the SVG renderer writes it (toFixed(1)), so the
-  // specks lie on the same points. Per instance: position, class, the area's index + 1 (the dust pass's table key).
-  const DUST_LAYOUT = [['a_pos', 4], ['a_class', 1], ['a_galaxy', 1]];
+  // specks lie on the same points. Per instance: position, class, the area's key (the dust pass's table key).
+  // The key is held in 8 bits (the dust pass's texture): areas go in groups of DUST_GROUP, each drawn on its own, the
+  // key being the area's place in its group + 1. groups: each group's first area and its specks' first point and
+  // count in far and in near.
+  const DUST_LAYOUT = [['a_pos', 4], ['a_class', 1], ['a_galaxy', 1]], DUST_GROUP = 255;
   function packDust(galaxies) {
-    const far = [], near = [];
-    galaxies.forEach((g, index) => [0, 1, 2].forEach(cls => {
-      const points = (g.dust || []).filter(p => p.cls === cls);
-      points.forEach((p, i) => {
-        const x = +p.x.toFixed(1), y = +p.y.toFixed(1), row = [high(x), high(y), low(x), low(y), cls, index + 1];
-        far.push(...row);
-        if (i % 3 === 0) near.push(...row);
+    const far = [], near = [], groups = [], row = 6;
+    galaxies.forEach((g, index) => {
+      if (index % DUST_GROUP === 0) {
+        if (groups.length) { const last = groups[groups.length - 1]; last.far[1] = far.length / row - last.far[0]; last.near[1] = near.length / row - last.near[0]; }
+        groups.push({ base: index, far: [far.length / row, 0], near: [near.length / row, 0] });
+      }
+      [0, 1, 2].forEach(cls => {
+        const points = (g.dust || []).filter(p => p.cls === cls);
+        points.forEach((p, i) => {
+          const x = +p.x.toFixed(1), y = +p.y.toFixed(1), values = [high(x), high(y), low(x), low(y), cls, index % DUST_GROUP + 1];
+          far.push(...values);
+          if (i % 3 === 0) near.push(...values);
+        });
       });
-    }));
-    return { far: new Float32Array(far), near: new Float32Array(near) };
+    });
+    if (groups.length) { const last = groups[groups.length - 1]; last.far[1] = far.length / row - last.far[0]; last.near[1] = near.length / row - last.near[0]; }
+    return { far: new Float32Array(far), near: new Float32Array(near), groups };
   }
 
   // Each area's colours (graph.js, paintDust): the dust takes the area's progress colour, or DUST without progress, at a
