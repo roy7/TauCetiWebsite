@@ -357,41 +357,51 @@
       visit(t);
     }
   }
-  // An area's routes (indices into strokes.routes, in the universe's order) at one level (an index into ROUTE_SCALES):
+  // An area's routes (indices into strokes.routes, in the universe's order) at one level (an index into ROUTE_SCALES),
+  // made a route at a time so that the work can be spread over frames: step(deadline) works until performance.now()
+  // passes deadline (Infinity: to the end) and says whether it is done; result() is then
   // { scale, data (pieces), chunks (first piece, count, x0, y0, x1, y1 each: the box of their ends) }.
-  function packAreaRoutes(strokes, area, level) {
-    const list = strokes.areaRoutes.get(area) || [], paint = strokes.routePaint;
-    return (scale => {
-      const sag = ROUTE_SAG / scale;
-      let count = 0;
-      list.forEach(r => march(strokes.routes[r].c, sag, () => { count++; }));
-      count -= list.length;
-      const data = new Float32Array(count * STROKE_FLOATS), chunks = [];
-      let i = 0;
-      list.forEach(index => {
-        const route = strokes.routes[index], c = route.c, n0 = i;
-        let n = 0;
-        march(c, sag, () => { n++; });
-        const ts = new Float64Array(n);
-        n = 0; march(c, sag, t => { ts[n++] = t; });
-        const at = t => { const u = 1 - t, w0 = u * u * u, w1 = 3 * u * u * t, w2 = 3 * u * t * t, w3 = t * t * t; return [w0 * c[0] + w1 * c[2] + w2 * c[4] + w3 * c[6], w0 * c[1] + w1 * c[3] + w2 * c[5] + w3 * c[7]]; };
-        const xs = new Float64Array(n), ys = new Float64Array(n);
-        ts.forEach((t, j) => { const p = at(t); xs[j] = p[0]; ys[j] = p[1]; });
-        const tangent = j => { const dx = xs[j + 1] - xs[j], dy = ys[j + 1] - ys[j], l = Math.hypot(dx, dy) || 1; return [dx / l, dy / l]; };
-        for (let j = 0; j < n - 1; j++) {
-          const before = j > 0 ? tangent(j - 1) : [0, 0], after = j < n - 2 ? tangent(j + 1) : [0, 0];
-          piece(data, i++, xs[j], ys[j], xs[j + 1], ys[j + 1], before[0], before[1], after[0], after[1], paint, route.info);
+  // First each route's parameters (march, once a route), then, the count known, its pieces.
+  function routeBuilder(strokes, area, level) {
+    const list = strokes.areaRoutes.get(area) || [], paint = strokes.routePaint, scale = ROUTE_SCALES[level], sag = ROUTE_SAG / scale;
+    const params = new Array(list.length), chunks = [], at = (c, t) => {
+      const u = 1 - t, w0 = u * u * u, w1 = 3 * u * u * t, w2 = 3 * u * t * t, w3 = t * t * t;
+      return [w0 * c[0] + w1 * c[2] + w2 * c[4] + w3 * c[6], w0 * c[1] + w1 * c[3] + w2 * c[5] + w3 * c[7]];
+    };
+    let r = 0, count = 0, data = null, i = 0, done = !list.length;
+    if (done) data = new Float32Array(0);
+    const marchOne = () => { const ts = []; march(strokes.routes[list[r]].c, sag, t => { ts.push(t); }); params[r] = ts; count += ts.length - 1; };
+    const packOne = () => {
+      const route = strokes.routes[list[r]], c = route.c, ts = params[r], n = ts.length, n0 = i;
+      const xs = new Float64Array(n), ys = new Float64Array(n);
+      for (let j = 0; j < n; j++) { const p = at(c, ts[j]); xs[j] = p[0]; ys[j] = p[1]; }
+      params[r] = null;
+      const tangent = j => { const dx = xs[j + 1] - xs[j], dy = ys[j + 1] - ys[j], l = Math.hypot(dx, dy) || 1; return [dx / l, dy / l]; };
+      for (let j = 0; j < n - 1; j++) {
+        const before = j > 0 ? tangent(j - 1) : [0, 0], after = j < n - 2 ? tangent(j + 1) : [0, 0];
+        piece(data, i++, xs[j], ys[j], xs[j + 1], ys[j + 1], before[0], before[1], after[0], after[1], paint, route.info);
+      }
+      for (let f = n0; f < i; f += ROUTE_CHUNK) {
+        const last = Math.min(i, f + ROUTE_CHUNK);
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (let j = f - n0; j <= last - n0; j++) { x0 = Math.min(x0, xs[j]); y0 = Math.min(y0, ys[j]); x1 = Math.max(x1, xs[j]); y1 = Math.max(y1, ys[j]); }
+        chunks.push(f, last - f, x0, y0, x1, y1);
+      }
+    };
+    return {
+      level,
+      step(deadline) {
+        while (!done) {
+          if (!data) { marchOne(); if (++r === list.length) { data = new Float32Array(count * STROKE_FLOATS); r = 0; } }
+          else { packOne(); if (++r === list.length) done = true; }
+          if (!done && deadline !== Infinity && performance.now() >= deadline) break;
         }
-        for (let f = n0; f < i; f += ROUTE_CHUNK) {
-          const last = Math.min(i, f + ROUTE_CHUNK);
-          let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-          for (let j = f - n0; j <= last - n0; j++) { x0 = Math.min(x0, xs[j]); y0 = Math.min(y0, ys[j]); x1 = Math.max(x1, xs[j]); y1 = Math.max(y1, ys[j]); }
-          chunks.push(f, last - f, x0, y0, x1, y1);
-        }
-      });
-      return { scale, data, chunks: Float64Array.from(chunks) };
-    })(ROUTE_SCALES[level]);
+        return done;
+      },
+      result() { return { scale, data, chunks: Float64Array.from(chunks) }; }
+    };
   }
+  function packAreaRoutes(strokes, area, level) { const b = routeBuilder(strokes, area, level); b.step(Infinity); return b.result(); }
   // The routes (their cubics, widths and areas, and each area's routes) and the figures' pieces, and where each
   // roadmap's figure lies among them (its first piece and count, in the pass's roadmap arrays), so that a frame draws only
   // those it can show (pass.js, runsOf).
@@ -432,6 +442,6 @@
     };
   }
 
-  window.TauGLScene = { pack, packLanded, packMarks, packAreaRoutes, ROUTE_SCALES, progressValue, progressColor, rgb, colours: { ACCENT, TINT, BACKGROUND: '#0b1016' }, FIELD_LAYOUT, POLAR_LAYOUT, DUST_LAYOUT, LANDED_LAYOUT,
+  window.TauGLScene = { pack, packLanded, packMarks, packAreaRoutes, routeBuilder, ROUTE_SCALES, progressValue, progressColor, rgb, colours: { ACCENT, TINT, BACKGROUND: '#0b1016' }, FIELD_LAYOUT, POLAR_LAYOUT, DUST_LAYOUT, LANDED_LAYOUT,
     ROADMAP_LAYOUT, STAR_LAYOUT, ARTEFACT_LAYOUT, STROKE_LAYOUT, STROKE_FLOATS };
 })();
