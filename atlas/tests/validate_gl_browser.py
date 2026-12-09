@@ -22,6 +22,10 @@
   clean box), with forced colours at start-up and turned on at run time (waiting for a drag to end), and after a context
   lost for good, keeping the state captureState() hands over (camera, selection, references, disk, landed counts, open
   pull requests) and the progress given; no fallback when the context comes back in time, several times in a row;
+- the canvas on whole device pixels at pixel ratios 1, 1.25, 1.5, 1.75 and 2 and after a resize to an odd size: its box
+  in device pixels is whole and its drawing buffer's size, and a pattern of one-device-pixel lines drawn into the
+  buffer comes out of the browser's screenshot unblurred (control: the alignment switched off blurs it at 1.25); at
+  1.25 the sun lands where the SVG renderer draws it (to half a device pixel), and its pick and hover follow it;
 - a device pixel ratio changed at run time (DevTools' device metrics) sizes the canvas again (where the browser fires
   no media query change for an emulated ratio, as headless Chromium does, at the next resize);
 - #renderer=gl kept in the address through navigation;
@@ -29,7 +33,7 @@
 
 Usage: validate_gl_browser.py [PAGE_URL] [--shots DIR] [--only PART] [--no-stop]   (default page: index.html beside
 atlas/, as the other suites). --shots DIR keeps each camera's svg, gl and diff images there (PNG). --only runs one part:
-screenshots, clouds, export, shapes, camera, fallback or session. --no-stop reports every failed check and goes on (for measuring).
+screenshots, clouds, pixels, export, shapes, camera, fallback or session. --no-stop reports every failed check and goes on (for measuring).
 Needs a WebGL2 context: headless Chromium gives one through SwiftShader (--enable-unsafe-swiftshader)."""
 import json
 import sys
@@ -311,6 +315,150 @@ def screenshots(browser):
         result = screenshot_pair(svg, gl, label, camera)
         record(within(label), passes(result, label), result)
         ctx_svg.close(); ctx_gl.close()
+
+
+# ----- the canvas on whole device pixels ------------------------------------------------------------------------------------
+# The canvas's box on the page and its drawing buffer: device pixels of its edges, of the box's, and the browser's count.
+PLACEMENT = """() => { const g = TauExplorer.graph, r = devicePixelRatio, c = g.canvas.getBoundingClientRect(), b = g.container.getBoundingClientRect();
+  return { ratio: r, canvas: [c.left * r, c.top * r, c.width * r, c.height * r], box: [b.left * r, b.top * r, b.width * r, b.height * r],
+    buffer: [g.canvas.width, g.canvas.height], counted: g.counted ? g.counted.size : null, aligned: g.alignCanvas }; }"""
+# One-device-pixel white lines two apart drawn into the buffer over the map's background, after every frame: rows at
+# buffer rows 100-139 (columns 100-179), columns at buffer columns 220-259 (rows 100-179).
+PATTERN = """() => { const g = TauExplorer.graph; if (!g.__pattern) { g.__pattern = true; const render = g.render;
+  g.render = function () { render.call(this); const gl = this.gl, H = gl.drawingBufferHeight; if (!(H > 200)) return;
+    gl.clearColor(11 / 255, 16 / 255, 22 / 255, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.SCISSOR_TEST); gl.clearColor(1, 1, 1, 1);
+    for (let i = 0; i < 40; i += 2) { gl.scissor(100, H - (100 + i) - 1, 80, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.scissor(220 + i, H - 180, 1, 80); gl.clear(gl.COLOR_BUFFER_BIT); }
+    gl.disable(gl.SCISSOR_TEST); }; }
+  g.render(); }"""
+
+
+def whole(values):
+    return all(abs(v - round(v)) <= .01 for v in values)
+
+
+def pattern_contrast(page):
+    """The pattern as the browser shows it: the mean grey of its white and its dark rows, and of its columns, read from a
+    screenshot in device pixels where the canvas's box puts the buffer's pixels."""
+    page.evaluate(PATTERN); settle(page, 300)
+    at = page.evaluate(PLACEMENT)
+    image = np.asarray(Image.open(BytesIO(page.screenshot())).convert('RGB')).astype(float).mean(axis=2)
+    x0, y0 = int(round(at['canvas'][0])), int(round(at['canvas'][1]))
+    rows = image[y0 + 102:y0 + 138, x0 + 110:x0 + 170].mean(axis=1)
+    cols = image[y0 + 110:y0 + 170, x0 + 222:x0 + 258].mean(axis=0)
+    split = lambda a: [round(float(a[0::2].mean()), 1), round(float(a[1::2].mean()), 1)]
+    return {'rows': split(rows), 'columns': split(cols), 'placement': at}
+
+
+def sharp(result):
+    return all(white >= 240 and dark <= 30 for white, dark in (result['rows'], result['columns']))
+
+
+def step(ratio):
+    """The step between device pixels that are 64ths of a CSS pixel (graph-gl.js, sizeCanvas)."""
+    return next((n for n in range(1, 17) if abs(n / ratio * 64 - round(n / ratio * 64)) <= 1e-6), 1)
+
+
+def placed(at):
+    """The canvas's box on whole device pixels, its size the buffer's, covering the chart's box and past it by less than
+    a step on each side."""
+    c, b, s = at['canvas'], at['box'], step(at['ratio'])
+    over = (b[0] - c[0], b[1] - c[1], c[0] + c[2] - b[0] - b[2], c[1] + c[3] - b[1] - b[3])
+    return whole(c) and abs(c[2] - at['buffer'][0]) <= .01 and abs(c[3] - at['buffer'][1]) <= .01 and all(-.01 <= d < s for d in over)
+
+
+def sun_centroid(image, x, y, size):
+    """The light-weighted centre of the sun in a device-pixel screenshot, over the square of 2 * size round (x, y)."""
+    x, y = int(round(x)), int(round(y))
+    crop = image[y - size:y + size, x - size:x + size].mean(axis=2)
+    weight = np.clip(crop - np.median(image.mean(axis=2)) - 4, 0, None)
+    ys, xs = np.mgrid[y - size:y + size, x - size:x + size]
+    return [float((xs * weight).sum() / weight.sum()) + .5, float((ys * weight).sum() / weight.sum()) + .5]
+
+
+# The published page's site bar (49 px) above the chart: its box then starts at 137 CSS px, a fraction of a device pixel
+# at 1.25, 1.5 and 1.75.
+SITE_BAR = 'body { padding-top: 49px !important; box-sizing: border-box; }'
+
+
+def pixels(browser):
+    for ratio, viewport in ((1, {'width': 1440, 'height': 900}), (1.25, {'width': 1440, 'height': 900}), (1.5, {'width': 1440, 'height': 900}),
+                            (1.75, {'width': 1301, 'height': 847}), (2, {'width': 1440, 'height': 900})):
+        ctx, page = open_page(browser, 'gl', viewport=viewport, device_scale_factor=ratio)
+        page.add_style_tag(content=HIDE_CONTROLS + SITE_BAR); settle(page, 300)
+        result = pattern_contrast(page)
+        name = 'pixel ratio %g, %dx%d' % (ratio, viewport['width'], viewport['height'])
+        numbers['pattern ' + name] = result
+        print('pattern', name, json.dumps(result), flush=True)
+        record('Canvas at %s: its box is on whole device pixels, the buffer\'s size, covering the chart\'s' % name, placed(result['placement']), result['placement'])
+        record('Canvas at %s: one-device-pixel lines come out unblurred (white >= 240, dark <= 30)' % name, sharp(result), result)
+        # The canvas filling the box as before (alignment off): resampled where the box is off whole device pixels. At
+        # 1.25 this is the control, which must blur.
+        page.evaluate("() => { const g = TauExplorer.graph; g.alignCanvas = false; g.resize(); }"); settle(page, 300)
+        off = pattern_contrast(page)
+        numbers['pattern ' + name + ', alignment off'] = off
+        print('pattern', name, 'alignment off', json.dumps(off), flush=True)
+        page.evaluate("() => { const g = TauExplorer.graph; g.alignCanvas = true; g.resize(); }"); settle(page, 300)
+        if ratio == 1.25:
+            record('Control: at pixel ratio 1.25 with the alignment off the lines blur', not sharp(off), off)
+            # After a resize to an odd size, and back.
+            for size in ({'width': 1367, 'height': 771}, viewport):
+                page.set_viewport_size(size); settle(page, 600)
+                again = pattern_contrast(page)
+                label = 'pixel ratio 1.25 resized to %dx%d' % (size['width'], size['height'])
+                numbers['pattern ' + label] = again
+                print('pattern', label, json.dumps(again), flush=True)
+                record('Canvas at %s: on whole device pixels and unblurred' % label, placed(again['placement']) and sharp(again), again)
+        ctx.close()
+
+    # At 1.25 the sun lands where the SVG renderer draws it, its pick and hover follow it. A camera that puts its centre at
+    # a fraction of a pixel, the sun about 40 px across, nothing but the sun and its neighbours drawn.
+    ctx_svg, svg = open_page(browser, 'svg', viewport={'width': 1440, 'height': 900}, device_scale_factor=1.25)
+    ctx_gl, gl = open_page(browser, 'gl', viewport={'width': 1440, 'height': 900}, device_scale_factor=1.25)
+    svg.add_style_tag(content=HIDE_SVG_G1B + HIDE_CONTROLS + SITE_BAR); gl.add_style_tag(content=HIDE_CONTROLS + SITE_BAR)
+    for page in (svg, gl):
+        page.evaluate("() => TauExplorer.graph.setLanded({})")
+    home(svg); home(gl)
+    camera = svg.evaluate("""() => { const g = TauExplorer.graph, c = TauExplorer.getUniverse().core, k = 20 / c.r;
+      return { x: g.width / 2 + .37 - c.x * k, y: g.height / 2 + .61 - c.y * k, k, width: g.width, height: g.height }; }""")
+    for page in (svg, gl):
+        camera_to(page, camera); settle(page, 500)
+    where = gl.evaluate("""() => { const g = TauExplorer.graph, c = TauExplorer.getUniverse().core, s = g.screenOf(c.id), b = g.chartBox();
+      return { screen: s, box: [b.left, b.top], ratio: devicePixelRatio, canvasBox: g.canvasBox }; }""")
+    svg_where = svg.evaluate("() => TauExplorer.graph.screenOf(TauExplorer.getUniverse().core.id)")
+    record('Pixel ratio 1.25 under the site bar: the canvas lies off the box\'s corner (the camera must make up for it)', abs(where['canvasBox']['y']) > .1, where)
+    record('Pixel ratio 1.25: the sun\'s place on screen (screenOf) is the SVG renderer\'s', all(abs(where['screen'][key] - svg_where[key]) < 1e-6 for key in ('x', 'y', 'r')), [where, svg_where])
+    r = where['ratio']
+    expected = [(where['box'][0] + where['screen']['x']) * r, (where['box'][1] + where['screen']['y']) * r]
+    size = int(where['screen']['r'] * 2.3 * r)
+    def centre(page, dx=0):
+        image = np.asarray(Image.open(BytesIO(page.screenshot())).convert('RGB')).astype(float)
+        return sun_centroid(image, expected[0] + dx * r, expected[1], size)
+    a, b = centre(svg), centre(gl)
+    offset = [round(b[0] - a[0], 3), round(b[1] - a[1], 3)]
+    numbers['sun centre at 1.25, device px'] = {'expected': expected, 'svg': a, 'gl': b, 'gl - svg': offset, 'canvas offset (CSS px)': where['canvasBox']}
+    print('sun centre at 1.25', json.dumps(numbers['sun centre at 1.25, device px']), flush=True)
+    record('Pixel ratio 1.25: the GL sun is drawn where the SVG\'s is, within half a device pixel', max(map(abs, offset)) <= .5, numbers['sun centre at 1.25, device px'])
+    # The control: the GL camera a CSS pixel off is caught.
+    gl.evaluate("c => TauExplorer.graph.restoreCamera({ ...c, x: c.x + 1 })", camera); settle(gl, 500)
+    moved = centre(gl, 1)
+    numbers['sun centre at 1.25, GL camera 1 px off'] = moved
+    record('Control: the GL camera a pixel off moves the sun by more than half a device pixel', abs(moved[0] - a[0]) > .5, [a, moved])
+    camera_to(gl, camera); settle(gl, 500)
+    # Pick and hover: inside the sun's hit (2.1 radii) and just outside it, as the SVG renderer's.
+    s, reach = where['screen'], where['screen']['r'] * 2.1
+    points = [(s['x'], s['y']), (s['x'] + reach - 1.5, s['y']), (s['x'] + reach + 1.5, s['y']), (s['x'], s['y'] - reach + 1.5), (s['x'], s['y'] - reach - 1.5)]
+    picks = [[(page.evaluate("([x, y]) => { const h = TauExplorer.graph.pick(x, y); return h && h.tier; }", list(point))) for page in (svg, gl)] for point in points]
+    numbers['sun picks at 1.25 (svg, gl)'] = picks
+    record('Pixel ratio 1.25: GL picks the sun where SVG does, inside and just outside its hit', all(x == y for x, y in picks) and picks[0][1] == 'core' and picks[2][1] is None, picks)
+    hovers = []
+    for x, y in points[:3]:
+        gl.mouse.move(where['box'][0] + x, where['box'][1] + y); settle(gl, 300)
+        hovers.append(gl.evaluate("() => ({ disk: TauExplorer.graph.diskState, cursor: TauExplorer.graph.canvas.style.cursor })"))
+    gl.mouse.move(5, 5); settle(gl, 300)
+    numbers['sun hover at 1.25'] = hovers
+    record('Pixel ratio 1.25: the pointer over the sun\'s hit shows the hand, just outside it does not', hovers[0]['cursor'] == 'pointer' and hovers[1]['cursor'] == 'pointer' and hovers[2]['cursor'] == '', hovers)
+    ctx_svg.close(); ctx_gl.close()
 
 
 # ----- the sun and the landed clouds (step G1b) -----------------------------------------------------------------------------
@@ -1014,7 +1162,7 @@ with sync_playwright() as p:
     probe.close()
     numbers['context'] = info
     record('A WebGL2 context is available', bool(info), info)
-    for part, run in (('screenshots', screenshots), ('clouds', clouds), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors)):
+    for part, run in (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors)):
         if only in (None, part):
             run(browser)
     browser.close()
