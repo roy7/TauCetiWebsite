@@ -11,6 +11,13 @@
   small, at its limb at scale 900, its granules at 25, with the disk open and peeking), each with a control that must
   fail; the light of the landed clouds and of the far dust against the SVG's; the sun's pick, tooltip, hover (also when
   the camera brings it under a pointer at rest) and click as in SVG; no frame while idle with either in view;
+- step G2a: the roadmaps' marks against the SVG's, each picture taken with and without the marks so that only the
+  marks' own part is compared (the background's antialiasing left out): the overview (beacons), an area (beacons and
+  resolved roadmaps), an area highlighted (its routes), a roadmap framed (disc, figure, layers, papers; then each kind
+  alone), scale 900 on a dashed and a solid layer's rim and on a figure's line, unmapped beacons (made so in the test's
+  own universe), papers in every look (put in the test's universe: the published map has none), pixel ratio 2, a phone
+  held sideways; each with a control that hides the SVG's layer and must fail; at every camera the per-frame pass draws
+  as many areas, roadmaps, resolved roadmaps, layers and papers as the SVG renderer;
 - export through a hidden SVG graph (D11): the SVG renderer's file for the same state, element by element but for the
   declared differences, well-formed, nothing left behind (nodes, listeners), the Download button's file; print:
   beforeprint builds the graph, print shows it and hides the canvas, afterprint removes everything;
@@ -33,7 +40,7 @@
 
 Usage: validate_gl_browser.py [PAGE_URL] [--shots DIR] [--only PART] [--no-stop]   (default page: index.html beside
 atlas/, as the other suites). --shots DIR keeps each camera's svg, gl and diff images there (PNG). --only runs one part:
-screenshots, clouds, pixels, export, shapes, camera, fallback or session. --no-stop reports every failed check and goes on (for measuring).
+screenshots, clouds, pixels, marks, export, shapes, camera, fallback or session. --no-stop reports every failed check and goes on (for measuring).
 Needs a WebGL2 context: headless Chromium gives one through SwiftShader (--enable-unsafe-swiftshader)."""
 import json
 import sys
@@ -75,6 +82,19 @@ LIMITS = {'Sector zoom highlighted': {'mean': .2, 'share24': .0012}, 'Deep zoom'
           'Sun granules': {'mean': .6, 'share8': .001}, 'Sun with the disk': {'mean': 1.8, 'share24': .02},
           'Disk open, the rules at its rim': {'mean': .012, 'share12': .0002}, 'Landed sector zoom': {'mean': 2., 'share24': .02},
           'Sun at 11 px, its square': {'mean': 2., 'share24': .03},
+          # Step G2a, the marks' own part of each picture (mark_shots), from the software measurements (about 1.7 to 2
+          # times what was measured, each control at least 1.5 times over): edges antialiased alike within a level or
+          # two, but for the large layers' rims (Skia's quarter steps), the beacons of 2-3 px and their dashes.
+          # The unmapped beacons, within 7 px of each (2.4-3 px across, dashed 2 px on 2 px off): their dashes fall
+          # differently pixel by pixel (about half the difference of a missing beacon).
+          'Marks overview unmapped': {'mean': 5.5, 'share24': .09}, 'Marks area unmapped': {'mean': 5.5, 'share24': .09},
+          'Marks overview': {'mean': .4, 'share24': .001}, 'Marks area': {'mean': .15, 'share12': .0012},
+          'Marks routes': {'mean': .6, 'share24': .0014}, 'Marks roadmap': {'mean': .14, 'share24': .002},
+          'Marks figure alone': {'mean': .009, 'block8': .006}, 'Marks layers alone': {'mean': .13, 'share24': .002},
+          'Marks papers alone': {'mean': .005, 'block8': .003}, 'Marks disc alone': {'mean': .025, 'block8': .015},
+          'Marks deep dashed layer': {'mean': .03, 'share24': .0002}, 'Marks deep solid layer': {'mean': .045, 'share24': .0007},
+          'Marks deep figure': {'mean': .0025, 'block8': .0025}, 'Marks ratio 2 roadmap': {'mean': .07, 'share24': .0011, 'block8': .04},
+          'Marks phone roadmap open': {'mean': .55, 'share24': .003},
           }
 
 # Every layer of the SVG renderer that the GL renderer does not draw in this step, and the page's own controls over the
@@ -691,6 +711,174 @@ def clouds(browser):
     ctx_svg.close(); ctx_gl.close()
 
 
+# ----- step G2a: the roadmaps' marks ------------------------------------------------------------------------------------------
+# A roadmap with many layers and papers, its looks spread by progress given to both renderers alike (layers: every
+# other one 60%, the rest none, so dashed; papers: unlocked, 40%, 100%, none in turn), and the cameras: the overview
+# (beacons), its area framed (beacons and resolved discs), the same area highlighted (its routes), the roadmap framed
+# (its disc, figure, layers and papers), at scale 900 on a dashed layer's rim, on a solid one's and on a figure's line.
+MARK_SETUP = """() => { const g = TauExplorer.graph, u = TauExplorer.getUniverse();
+  const routed = new Map(); u.routes.forEach(r => [r.source, r.target].forEach(id => routed.set(id, (routed.get(id) || 0) + 1)));
+  const c = u.constellations.filter(c => !c.unmapped && c.starIds.length >= 4 && (c.figure || []).length).sort((a, b) => ((b.artefactIds || []).length - (a.artefactIds || []).length) || (b.starIds.length - a.starIds.length) || (a.id < b.id ? -1 : 1))[0];
+  const progress = {};
+  c.starIds.forEach((id, i) => { progress[id] = i % 2 ? null : 60; });
+  [0, 1, 2, 3].map(i => 'test:paper-' + i).forEach((id, i) => { progress[id] = [{ progress: 100, unlocked: true }, { progress: 40, unlocked: false }, { progress: 100, unlocked: false }, { progress: 0, unlocked: false }][i % 4]; });
+  const area = [...routed].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0][0];
+  return { id: c.id, galaxyId: c.galaxyId, area, progress, layers: c.starIds.length, unmapped: u.constellations.filter(c => c.unmapped).length, routes: u.routes.length }; }"""
+MARK_CAMERAS = """setup => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), W = g.width, H = g.height, c = u.byId.get(setup.id);
+  const at = (x, y, k) => ({ x: W / 2 - x * k, y: H / 2 - y * k, k, width: W, height: H });
+  const frame = (id, top) => { const t = g.transformWithHeadroom(g.footprint(id), top, 8); return { x: t.x, y: t.y, k: t.k, width: W, height: H }; };
+  const o = g.overviewTransform(), stars = c.starIds.map(id => u.byId.get(id));
+  const dashed = stars.filter((s, i) => i % 2)[0], solid = stars.filter((s, i) => !(i % 2))[0], line = c.figure[0], a = u.byId.get(line.source), b = u.byId.get(line.target);
+  // Scale 900 on a layer's rim (its rightmost point, a little below, where its dashes run) and on a figure line's middle.
+  return { overview: { x: o.x, y: o.y, k: o.k, width: W, height: H }, area: frame(c.galaxyId, 44), routes: frame(setup.area, 44), roadmap: frame(c.id, 36),
+    dashed: at(dashed.x + dashed.r * Math.cos(.3), dashed.y + dashed.r * Math.sin(.3), 900), solid: at(solid.x + solid.r * Math.cos(.3), solid.y + solid.r * Math.sin(.3), 900),
+    figure: at((a.x + b.x) / 2, (a.y + b.y) / 2, 900) }; }"""
+# The published map has no papers: four are put on the roadmap chosen, in each page's universe (the test's own), where
+# universe.js puts papers (an arc along the bottom of the roadmap's rim), and both renderers are given it again.
+PAPERS = """id => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), c = u.byId.get(id), ring = c.r * 1.16, step = Math.min(Math.PI / 9, Math.PI * .8 / 4);
+  if (!u.byId.has('test:paper-0')) { u.artefacts = u.artefacts || [];
+    c.artefactIds = [0, 1, 2, 3].map(index => { const angle = Math.PI / 2 + (index - 1.5) * step, a = { id: 'test:paper-' + index, label: 'Test paper ' + index, level: 'artefact', constellationId: id, x: c.x + Math.cos(angle) * ring, y: c.y + Math.sin(angle) * ring };
+      u.artefacts.push(a); u.byId.set(a.id, a); return a.id; }); }
+  g.setUniverse(u, { camera: g.captureCamera() }); }"""
+VISIBLE = "() => { const v = TauExplorer.graph.debugState().visible; return [v.galaxies, v.constellations, v.resolved, v.stars, v.artefacts]; }"
+
+
+ALL_MARKS = (MARK_LAYERS, ['strokes', 'roadmaps', 'stars', 'artefacts'])
+
+
+def mark_shots(svg, gl, svg_hide=None, kind=ALL_MARKS):
+    """Both charts with the marks and without them (the SVG's mark layers hidden, GL's mark programs off): the marks'
+    own part of each picture is its difference from the base, so that the background's own differences (the dust's
+    antialiasing) do not count. svg_hide: a layer hidden on the SVG side in the first picture (a control). kind: the
+    marks compared, (the SVG's layers, GL's programs); all of them by default."""
+    style = svg.add_style_tag(content=svg_hide + ' { display: none !important; }') if svg_hide else None
+    settle(svg, 300); settle(gl, 300)
+    a, b = shot(svg), shot(gl)
+    if style:
+        style.evaluate("e => e.remove()")
+    style = svg.add_style_tag(content=kind[0] + ' { display: none !important; }'); gl.evaluate(MARKS_GL, [False, kind[1]])
+    settle(svg, 300); settle(gl, 300)
+    base_svg, base_gl = shot(svg), shot(gl)
+    style.evaluate("e => e.remove()"); gl.evaluate(MARKS_GL, [True, kind[1]])
+    return a - base_svg, b - base_gl, a, b
+
+
+def mark_compare(name, svg, gl, svg_hide=None, keep=True, kind=ALL_MARKS, focus=None):
+    """focus: points of the chart (CSS px); then only the pixels within 7 px of them are compared (a few small marks
+    among many: the unmapped beacons)."""
+    da, db, a, b = mark_shots(svg, gl, svg_hide, kind)
+    whole = np.abs(da - db)
+    if focus is not None:
+        ratio = da.shape[1] / svg.evaluate("() => TauExplorer.graph.chartBox().width")
+        yy, xx = np.mgrid[0:da.shape[0], 0:da.shape[1]]
+        mask = np.zeros(da.shape[:2], bool)
+        for x, y in focus:
+            mask |= (xx - x * ratio) ** 2 + (yy - y * ratio) ** 2 <= (7 * ratio) ** 2
+        da, db = da[mask][:, None, :], db[mask][:, None, :]
+    result = compare(name, da, db, keep=False)
+    result['light svg'], result['light gl'] = round(float(np.abs(da).sum()) / 3, 1), round(float(np.abs(db).sum()) / 3, 1)
+    if shots and keep:
+        shots.mkdir(parents=True, exist_ok=True)
+        slug = name.lower().replace(' ', '-').replace(',', '').replace('.', '')
+        Image.fromarray(a.astype(np.uint8)).save(shots / (slug + '-svg.png'), optimize=True)
+        Image.fromarray(b.astype(np.uint8)).save(shots / (slug + '-gl.png'), optimize=True)
+        Image.fromarray(np.clip(whole * 4, 0, 255).astype(np.uint8)).save(shots / (slug + '-diff.png'), optimize=True)
+    return result
+
+
+def marks_page(browser, viewport, ratio=1):
+    pages = []
+    for renderer in ('svg', 'gl'):
+        ctx, page = open_page(browser, renderer, viewport=viewport, device_scale_factor=ratio)
+        page.add_style_tag(content=HIDE_CONTROLS + (HIDE_SVG_G2A if renderer == 'svg' else ''))
+        page.evaluate("() => TauExplorer.graph.setLanded({})")
+        home(page)
+        page.mouse.move(2, 2)
+        pages.append((ctx, page))
+    return pages
+
+
+def marks(browser):
+    (ctx_svg, svg), (ctx_gl, gl) = marks_page(browser, {'width': 1440, 'height': 900})
+    setup = svg.evaluate(MARK_SETUP)
+    numbers['marks setup'] = {key: value for key, value in setup.items() if key != 'progress'}
+    for page in (svg, gl):
+        page.evaluate("p => TauExplorer.graph.setProgress(p)", setup['progress'])
+    cams = svg.evaluate(MARK_CAMERAS, setup)
+    numbers['mark cameras'] = cams
+    record('Marks: the data has routes', setup['routes'] > 0, numbers['marks setup'])
+    for page in (svg, gl):
+        page.evaluate(PAPERS, setup['id'])
+    record('Marks: the GL page draws with GL', drawing(gl) == 'gl', gl.evaluate("() => TauExplorer.renderer"))
+
+    def pair(name, camera, highlight=None, controls=(), kind=ALL_MARKS, focus=None):
+        for page in (svg, gl):
+            page.evaluate("id => TauExplorer.graph.select(id)", highlight)
+            camera_to(page, camera)
+        settle(svg, 500); settle(gl, 500)
+        same = svg.evaluate("() => TauExplorer.graph.captureCamera()") == gl.evaluate("() => TauExplorer.graph.captureCamera()")
+        record(name + ': both renderers have the same camera', same)
+        counts = [svg.evaluate(VISIBLE), gl.evaluate(VISIBLE)]
+        numbers[name + ': visible areas, roadmaps, resolved, layers, papers (SVG, GL)'] = counts
+        record(name + ': the per-frame pass draws what the SVG renderer draws (areas, roadmaps, resolved, layers, papers)', counts[0] == counts[1], counts)
+        points = svg.evaluate(focus) if focus else None
+        result = mark_compare(name, svg, gl, kind=kind, focus=points)
+        record(within(name), passes(result, name), result)
+        for label, hide in controls:
+            control = mark_compare('Control %s, %s' % (name, label), svg, gl, hide, keep=False, kind=kind, focus=points)
+            record('Control %s, %s fails the thresholds of its camera' % (name, label), not passes(control, name), control)
+        return result
+    pair('Marks overview', cams['overview'], None, (('the SVG beacons hidden', '.tau-beacon'),))
+    pair('Marks area', cams['area'], None, (('the SVG roadmaps hidden', '.tau-layer-constellation'),))
+    pair('Marks routes', cams['routes'], setup['area'], (('the SVG routes hidden', '.tau-route'),))
+    pair('Marks roadmap', cams['roadmap'], None, (('the SVG layers hidden', '.tau-layer-star'), ('the SVG disc hidden', '.tau-constellation-disc')))
+    # Each kind of mark there on its own (the others drawn in both pictures): its own light, compared.
+    pair('Marks figure alone', cams['roadmap'], None, (('the SVG figure hidden', '.tau-layer-figure'),), ('.tau-layer-figure', ['strokes']))
+    pair('Marks layers alone', cams['roadmap'], None, (('the SVG layers hidden', '.tau-layer-star'),), ('.tau-layer-star', ['stars']))
+    pair('Marks papers alone', cams['roadmap'], None, (('the SVG papers hidden', '.tau-layer-artefact'),), ('.tau-layer-artefact', ['artefacts']))
+    pair('Marks disc alone', cams['roadmap'], None, (('the SVG roadmaps hidden', '.tau-layer-constellation'),), ('.tau-layer-constellation', ['roadmaps']))
+    pair('Marks deep dashed layer', cams['dashed'], None, (('the SVG layers hidden', '.tau-layer-star'),))
+    pair('Marks deep solid layer', cams['solid'], None, (('the SVG layers hidden', '.tau-layer-star'),))
+    pair('Marks deep figure', cams['figure'], None, (('the SVG figure hidden', '.tau-layer-figure'),))
+    # The published map has no area without a roadmap: some roadmaps are made unmapped in both pages' universes (the
+    # test's own), and both renderers given them again, for the dashed beacons (2 px on, 2 px off, #8a99a8, 1 px).
+    for page in (svg, gl):
+        page.evaluate("""() => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), camera = g.captureCamera();
+          u.constellations.forEach((c, i) => { if (i % 25 === 3) c.unmapped = true; }); g.setUniverse(u, { camera }); }""")
+    # Compared where they are: within 7 px of each unmapped roadmap in view.
+    unmapped = """() => { const g = TauExplorer.graph, t = g.transform, u = TauExplorer.getUniverse();
+      return u.constellations.filter(c => c.unmapped).map(c => [c.x * t.k + t.x, c.y * t.k + t.y]).filter(([x, y]) => x > -8 && y > -8 && x < g.width + 8 && y < g.height + 8); }"""
+    pair('Marks overview unmapped', cams['overview'], None, (('the SVG unmapped beacons hidden', '.tau-unmapped-node .tau-beacon'),), focus=unmapped)
+    pair('Marks area unmapped', cams['area'], None, (('the SVG unmapped beacons hidden', '.tau-unmapped-node .tau-beacon'),), focus=unmapped)
+    for page in (svg, gl):
+        page.evaluate("""() => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), camera = g.captureCamera();
+          u.constellations.forEach((c, i) => { if (i % 25 === 3) delete c.unmapped; }); g.setUniverse(u, { camera }); }""")
+    # A frame with the marks: what the per-frame pass costs (its own time, the texture's upload included).
+    for name in ('overview', 'roadmap'):
+        camera_to(gl, cams[name]); settle(gl, 300)
+        numbers['GL frame and pass at the %s (software GL)' % name] = gl.evaluate("() => { const g = TauExplorer.graph; g.render(); const d = g.debugState().gl; return { frameMs: d.frameMs, passMs: d.passMs, draws: d.draws }; }")
+    ctx_svg.close(); ctx_gl.close()
+    # A pixel ratio of 2 (the roadmap framed), and a phone held sideways with the roadmap open (its chart under 160 px,
+    # the map scaled into it: the papers and beacons with it, the non-scaling strokes not).
+    for label, viewport, ratio in (('Marks ratio 2 roadmap', {'width': 1440, 'height': 900}, 2), ('Marks phone roadmap open', {'width': 568, 'height': 320}, 1)):
+        (ctx_svg, svg), (ctx_gl, gl) = marks_page(browser, viewport, ratio)
+        for page in (svg, gl):
+            page.evaluate(PAPERS, setup['id'])
+            page.evaluate("p => TauExplorer.graph.setProgress(p)", setup['progress'])
+        if ratio == 1:
+            for page in (svg, gl):
+                page.evaluate("id => TauExplorer.openItem(id)", setup['id'])
+                settle(page, 1200)
+            camera = svg.evaluate("() => TauExplorer.graph.captureCamera()")
+            for page in (svg, gl):
+                page.evaluate("() => TauExplorer.graph.select(null)")
+        else:
+            camera = svg.evaluate(MARK_CAMERAS, setup)['roadmap']
+        # At the phone's camera the map is far out: its beacons, scaled with it.
+        pair(label, camera, None, (('the SVG layers hidden', '.tau-layer-star'), ('the SVG papers hidden', '.tau-layer-artefact')) if ratio == 2 else (('the SVG beacons hidden', '.tau-beacon'),))
+        ctx_svg.close(); ctx_gl.close()
+
+
 # ----- export and print through the SVG renderer (D11) ----------------------------------------------------------------------
 # The same state on both pages: a roadmap with landed pull requests opened (selected, framed), references shown, the disk
 # peeking. GL's file must be the SVG renderer's but for the gradients' ids (tau-graph-N, each SVG graph's own number).
@@ -1174,7 +1362,7 @@ with sync_playwright() as p:
     probe.close()
     numbers['context'] = info
     record('A WebGL2 context is available', bool(info), info)
-    for part, run in (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors)):
+    for part, run in (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors)):
         if only in (None, part):
             run(browser)
     browser.close()
