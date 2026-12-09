@@ -65,19 +65,19 @@
     return { vao, buffers };
   }
 
-  // Draws runs of instances ([first, count] each) of a vertex array made by vertexArray from one buffer with the
-  // layout given, as quads: its per-instance attributes are pointed at each run's first instance in turn.
+  // Draws runs of instances (flat: first, count, first, count, ...) of a vertex array made by vertexArray from one
+  // buffer with the layout given, as quads: its per-instance attributes are pointed at each run's first instance in turn.
   function drawRuns(gl, prog, mesh, layout, runs) {
     if (!runs.length) return 0;
     const stride = layout.reduce((total, [, size]) => total + size, 0) * 4;
     gl.bindVertexArray(mesh.vao); gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffers[0]);
-    runs.forEach(([first, count]) => {
-      let offset = first * stride;
+    for (let i = 0; i < runs.length; i += 2) {
+      let offset = runs[i] * stride;
       layout.forEach(([name, size]) => { gl.vertexAttribPointer(prog.attributes.indexOf(name), size, gl.FLOAT, false, stride, offset); offset += size * 4; });
-      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, count);
-    });
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, runs[i + 1]);
+    }
     gl.bindVertexArray(null);
-    return runs.length;
+    return runs.length / 2;
   }
 
   // The unit quad every instanced mark is drawn on: two triangles, corners at -1 and 1.

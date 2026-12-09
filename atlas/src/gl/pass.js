@@ -15,13 +15,16 @@
   // pass: scene.marks.pass. view: { rect: graph.js's cullRect, the view and 15% of it each side, in map units; k: the
   // camera's scale; resolve: the threshold in px (graph.js, thresholds) }. flags: the state texture's bytes, two per mark
   // (this pass writes the first of each). Returns the lists of what is drawn (indices into the scene's arrays) and
-  // whether any flag changed, and the runs of instances worth drawing (runs).
+  // whether any flag changed, and the runs of instances worth drawing (runs). The lists and runs are the pass's own
+  // arrays, emptied and filled again each frame (no garbage per frame): read them before the next run.
   function run(pass, view, flags) {
     const { x: rx, y: ry, w: rw, h: rh } = view.rect, k = view.k, x1 = rx + rw, y1 = ry + rh;
     // graph.js, collectScene: intersects(x, y, r)
     const meets = (x, y, r) => x + r > rx && x - r < x1 && y + r > ry && y - r < y1;
     const areas = pass.areas, roadmaps = pass.roadmaps, stars = pass.stars, artefacts = pass.artefacts, off = pass.offsets;
-    const lists = { areas: [], roadmaps: [], resolved: [], stars: [], artefacts: [] };
+    const kept = pass.kept || (pass.kept = { lists: { areas: [], roadmaps: [], resolved: [], stars: [], artefacts: [] }, runs: { roadmaps: [], stars: [], artefacts: [], figures: [] } });
+    const lists = kept.lists;
+    Object.values(lists).forEach(list => { list.length = 0; });
     let changed = false;
     const set = (index, value) => { const at = index * 2; if (flags[at] !== value) { flags[at] = value; changed = true; } };
     const seen = pass.seen || (pass.seen = new Uint8Array(pass.total));
@@ -41,18 +44,20 @@
       }
     }
     for (let i = 0; i < pass.total; i++) set(i, seen[i]);
-    return { lists, changed, runs: runsOf(pass, lists) };
+    return { lists, changed, runs: runsOf(pass, lists, kept.runs) };
   }
 
-  // The instances a frame draws, as runs [first, count] in each mark's packed order, neighbours merged: the roadmaps in
-  // view; the layers, papers and figure lines of the resolved ones (their own flags still decide each layer and paper).
-  // A software rasteriser runs the vertex shader for every instance drawn, shown or not: so only these are drawn.
-  function runsOf(pass, lists) {
-    const r = pass.roadmaps, out = { roadmaps: [], stars: [], artefacts: [], figures: [] };
+  // The instances a frame draws, as runs in each mark's packed order (flat: first, count, first, count, ...), neighbours
+  // merged: the roadmaps in view; the layers, papers and figure lines of the resolved ones (their own flags still decide
+  // each layer and paper). A software rasteriser runs the vertex shader for every instance drawn, shown or not: so only
+  // these are drawn. out: the arrays to fill (emptied first).
+  function runsOf(pass, lists, out) {
+    const r = pass.roadmaps;
+    Object.values(out).forEach(list => { list.length = 0; });
     const add = (list, first, count) => {
       if (!(count > 0)) return;
-      const last = list[list.length - 1];
-      if (last && last[0] + last[1] === first) last[1] += count; else list.push([first, count]);
+      const n = list.length;
+      if (n && list[n - 2] + list[n - 1] === first) list[n - 1] += count; else list.push(first, count);
     };
     lists.roadmaps.forEach(c => add(out.roadmaps, c, 1));
     lists.resolved.forEach(c => {

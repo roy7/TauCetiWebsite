@@ -317,50 +317,110 @@
   // highlighted; kind 1 a figure's line, shown while its roadmap (owner, a roadmap index) is resolved. Consecutive pieces
   // of one curve meet at a mitre the vertex shader builds from both tangents, so they neither overlap nor leave a gap.
   const STROKE_LAYOUT = [['a_p0', 4], ['a_p1', 4], ['a_joins', 4], ['a_paint', 4], ['a_info', 4]], STROKE_FLOATS = 20;
-  // A route's cubic is cut into pieces of about ROUTE_STEP map units (at most ROUTE_PIECES): at scale 900 such a piece
-  // departs from the curve by well under a pixel where a route bends most.
-  const ROUTE_STEP = 4, ROUTE_PIECES = 4096;
-  function polyline(out, points, paint, info) {
-    const n = points.length - 1, tangent = j => { const dx = points[j + 1][0] - points[j][0], dy = points[j + 1][1] - points[j][1], l = Math.hypot(dx, dy) || 1; return [dx / l, dy / l]; };
-    for (let j = 0; j < n; j++) {
-      const a = points[j], b = points[j + 1], before = j > 0 ? tangent(j - 1) : [0, 0], after = j < n - 1 ? tangent(j + 1) : [0, 0];
-      out.push(high(a[0]), high(a[1]), low(a[0]), low(a[1]), high(b[0]), high(b[1]), low(b[0]), low(b[1]), ...before, ...after, ...paint, ...info);
+  // A piece written into out (a Float32Array) as piece number i: its ends, the tangents before and after it (0, 0 at an
+  // end of its curve), its paint and info.
+  function piece(out, i, ax, ay, bx, by, tx0, ty0, tx1, ty1, paint, info) {
+    const o = i * STROKE_FLOATS;
+    out[o] = high(ax); out[o + 1] = high(ay); out[o + 2] = low(ax); out[o + 3] = low(ay);
+    out[o + 4] = high(bx); out[o + 5] = high(by); out[o + 6] = low(bx); out[o + 7] = low(by);
+    out[o + 8] = tx0; out[o + 9] = ty0; out[o + 10] = tx1; out[o + 11] = ty1;
+    out.set(paint, o + 12); out.set(info, o + 16);
+  }
+
+  // ----- routes: pieces from the curve's curvature -----
+  // A route shows only while one of its areas is highlighted (paintRoutes), and a highlight stays through any zoom, so a
+  // route can be on screen at every scale up to the camera's largest, 900. A chord of length s on a curve of curvature
+  // κ departs from it by s²κ/8: each piece is as long as keeps that under ROUTE_SAG px at the level's scale, the
+  // curvature taken as the largest at the piece's start, middle and end. Pieces are made per area, the first time it is
+  // highlighted at a scale that needs it (packAreaRoutes), at three levels: a frame takes the first whose scale is at
+  // least its own, and only the chunks of ROUTE_CHUNK pieces near the view are drawn (program-stroke.js).
+  const ROUTE_SAG = .25, ROUTE_SCALES = [4, 60, 900], ROUTE_CHUNK = 64, ROUTE_MIN_PIECES = 8;
+  // The route's path as universe.js writes it (M start C c1 c2 end), read back as numbers.
+  const cubicOf = path => { const n = String(path).match(/-?\d*\.?\d+(?:e[-+]?\d+)?/gi); return n && n.length === 8 ? Float64Array.from(n.map(Number)) : null; };
+  // The curvature of the cubic c (x0, y0, ... x3, y3) at t, and its speed |B'(t)|.
+  function bend(c, t) {
+    const u = 1 - t;
+    const dx = 3 * (u * u * (c[2] - c[0]) + 2 * u * t * (c[4] - c[2]) + t * t * (c[6] - c[4])), dy = 3 * (u * u * (c[3] - c[1]) + 2 * u * t * (c[5] - c[3]) + t * t * (c[7] - c[5]));
+    const ex = 6 * (u * (c[4] - 2 * c[2] + c[0]) + t * (c[6] - 2 * c[4] + c[2])), ey = 6 * (u * (c[5] - 2 * c[3] + c[1]) + t * (c[7] - 2 * c[5] + c[3]));
+    const speed = Math.hypot(dx, dy) || 1e-12;
+    return [Math.abs(dx * ey - dy * ex) / (speed * speed * speed), speed];
+  }
+  // The parameters where the pieces of c meet, for a sag of `sag` map units: visit(t) for each, 0 and 1 included.
+  function march(c, sag, visit) {
+    const most = 1 / ROUTE_MIN_PIECES, step = t => { const [k, v] = bend(c, Math.min(1, t)); return k > 0 ? Math.sqrt(8 * sag / k) / v : Infinity; };
+    let t = 0;
+    visit(0);
+    while (t < 1) {
+      let dt = Math.min(most, step(t));
+      dt = Math.min(dt, step(t + dt / 2), step(t + dt));
+      t = 1 - t <= dt * 1.0001 ? 1 : t + dt;
+      visit(t);
     }
   }
-  // The route's path as universe.js writes it (M start C c1 c2 end), read back as numbers.
-  const cubicOf = path => { const n = String(path).match(/-?\d*\.?\d+(?:e[-+]?\d+)?/gi); return n && n.length === 8 ? n.map(Number) : null; };
-  // Beside the pieces, where each set's pieces lie, so that a frame draws only those it can show (graph-gl.js, runs):
-  // each area's routes (a route under both its areas), as [first piece, count], and each roadmap's figure (its first
-  // piece and count, in the pass's roadmap arrays).
+  // An area's routes (indices into strokes.routes, in the universe's order) at one level (an index into ROUTE_SCALES):
+  // { scale, data (pieces), chunks (first piece, count, x0, y0, x1, y1 each: the box of their ends) }.
+  function packAreaRoutes(strokes, area, level) {
+    const list = strokes.areaRoutes.get(area) || [], paint = strokes.routePaint;
+    return (scale => {
+      const sag = ROUTE_SAG / scale;
+      let count = 0;
+      list.forEach(r => march(strokes.routes[r].c, sag, () => { count++; }));
+      count -= list.length;
+      const data = new Float32Array(count * STROKE_FLOATS), chunks = [];
+      let i = 0;
+      list.forEach(index => {
+        const route = strokes.routes[index], c = route.c, n0 = i;
+        let n = 0;
+        march(c, sag, () => { n++; });
+        const ts = new Float64Array(n);
+        n = 0; march(c, sag, t => { ts[n++] = t; });
+        const at = t => { const u = 1 - t, w0 = u * u * u, w1 = 3 * u * u * t, w2 = 3 * u * t * t, w3 = t * t * t; return [w0 * c[0] + w1 * c[2] + w2 * c[4] + w3 * c[6], w0 * c[1] + w1 * c[3] + w2 * c[5] + w3 * c[7]]; };
+        const xs = new Float64Array(n), ys = new Float64Array(n);
+        ts.forEach((t, j) => { const p = at(t); xs[j] = p[0]; ys[j] = p[1]; });
+        const tangent = j => { const dx = xs[j + 1] - xs[j], dy = ys[j + 1] - ys[j], l = Math.hypot(dx, dy) || 1; return [dx / l, dy / l]; };
+        for (let j = 0; j < n - 1; j++) {
+          const before = j > 0 ? tangent(j - 1) : [0, 0], after = j < n - 2 ? tangent(j + 1) : [0, 0];
+          piece(data, i++, xs[j], ys[j], xs[j + 1], ys[j + 1], before[0], before[1], after[0], after[1], paint, route.info);
+        }
+        for (let f = n0; f < i; f += ROUTE_CHUNK) {
+          const last = Math.min(i, f + ROUTE_CHUNK);
+          let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+          for (let j = f - n0; j <= last - n0; j++) { x0 = Math.min(x0, xs[j]); y0 = Math.min(y0, ys[j]); x1 = Math.max(x1, xs[j]); y1 = Math.max(y1, ys[j]); }
+          chunks.push(f, last - f, x0, y0, x1, y1);
+        }
+      });
+      return { scale, data, chunks: Float64Array.from(chunks) };
+    })(ROUTE_SCALES[level]);
+  }
+  // The routes (their cubics, widths and areas, and each area's routes) and the figures' pieces, and where each
+  // roadmap's figure lies among them (its first piece and count, in the pass's roadmap arrays), so that a frame draws only
+  // those it can show (pass.js, runsOf).
   function packStrokes(universe, layout) {
-    const routes = [], figures = [], galaxyIndex = new Map((universe.galaxies || []).map((g, i) => [g.id, i])), areaRoutes = new Map();
-    const pieces = list => list.length / STROKE_FLOATS, p = layout.pass.roadmaps;
+    const galaxyIndex = new Map((universe.galaxies || []).map((g, i) => [g.id, i])), areaRoutes = new Map(), routes = [];
+    const p = layout.pass.roadmaps, figure = rgb('#4f5f6d');
     p.figFirst = new Int32Array(layout.roadmaps.length); p.figCount = new Int32Array(layout.roadmaps.length);
-    const route = rgb('#6f8496'), figure = rgb('#4f5f6d');
     (universe.routes || []).forEach(r => {
       const c = cubicOf(r.path), a = galaxyIndex.get(r.source), b = galaxyIndex.get(r.target);
       if (!c || a === undefined || b === undefined) return;
-      const [x0, y0, x1, y1, x2, y2, x3, y3] = c, rough = Math.hypot(x1 - x0, y1 - y0) + Math.hypot(x2 - x1, y2 - y1) + Math.hypot(x3 - x2, y3 - y2);
-      const n = Math.max(8, Math.min(ROUTE_PIECES, Math.ceil(rough / ROUTE_STEP))), points = [];
-      for (let j = 0; j <= n; j++) {
-        const t = j / n, u = 1 - t, w0 = u * u * u, w1 = 3 * u * u * t, w2 = 3 * u * t * t, w3 = t * t * t;
-        points.push([w0 * x0 + w1 * x1 + w2 * x2 + w3 * x3, w0 * y0 + w1 * y1 + w2 * y2 + w3 * y3]);
-      }
-      const first = pieces(routes);
-      polyline(routes, points, [...route, .6], [.7 + Math.min(1, Math.log1p(r.dependencies) * .18), 0, a, b]);
-      [a, b].forEach(area => (areaRoutes.get(area) || areaRoutes.set(area, []).get(area)).push([first, pieces(routes) - first]));
+      [a, b].forEach(area => (areaRoutes.get(area) || areaRoutes.set(area, []).get(area)).push(routes.length));
+      routes.push({ c, info: Float32Array.of(.7 + Math.min(1, Math.log1p(r.dependencies) * .18), 0, a, b) });
     });
     // A figure's lines, roadmap by roadmap in the order of the marks (graph.js, renderConstellations).
-    layout.roadmaps.forEach((c, i) => {
-      p.figFirst[i] = pieces(figures);
+    const ends = segment => [universe.byId.get(segment.source), universe.byId.get(segment.target)];
+    let count = 0;
+    layout.roadmaps.forEach(c => (c.figure || []).forEach(segment => { const [a, b] = ends(segment); if (a && b) count++; }));
+    const figures = new Float32Array(count * STROKE_FLOATS);
+    let i = 0;
+    layout.roadmaps.forEach((c, index) => {
+      p.figFirst[index] = i;
       (c.figure || []).forEach(segment => {
-        const a = universe.byId.get(segment.source), b = universe.byId.get(segment.target);
+        const [a, b] = ends(segment);
         if (!a || !b) return;
-        polyline(figures, [[a.x, a.y], [b.x, b.y]], [...figure, segment.real ? .32 : .14], [segment.real ? .8 : .6, 1, i, 0]);
+        piece(figures, i++, a.x, a.y, b.x, b.y, 0, 0, 0, 0, [...figure, segment.real ? .32 : .14], [segment.real ? .8 : .6, 1, index, 0]);
       });
-      p.figCount[i] = pieces(figures) - p.figFirst[i];
+      p.figCount[index] = i - p.figFirst[index];
     });
-    return { routes: new Float32Array(routes), figures: new Float32Array(figures), galaxyIndex, areaRoutes };
+    return { routes, figures, galaxyIndex, areaRoutes, routePaint: Float32Array.of(...rgb('#6f8496'), .6) };
   }
 
   function pack(universe, progressOf) {
@@ -372,6 +432,6 @@
     };
   }
 
-  window.TauGLScene = { pack, packLanded, packMarks, progressValue, progressColor, rgb, colours: { ACCENT, TINT, BACKGROUND: '#0b1016' }, FIELD_LAYOUT, POLAR_LAYOUT, DUST_LAYOUT, LANDED_LAYOUT,
+  window.TauGLScene = { pack, packLanded, packMarks, packAreaRoutes, ROUTE_SCALES, progressValue, progressColor, rgb, colours: { ACCENT, TINT, BACKGROUND: '#0b1016' }, FIELD_LAYOUT, POLAR_LAYOUT, DUST_LAYOUT, LANDED_LAYOUT,
     ROADMAP_LAYOUT, STAR_LAYOUT, ARTEFACT_LAYOUT, STROKE_LAYOUT, STROKE_FLOATS };
 })();
