@@ -31,30 +31,33 @@ def settle(page, ms=500):
 READ = """const LEVEL = { constellation: 'roadmap', star: 'star', planet: 'planet', artefact: 'artefact', mathlib: 'disk' };
   const read = e => { let n; const host = TauExplorer.graph.container;
     if (e === host || e.matches('svg.tau-graph')) return null;
-    if ((n = e.closest('g.tau-label'))) return { id: n.getAttribute('data-label-for'), tier: 'name' };
-    if ((n = e.closest('.tau-link-card [data-end]'))) return { id: n.getAttribute('data-node-id'), tier: 'card' };
-    if (e.closest('.tau-link-card')) return { id: null, tier: 'card' };
-    if ((n = e.closest('g.tau-live'))) return { id: n.__data__.key, tier: 'live' };
-    if (e.matches('.tau-link-hit')) return { id: e.__data__.id, tier: 'link' };
-    if (e.matches('.tau-core-hit')) return { id: e.closest('[data-node-id]').getAttribute('data-node-id'), tier: 'core' };
-    if ((n = e.closest('.tau-node'))) return { id: n.getAttribute('data-node-id'), tier: LEVEL[n.getAttribute('data-level')] };
-    return { id: '?', tier: e.localName + '.' + e.getAttribute('class') }; };
-  const inert = e => e.matches('.tau-distance-ring, .tau-sector-rule, .tau-system-link');"""
+    if ((n = e.closest('g.tau-label'))) return { id: n.getAttribute('data-label-for'), kind: [...n.classList].find(c => c.startsWith('tau-label-')).slice(10), tier: 'name' };
+    if ((n = e.closest('.tau-link-card [data-end]'))) return { id: n.getAttribute('data-node-id'), kind: 'card', tier: 'card' };
+    if (e.closest('.tau-link-card')) return { id: null, kind: 'card', tier: 'card' };
+    if ((n = e.closest('g.tau-live'))) return { id: n.__data__.key, kind: 'live', tier: 'live' };
+    if (e.matches('.tau-link-hit')) return { id: e.__data__.id, kind: 'link', tier: 'link' };
+    if (e.matches('.tau-core-hit')) return { id: e.closest('[data-node-id]').getAttribute('data-node-id'), kind: 'core', tier: 'core' };
+    if ((n = e.closest('.tau-node'))) return { id: n.getAttribute('data-node-id'), kind: n.getAttribute('data-level'), tier: LEVEL[n.getAttribute('data-level')] };
+    return { id: '?', kind: '?', tier: e.localName + '.' + e.getAttribute('class') }; };
+  // An open pull request's star that has faded to nothing (its group's or its circles' computed opacity 0) acts on
+  // nothing, as the guides do (inventory 7.10).
+  const faded = e => { const star = e.closest('g.tau-live'); return !!star && (+getComputedStyle(star).opacity <= 0 || +getComputedStyle(star.querySelector('.tau-live-halo')).opacity <= 0); };
+  const inert = e => e.matches('.tau-distance-ring, .tau-sector-rule, .tau-system-link') || faded(e);"""
 
-# pick on a grid of points against the topmost element there (under the 1-pixel guides that act on nothing, the element
-# below them); points under the page's own controls are left out.
+# pick on a grid of points against the topmost element there (under the 1-pixel guides and faded stars that act on
+# nothing, the element below them). A point under the page's own controls over the map acts on nothing in the chart: null.
 GRID = """step => { """ + READ + """
   const g = TauExplorer.graph, box = g.chartBox(), host = g.container, out = { points: 0, covered: 0, inert: 0, background: 0, tiers: {}, mismatches: 0, disagree: [] };
   for (let y = step / 2; y < box.height; y += step) for (let x = step / 2; x < box.width; x += step) {
     const top = document.elementFromPoint(box.left + x, box.top + y);
-    if (!top || !host.contains(top)) { out.covered++; continue; }
+    if (!top || !host.contains(top)) { out.covered++; const got = g.pick(x, y); if (got !== null) { out.mismatches++; out.disagree.push({ x, y, expected: null, got, top: top && top.localName + '.' + top.getAttribute('class') }); } continue; }
     let expected;
     if (inert(top)) { out.inert++; const under = document.elementsFromPoint(box.left + x, box.top + y).find(e => host.contains(e) && !inert(e)); expected = under ? read(under) : null; }
     else expected = read(top);
     const got = g.pick(x, y);
     out.points++;
     if (!expected) out.background++; else out.tiers[expected.tier] = (out.tiers[expected.tier] || 0) + 1;
-    const same = expected === null ? got === null : !!got && got.id === expected.id && got.tier === expected.tier;
+    const same = expected === null ? got === null : !!got && got.id === expected.id && got.kind === expected.kind && got.tier === expected.tier;
     if (!same) { out.mismatches++; if (out.disagree.length < 8) out.disagree.push({ x, y, expected, got, top: top.localName + '.' + top.getAttribute('class') }); }
   }
   return out; }"""
@@ -68,18 +71,44 @@ SCREEN = """n => { const g = TauExplorer.graph, box = g.chartBox(), v = g.visibl
     ['roadmap', sample(v.constellations).map(d => { const m = mark('constellation', d.id); return [d.id, m, m && m.querySelector(d.resolved ? '.tau-constellation-disc' : '.tau-beacon')]; })],
     ['star', sample(v.stars).map(d => { const m = mark('star', d.id); return [d.id, m, m && m.querySelector('.tau-star-core')]; })],
     ['planet', sample(v.planets).map(d => { const m = mark('planet', d.id); return [d.id, m, m && m.querySelector('.tau-planet-body')]; })],
-    ['artefact', sample(v.artefacts).map(d => [d.id, mark('artefact', d.id), null])],
-    ['disk', sample(v.disk).map(d => { const m = mark('disk', d.id); return [d.id, m && m.querySelector('.tau-disk-hit'), null]; })],
-    ['core', g.universe.core ? [[g.universe.core.id, map.querySelector('.tau-core-disc'), map.querySelector('.tau-core-disc')]] : []],
-    ['live', sample([...g.layers.live.node().children]).map(e => [e.__data__.key, e.querySelector('.tau-live-core'), null])]];
+    // A paper: half its body diamond's height (6 px to its points). A disk item: half its core dot's stroke width (a dot of
+    // that diameter), times the box's fit. An open pull request: its halo circle's half-width (not while flaring: CSS scales it).
+    ['artefact', sample(v.artefacts).map(d => { const m = mark('artefact', d.id); return [d.id, m, m && (e => e.getBoundingClientRect().height / 2)(m.querySelector('.tau-artefact-body'))]; })],
+    ['disk', sample(v.disk).map(d => { const m = mark('disk', d.id); return [d.id, m && m.querySelector('.tau-disk-hit'), m && parseFloat(m.querySelector('.tau-disk-core').getAttribute('stroke-width')) / 2 * g.boxFit().fit]; })],
+    // The sun counts as drawn while its corona (2.1 times its disc) meets the view and 15% of it each side (the cull).
+    ['core', g.universe.core && (b => { const r = b.width / 2 * 2.1, x = b.left + b.width / 2 - box.left, y = b.top + b.height / 2 - box.top;
+      if (x + r > -.15 * box.width && x - r < 1.15 * box.width && y + r > -.15 * box.height && y - r < 1.15 * box.height) return true;
+      out.checked.coreNotDrawn = 1; if (g.screenOf(g.universe.core.id) !== null) out.bad.push({ kind: 'core not drawn', s: g.screenOf(g.universe.core.id) }); return false; })(map.querySelector('.tau-core-disc').getBoundingClientRect())
+      ? [[g.universe.core.id, map.querySelector('.tau-core-disc'), map.querySelector('.tau-core-disc')]] : []],
+    ['live', sample([...g.layers.live.node().children].filter(e => g.screenOf(e.__data__.key))).map(e => [e.__data__.key, e.querySelector('.tau-live-core'), e.__state === 'merged' ? null : e.querySelector('.tau-live-halo')])]];
   for (const [kind, rows] of groups) for (const [id, element, disc] of rows) {
     const s = g.screenOf(id), b = element && element.getBoundingClientRect(), x = b && b.left + b.width / 2 - box.left, y = b && b.top + b.height / 2 - box.top;
     out.checked[kind] = (out.checked[kind] || 0) + 1;
-    const r = disc ? disc.getBoundingClientRect().width / 2 : null;
+    const r = disc == null ? null : typeof disc === 'number' ? disc : disc.getBoundingClientRect().width / 2;
     if (!b || !s || Math.abs(s.x - x) > 1 || Math.abs(s.y - y) > 1 || !(s.r > 0) || (r !== null && Math.abs(s.r - r) > 1)) out.bad.push({ kind, id, s, dom: b && [x, y, r] });
+  }
+  // A star faded to nothing, or beyond the box by the canvas's reach (its halo at a flare's 2.3 times and 2 px), is not drawn.
+  for (const e of g.layers.live.node().children) {
+    const halo = e.querySelector('.tau-live-halo'), b = e.querySelector('.tau-live-core').getBoundingClientRect(), cx = b.left + b.width / 2 - box.left, cy = b.top + b.height / 2 - box.top;
+    const reach = (e.__state === 'merged' ? +halo.getAttribute('r') * e.__liveScale * g.transform.k * g.boxFit().fit : halo.getBoundingClientRect().width / 2) * 2.3 + 2;
+    const gone = +getComputedStyle(e).opacity <= 0 || +getComputedStyle(halo).opacity <= 0 || cx + reach < 0 || cy + reach < 0 || cx - reach > box.width || cy - reach > box.height;
+    if (gone) { out.checked.liveNotDrawn = (out.checked.liveNotDrawn || 0) + 1; if (g.screenOf(e.__data__.key) !== null) out.bad.push({ kind: 'live not drawn', id: e.__data__.key, s: g.screenOf(e.__data__.key) }); }
   }
   const far = g.universe.constellations.find(c => !v.constellations.includes(c));
   if (far) { out.checked.undrawn = 1; if (g.screenOf(far.id) !== null) out.bad.push({ kind: 'undrawn', id: far.id, s: g.screenOf(far.id) }); }
+  return out; }"""
+
+# Open pull requests' stars faded to nothing (computed opacity 0): pick at their centre reports what lies under them, never
+# the star, and tooltipOf gives null.
+FADED = """() => { const g = TauExplorer.graph, box = g.chartBox(), out = { checked: 0, bad: [] };
+  for (const e of g.layers.live.node().children) {
+    if (!(+getComputedStyle(e).opacity <= 0 || +getComputedStyle(e.querySelector('.tau-live-halo')).opacity <= 0)) continue;
+    const b = e.querySelector('.tau-live-core').getBoundingClientRect(), x = b.left + b.width / 2 - box.left, y = b.top + b.height / 2 - box.top, key = e.__data__.key;
+    if (x < 1 || y < 1 || x > box.width - 1 || y > box.height - 1) continue;
+    const hit = g.pick(x, y), tip = g.tooltipOf(key);
+    out.checked++;
+    if ((hit && hit.id === key) || tip !== null) out.bad.push({ key, hit, tip });
+  }
   return out; }"""
 
 # debugState().labelBoxes against each name's hit rectangle (its box as placed), and the names drawn.
@@ -106,7 +135,9 @@ TIPS = """n => { const g = TauExplorer.graph, v = g.visible, host = g.container,
     const element = g.universe.core && id === g.universe.core.id ? host.querySelector('.tau-core-hit')
       : [...host.querySelectorAll('.tau-layer-constellation > g, .tau-layer-star > g, .tau-layer-planet > g, .tau-layer-artefact > g')].find(e => e.getAttribute('data-node-id') === id)
         || [...g.layers.live.node().children].find(e => e.__data__.key === id);
-    const title = element && element.querySelector(':scope > title'), dom = title ? title.textContent : null, got = g.tooltipOf(id);
+    // A star faded to nothing shows nothing to point at: no tooltip (inventory 7.10).
+    const faded = !!element && element.matches('g.tau-live') && (+getComputedStyle(element).opacity <= 0 || +getComputedStyle(element.querySelector('.tau-live-halo')).opacity <= 0);
+    const title = element && !faded && element.querySelector(':scope > title'), dom = title ? title.textContent : null, got = g.tooltipOf(id);
     out.checked++;
     if (dom !== got) out.bad.push({ id, dom, got });
   }
@@ -118,10 +149,10 @@ TIPS = """n => { const g = TauExplorer.graph, v = g.visible, host = g.container,
 # Records each element that receives focus, as an object of the chart (id and aria-label) or null outside it.
 TAB_SETUP = """() => { const host = TauExplorer.graph.container;
   window.__tabRead = e => { if (!e || !host.contains(e)) return null; let n;
-    if (e.matches('.tau-link-hit')) return { id: e.__data__.id, label: e.getAttribute('aria-label') };
-    if (e.matches('.tau-core-hit')) return { id: e.closest('[data-node-id]').getAttribute('data-node-id'), label: e.getAttribute('aria-label') };
-    if ((n = e.closest('.tau-node'))) return { id: n.getAttribute('data-node-id'), label: n.getAttribute('aria-label') };
-    return { id: '?', label: e.getAttribute('aria-label') }; };
+    if (e.matches('.tau-link-hit')) return { id: e.__data__.id, kind: 'link', label: e.getAttribute('aria-label') };
+    if (e.matches('.tau-core-hit')) return { id: e.closest('[data-node-id]').getAttribute('data-node-id'), kind: 'core', label: e.getAttribute('aria-label') };
+    if ((n = e.closest('.tau-node'))) return { id: n.getAttribute('data-node-id'), kind: n.getAttribute('data-level'), label: n.getAttribute('aria-label') };
+    return { id: '?', kind: '?', label: e.getAttribute('aria-label') }; };
   if (!window.__tabLog) { window.__tabLog = []; document.addEventListener('focusin', event => window.__tabLog.push(window.__tabRead(event.target)), true); }
   window.__tabLog.length = 0; }"""
 
@@ -157,7 +188,7 @@ def tab_walk(page, cap=40):
         page.keyboard.press('Tab')
         out['presses'] += 1
         got = page.evaluate("() => window.__tabLog.length ? window.__tabLog[window.__tabLog.length - 1] : '-'")
-        same = (expected is None and got is None) or (expected is not None and isinstance(got, dict) and got['id'] == expected['id'] and got['label'] == expected['label'])
+        same = (expected is None and got is None) or (expected is not None and isinstance(got, dict) and got['id'] == expected['id'] and got['kind'] == expected['kind'] and got['label'] == expected['label'])
         if same:
             out['agree'] += 1
         else:
@@ -200,12 +231,15 @@ def check_camera(page, scope, sample=12):
     settle(page, 300)
     grid = page.evaluate(GRID, 24)
     print(scope, 'pick', json.dumps({k: v for k, v in grid.items() if k != 'disagree'}), flush=True)
-    tally('pick points', grid['points'])
+    tally('pick points', grid['points']); tally('pick points under page controls', grid['covered'])
     record(scope + ': pick agrees with the topmost element at every grid point', grid['mismatches'] == 0 and grid['points'] > 0, grid)
     screen = page.evaluate(SCREEN, sample)
     print(scope, 'screenOf', json.dumps(screen['checked']), flush=True)
     tally('screenOf marks', sum(screen['checked'].values()))
     record(scope + ': screenOf is the centre (and radius) of each mark within 1 px', not screen['bad'], screen)
+    faded = page.evaluate(FADED)
+    tally('faded stars', faded['checked'])
+    record(scope + ': a faded star is not picked and has no tooltip', not faded['bad'], faded)
     labels = page.evaluate(LABELS)
     print(scope, 'labelBoxes', labels['checked'], flush=True)
     tally('label boxes', labels['checked'])
@@ -253,43 +287,107 @@ def point_at(page, scope, tier, touch=False, hover=True):
     tally('pointer checks', 2 if hover and not touch else 1)
 
 
-# captureState as JSON, the camera moved, the selection and the disk changed, the references toggled, then
-# restoreState: the picture's debugState is the captured one, and captureState again the first but for the stars' clocks.
-# A merged star's flare (CSS) goes on from its age.
+# captureState as JSON; the camera moved, the selection and the disk changed, the references toggled, the open pull
+# requests and the landed counts emptied; then restoreState: the picture's debugState (for the objects drawn) and the
+# marks are the captured ones, and captureState again is the first but for the stars' clocks. A new star's appearance,
+# a merged one's flare and a closed one's fade (CSS) go on from their ages. Then the same state handed to a fresh
+# TauGraph in a second box of the same size beside the chart, over the same universe (the path of the export and of a
+# renderer switch): its debugState and captureState are the source's.
 ROUND_TRIP = """async () => { const g = TauExplorer.graph, wait = ms => new Promise(done => setTimeout(done, ms));
-  const json = JSON.stringify(g.captureState()), before = g.debugState(), drawn = { constellations: g.visible.constellations.map(c => c.id), galaxies: g.visible.galaxies.map(c => c.id) };
-  g.fitAll(false); g.select(null); if (g.universe.disk) g.setDisk(g.diskState === 'open' ? 'closed' : 'open', false); g.setReferences(!g.showReferences);
+  const marks = graph => ({ landed: graph.container.querySelectorAll('.tau-landed').length, live: graph.layers.live.node().children.length });
+  const json = JSON.stringify(g.captureState()), before = g.debugState(), drawn = { constellations: g.visible.constellations.map(c => c.id), galaxies: g.visible.galaxies.map(c => c.id) }, marked = marks(g);
+  g.fitAll(false); g.select(null); if (g.universe.disk) g.setDisk(g.diskState === 'open' ? 'closed' : 'open', false); g.setReferences(!g.showReferences); g.setLive([]); g.setLanded({});
   await wait(400);
-  const moved = JSON.stringify(g.debugState()) !== JSON.stringify(before);
+  const moved = JSON.stringify(g.debugState()) !== JSON.stringify(before), emptied = marks(g);
   const state = JSON.parse(json);
   g.restoreState(state);
-  const flares = [...g.layers.live.node().children].filter(e => e.__state === 'merged' && state.stars[e.__data__.key]).map(e => {
-    const a = e.getAnimations({ subtree: true }).find(a => a.animationName === 'tau-live-nova');
-    return { key: e.__data__.key, age: state.stars[e.__data__.key].age, at: a ? a.currentTime : null }; });
+  const clocks = [...g.layers.live.node().children].filter(e => e.__state !== 'open' && state.stars[e.__data__.key]).map(e => {
+    const a = e.getAnimations({ subtree: true }).find(a => a.animationName !== 'tau-live-twinkle');
+    return { key: e.__data__.key, state: e.__state, age: state.stars[e.__data__.key].age, at: a ? a.currentTime : null, end: a ? a.effect.getComputedTiming().endTime : null }; });
   await wait(700);
-  return { first: JSON.parse(json), again: g.captureState(), before, after: g.debugState(), moved, flares, drawn }; }"""
+  const after = g.debugState(), again = g.captureState(), remarked = marks(g);
+  const host = g.container, box = document.createElement('div'), rect = host.getBoundingClientRect();
+  box.style.cssText = 'position:absolute;left:0;top:0;visibility:hidden;width:' + rect.width + 'px;height:' + rect.height + 'px';
+  host.parentNode.appendChild(box);
+  const at = box.getBoundingClientRect(); box.style.left = (rect.left - at.left) + 'px'; box.style.top = (rect.top - at.top) + 'px';
+  const placed = box.getBoundingClientRect(), samePlace = Math.abs(placed.left - rect.left) < .5 && Math.abs(placed.top - rect.top) < .5;
+  // The fresh graph starts from the source's measured widths: they are keyed by font size and text only (inventory 7.13),
+  // so a line the source first measured in another style differs by a fraction of a pixel from a fresh measurement, and
+  // a name at the edge of its room can then be placed or not. The state is what is tested here, not the measuring.
+  const g2 = new TauGraph(box, {}); g2.widthCache = new Map(g.widthCache);
+  g2.setUniverse(g.universe, { camera: state.camera }); g2.restoreState(JSON.parse(json));
+  await wait(800);
+  const copy = { debug: g2.debugState(), state: g2.captureState(), marks: marks(g2), source: g.debugState(), sourceState: g.captureState(), sourceMarks: marks(g), samePlace };
+  g2.destroy(); box.remove();
+  return { first: JSON.parse(json), again, before, after, moved, emptied, marked, remarked, clocks, drawn, copy }; }"""
+
+
+def drawn_only(debug, drawn):
+    # debugState lists every roadmap and area with the flags the scene last wrote onto it (resolved, nameVisible,
+    # headingVisible); those of an object the scene does not reach now are left from whatever camera reached it last.
+    for key, ids in drawn.items():
+        debug[key] = [entry for entry in debug[key] if entry['id'] in ids]
+    return debug
+
+
+def same_but_clocks(first, again):
+    first, again = dict(first), dict(again)
+    a, b = first.pop('stars'), again.pop('stars')
+    return first == again and a.keys() == b.keys() and all(a[k]['state'] == b[k]['state'] for k in a)
 
 
 def round_trip(page, scope):
     result = page.evaluate(ROUND_TRIP)
-    before, after, first, again = result['before'], result['after'], result['first'], result['again']
-    # debugState lists every roadmap and area with the flags the scene last wrote onto it (resolved, nameVisible,
-    # headingVisible); those of an object the scene does not reach now are left from whatever camera reached it last.
-    for key, ids in result['drawn'].items():
-        before[key] = [entry for entry in before[key] if entry['id'] in ids]
-        after[key] = [entry for entry in after[key] if entry['id'] in ids]
+    before, after, first, again = drawn_only(result['before'], result['drawn']), drawn_only(result['after'], result['drawn']), result['first'], result['again']
     differs = sorted(key for key in set(before) | set(after) if before.get(key) != after.get(key))
     record(scope + ': restoreState after a move gives back the captured picture (debugState)', result['moved'] and not differs,
            {'moved': result['moved'], 'differs': differs, 'before': {k: before.get(k) for k in differs}, 'after': {k: after.get(k) for k in differs}})
-    stars_first, stars_again = first.pop('stars'), again.pop('stars')
-    same_stars = stars_first.keys() == stars_again.keys() and all(
-        stars_first[k]['state'] == stars_again[k]['state'] and stars_again[k]['age'] >= stars_first[k]['age']
-        and abs((stars_again[k]['age'] - stars_first[k]['age']) - (stars_again[k]['born'] - stars_first[k]['born'])) < 50 for k in stars_first)
-    record(scope + ': captureState again is the first, the stars\' clocks having run on', first == again and same_stars,
-           {'first': first, 'again': again, 'stars': [stars_first, stars_again]})
-    flares = result['flares']
-    record(scope + ': a merged star\'s flare goes on from its age', all(f['at'] is not None and (abs(f['at'] - f['age']) < 100 or (f['age'] > 8000 and f['at'] >= 7900)) for f in flares) and len(flares) > 0, flares)
-    tally('state round trips', 1)
+    record(scope + ': the open pull requests and landed clouds emptied before are drawn again', result['emptied'] == {'landed': 0, 'live': 0} and result['remarked'] == result['marked'] and result['marked']['live'] > 0,
+           [result['marked'], result['emptied'], result['remarked']])
+    a, b = first['stars'], again['stars']
+    clocks_ran = all(b[k]['age'] >= a[k]['age'] and abs((b[k]['age'] - a[k]['age']) - (b[k]['born'] - a[k]['born'])) < 50 for k in a if k in b)
+    record(scope + ': captureState again is the first, the stars\' clocks having run on', same_but_clocks(first, again) and clocks_ran, {'first': first, 'again': again})
+    clocks = result['clocks']
+    # Within a few frames of its age; one past its end stands at its end.
+    on = lambda c: c['at'] is not None and (abs(c['at'] - c['age']) < 50 if c['age'] < c['end'] else c['at'] >= c['end'] - 50)
+    young = {c['state'] for c in clocks if c['age'] < c['end']}
+    record(scope + ': a new, a merged and a closed star go on from their ages', all(on(c) for c in clocks) and young >= {'new', 'merged', 'closed'}, clocks)
+    copy = result['copy']
+    copied, source = drawn_only(copy['debug'], result['drawn']), drawn_only(copy['source'], result['drawn'])
+    differs = sorted(key for key in set(copied) | set(source) if copied.get(key) != source.get(key))
+    record(scope + ': a fresh TauGraph given the state draws the same (debugState, marks) and holds the same state', copy['samePlace'] and not differs
+           and copy['marks'] == copy['sourceMarks'] and same_but_clocks(copy['state'], copy['sourceState']),
+           {'samePlace': copy['samePlace'], 'differs': differs, 'copy': {k: copied.get(k) for k in differs}, 'source': {k: source.get(k) for k in differs},
+            'marks': [copy['marks'], copy['sourceMarks']], 'state': [copy['state'], copy['sourceState']]})
+    tally('state round trips', 2)
+
+
+def young_stars(page, roadmap, number):
+    """A new, a closed and a merged star beside the roadmap, a second into their appearance, fade and flare."""
+    page.evaluate("""([id, number]) => { const g = TauExplorer.graph, item = (n, state, fresh) => ({ key: n + '@' + id, roadmapId: id, number: n, title: 'Query check ' + n,
+      url: 'https://example.invalid/' + n, user: 'checker', state, fresh });
+      g.setLive(g.liveItems.concat([item(number, 'open', true), item(number + 1, 'closed', false), item(number + 2, 'merged', false)])); }""", [roadmap, number])
+    settle(page, 1000)
+
+
+# The selected link's card: pick on an end gives the end's object, on the card's box nothing to act on, both tier card.
+LINK_POINT = """() => { const g = TauExplorer.graph, box = g.chartBox();
+  for (let y = 12; y < box.height; y += 8) for (let x = 12; x < box.width; x += 8) { const hit = g.pick(x, y); if (hit && hit.tier === 'link') return { id: hit.id, x: box.left + x, y: box.top + y }; }
+  return null; }"""
+CARD = """() => { const g = TauExplorer.graph, box = g.chartBox(), card = document.querySelector('.tau-link-card');
+  if (!card) return null;
+  const end = card.querySelector('[data-end="target"]'), r = end.querySelector('rect').getBoundingClientRect(), c = card.querySelector('.tau-link-card-box').getBoundingClientRect();
+  return { selected: g.selectedLinkId, end: { node: end.getAttribute('data-node-id'), hit: g.pick(r.left + r.width / 2 - box.left, r.top + r.height / 2 - box.top) },
+           body: g.pick(c.left + 5 - box.left, c.top + 5 - box.top), top: document.elementFromPoint(c.left + 5, c.top + 5).getAttribute('class') }; }"""
+# A point of the chart under one of the page's controls over it: pick there is null (nothing in the chart is reached).
+COVERED = """() => { const g = TauExplorer.graph, box = g.chartBox();
+  for (const control of document.querySelectorAll('.graph-tools, .atlas-progress')) {
+    const r = control.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+    if (!r.width || x < box.left || y < box.top || x > box.left + box.width || y > box.top + box.height || y > innerHeight || x > innerWidth) continue;
+    const top = document.elementFromPoint(x, y);
+    if (top && !g.container.contains(top) && control.contains(top)) return { control: control.className, hit: g.pick(x - box.left, y - box.top) };
+  }
+  return null; }"""
 
 
 ROADMAP = """() => { const u = TauExplorer.getUniverse(), g = TauExplorer.graph, links = new Map();
@@ -329,6 +427,8 @@ with sync_playwright() as p:
     home(page)
     stars_beside(page, [roadmap])
     check_camera(page, 'Overview')
+    covered = page.evaluate(COVERED)
+    record('Overview: pick under a page control over the map is null', covered is not None and covered['hit'] is None, covered)
     point_at(page, 'Overview', 'roadmap')
     home(page)
     page.evaluate("id => { const g = TauExplorer.graph; g.zoomTo(g.universe.byId.get(id).galaxyId, false); }", roadmap)
@@ -340,6 +440,17 @@ with sync_playwright() as p:
     settle(page, 1200)
     record('Roadmap: it is selected with its links shown', page.evaluate("id => TauExplorer.graph.selectedId === id && !!document.querySelector('.tau-link-hit')", roadmap))
     check_camera(page, 'Roadmap selected, links shown')
+    link = page.evaluate(LINK_POINT)
+    record('Roadmap: a link is picked somewhere', link is not None, link)
+    page.mouse.click(link['x'], link['y'])
+    page.mouse.move(2, 2)
+    settle(page, 400)
+    card = page.evaluate(CARD)
+    record('Link card: pick on an end gives its object and on the card nothing to act on, both tier card', card is not None and card['selected'] == link['id']
+           and card['end']['hit'] == {'id': card['end']['node'], 'kind': 'card', 'tier': 'card'} and card['body'] == {'id': None, 'kind': 'card', 'tier': 'card'}, card)
+    grid = page.evaluate(GRID, 24)
+    record('Link card: pick agrees with the DOM on the grid', grid['mismatches'] == 0, grid)
+    tally('pick points', grid['points'])
     found = page.evaluate(CANDIDATES, ['star', 1])
     record('Layer: one is drawn where pick finds it', len(found) == 1, found)
     page.mouse.move(found[0]['x'] - 20, found[0]['y'] - 20)
@@ -349,10 +460,7 @@ with sync_playwright() as p:
     check_camera(page, 'Layer hovered')
     page.mouse.move(found[0]['x'] - 20, found[0]['y'] - 20)
     page.mouse.move(found[0]['x'], found[0]['y'], steps=4)
-    # A new merged star beside the roadmap, a second into its flare, for the round trip.
-    page.evaluate("""id => { const g = TauExplorer.graph; g.setLive(g.liveItems.concat([{ key: '99999@' + id, roadmapId: id, number: 99999, title: 'Query check flare',
-      url: 'https://example.invalid/flare', user: 'checker', state: 'merged', fresh: false }])); }""", roadmap)
-    settle(page, 1000)
+    young_stars(page, roadmap, 99900)
     round_trip(page, 'Layer hovered')
     point_at(page, 'Layer', 'star', hover=False)
     home(page)
@@ -363,7 +471,7 @@ with sync_playwright() as p:
     check_camera(page, 'Disk open')
     point_at(page, 'Disk open', 'disk')
     page.mouse.move(2, 2)
-    settle(page, 300)
+    young_stars(page, roadmap, 99950)
     round_trip(page, 'Disk open, item selected')
     ctx.close()
 
@@ -373,6 +481,8 @@ with sync_playwright() as p:
     settle(page, 1200)
     size = page.evaluate("() => { const g = TauExplorer.graph; return { box: g.box, width: g.width, height: g.height, chart: g.chartBox() }; }")
     print('phone landscape chart', json.dumps(size), flush=True)
+    fit = page.evaluate("() => TauExplorer.graph.boxFit()")
+    record('Phone landscape: the chart is under 160 px and the map is scaled into it (boxFit().fit < 1)', fit['fit'] < 1, [fit, size])
     stars_beside(page, [roadmap])
     check_camera(page, 'Phone landscape, roadmap open')
     point_at(page, 'Phone landscape', 'star' if page.evaluate("() => TauExplorer.graph.visible.stars.length") else 'roadmap', hover=False)
@@ -389,6 +499,6 @@ with sync_playwright() as p:
     check_camera(page, 'Touch, roadmap selected')
     ctx.close()
     browser.close()
-record('Every kind of check ran', all(counts.get(kind, 0) > 0 for kind in ('pick points', 'screenOf marks', 'label boxes', 'tooltips', 'Tab presses', 'pointer checks', 'state round trips')), counts)
+record('Every kind of check ran', all(counts.get(kind, 0) > 0 for kind in ('pick points', 'screenOf marks', 'label boxes', 'tooltips', 'Tab presses', 'pointer checks', 'state round trips', 'faded stars', 'pick points under page controls')), counts)
 record('No page errors', not errors, errors)
 print(json.dumps({'checks': len(checks), 'counts': counts, 'passed': True}, indent=2))
