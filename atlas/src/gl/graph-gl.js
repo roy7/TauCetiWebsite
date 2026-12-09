@@ -40,11 +40,11 @@
       this.buildPrograms();
 
       if (window.getComputedStyle(container).position === 'static') { this.containerPosition = container.style.position; container.style.position = 'relative'; }
-      // The canvas is the map: its role and name are the SVG map's. Under 160 pixels either way it is drawn at 160 and
-      // shown scaled down into the box, centred, as the SVG's viewBox does (object-fit).
+      // The canvas is the map: its role and name are the SVG map's. It always fills the box; under 160 pixels either way
+      // the map is drawn scaled down into it (frameCamera), as the SVG's viewBox does.
       canvas.className = 'tau-graph-gl';
       canvas.setAttribute('role', 'group'); canvas.setAttribute('aria-label', LABEL);
-      Object.assign(canvas.style, { display: 'block', width: '100%', height: '100%', touchAction: 'none', objectFit: 'contain' });
+      Object.assign(canvas.style, { display: 'block', width: '100%', height: '100%', touchAction: 'none' });
       container.appendChild(canvas);
       // d3 reads a pointer on a box under 160 pixels in the map's units through an SVG's conversion (graph.js, resize):
       // an empty, unseen SVG of the map's size lends it.
@@ -163,11 +163,14 @@
       // A canvas given a new size is blank until drawn: drawn now, before the browser paints (this runs after layout).
       if (sized) this.render(); else this.scheduleRender();
     }
-    // The drawing buffer for the chart's size and the device pixel ratio; true if it changed (and so was cleared).
+    // The box's size in CSS pixels: the chart's, except under 160 pixels, where the map (this.width by this.height) is
+    // shown scaled into the smaller box. With no box (hidden), the chart's.
+    viewSize() { const [width, height] = this.box || [0, 0]; return width > 0 && height > 0 ? [width, height] : [this.width, this.height]; }
+    // The drawing buffer for the box's size and the device pixel ratio; true if it changed (and so was cleared).
     sizeCanvas() {
-      const gl = this.gl, ratio = window.devicePixelRatio || 1, limit = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) || 4096;
-      const scale = Math.min(ratio, limit / this.width, limit / this.height);
-      const width = Math.max(1, Math.round(this.width * scale)), height = Math.max(1, Math.round(this.height * scale));
+      const gl = this.gl, ratio = window.devicePixelRatio || 1, limit = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) || 4096, [w, h] = this.viewSize();
+      const scale = Math.min(ratio, limit / w, limit / h);
+      const width = Math.max(1, Math.round(w * scale)), height = Math.max(1, Math.round(h * scale));
       if (this.canvas.width === width && this.canvas.height === height) return false;
       this.canvas.width = width; this.canvas.height = height;
       return true;
@@ -178,13 +181,16 @@
     get renderScheduled() { return this.loop.pending; }
     activeId() { return this.isCoarse ? (this.selectedId || this.hoveredId) : (this.hoveredId || this.selectedId); }
 
-    // The camera of this frame, worked out once in double precision and split for the shaders (D7).
+    // The camera of this frame, worked out once in double precision and split for the shaders (D7). The shaders work in
+    // the box's CSS pixels: under 160 pixels the map's scale is the camera's times the box's fit (boxFit) and the box's
+    // centre is the map's (the SVG renderer's viewBox does the same). Strokes and specks keep their pixel sizes there, as
+    // non-scaling strokes do. k: the scale on screen; scale: the camera's own, which the looks that follow the scale use.
     frameCamera(now) {
-      const t = this.transform, k = t.k, ox = (this.width / 2 - t.x) / k, oy = (this.height / 2 - t.y) / k;
+      const t = this.transform, k = t.k, ox = (this.width / 2 - t.x) / k, oy = (this.height / 2 - t.y) / k, [width, height] = this.viewSize();
       const N = Math.hypot(ox, oy), split = v => [TauGL.high(v), TauGL.low(v)];
       const gl = this.gl, buffer = [gl.drawingBufferWidth, gl.drawingBufferHeight];
       return {
-        k, width: this.width, height: this.height, buffer, px: [buffer[0] / this.width, buffer[1] / this.height],
+        k: k * this.boxFit().fit, scale: k, width, height, buffer, px: [buffer[0] / width, buffer[1] / height],
         camHi: [TauGL.high(ox), TauGL.high(oy)], camLo: [TauGL.low(ox), TauGL.low(oy)],
         polar: { N: split(N), theta: split(Math.atan2(oy, ox)), er: N > 0 ? [ox / N, oy / N] : [1, 0], twoPi: split(Math.PI * 2), ruleInner: split(this.ruleInnerAt(now)) }
       };

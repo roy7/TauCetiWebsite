@@ -28,6 +28,7 @@ precision highp float;
 ${CAMERA_GLSL}
 ${GLSL}
 uniform int u_near;
+uniform float u_scale;  // the camera's scale (the box's fit left out: frameCamera)
 in vec2 a_corner;
 in vec4 a_pos;
 in float a_class;
@@ -38,7 +39,7 @@ flat out vec4 v_key;
 void main() {
   int c = int(a_class + .5);
   // A far speck is 1.2, 1.6 or 2 px wide by class, times the grain; a near one .9 px.
-  float width = u_near == 1 ? .9 : (c == 0 ? 1.2 : c == 1 ? 1.6 : 2.) * grainOf(u_k);
+  float width = u_near == 1 ? .9 : (c == 0 ? 1.2 : c == 1 ? 1.6 : 2.) * grainOf(u_scale);
   float s = devicePx(), r = width * .5, reach = max(r, .75 / s) + 1.5 / s;
   v_local = a_corner * reach; v_radius = r;
   v_key = vec4(c == 0 ? 1. : 0., c == 1 ? 1. : 0., c == 2 ? 1. : 0., a_galaxy / 255.);
@@ -69,7 +70,7 @@ precision highp float;
 ${GLSL}
 uniform highp sampler2D u_dust;
 uniform highp sampler2D u_galaxies;
-uniform float u_k;
+uniform float u_scale;
 uniform int u_near;
 out vec4 colour;
 void main() {
@@ -80,14 +81,14 @@ void main() {
   vec4 row = texelFetch(u_galaxies, ivec2(g, 0), 0);
   vec3 o = min(vec3(.95), row.a * vec3(.5, 1., 1.5));
   float union_ = 1. - (1. - t.r * o.x) * (1. - t.g * o.y) * (1. - t.b * o.z);
-  float alpha = union_ * (u_near == 1 ? nearFade(u_k) : farFade(u_k));
+  float alpha = union_ * (u_near == 1 ? nearFade(u_scale) : farFade(u_scale));
   if (alpha <= 0.) discard;
   colour = vec4(row.rgb * alpha, alpha);
 }`;
 
   function create(gl) {
-    const specks = TauGL.program(gl, 'dust specks', SPECK_VERTEX, SPECK_FRAGMENT, ['a_corner', 'a_pos', 'a_class', 'a_galaxy'], [...CAMERA_UNIFORMS, 'u_near']);
-    const compose = TauGL.program(gl, 'dust composition', COMPOSE_VERTEX, COMPOSE_FRAGMENT, ['a_corner'], ['u_dust', 'u_galaxies', 'u_k', 'u_near']);
+    const specks = TauGL.program(gl, 'dust specks', SPECK_VERTEX, SPECK_FRAGMENT, ['a_corner', 'a_pos', 'a_class', 'a_galaxy'], [...CAMERA_UNIFORMS, 'u_near', 'u_scale']);
+    const compose = TauGL.program(gl, 'dust composition', COMPOSE_VERTEX, COMPOSE_FRAGMENT, ['a_corner'], ['u_dust', 'u_galaxies', 'u_scale', 'u_near']);
     const screen = gl.createVertexArray(), screenBuffers = [];
     gl.bindVertexArray(screen); TauGL.addQuad(gl, compose, 'a_corner', screenBuffers); gl.bindVertexArray(null);
     let far = null, near = null, counts = { far: 0, near: 0 }, target = null;
@@ -120,13 +121,13 @@ void main() {
       // One pass, far or near: nothing is drawn while its fade is 0 (the SVG renderer hides the group then).
       draw(frame, which, table) {
         const mesh = which === 'near' ? near : far, count = counts[which];
-        if (!mesh || !count || !(fades(frame.k)[which] > 0)) return 0;
+        if (!mesh || !count || !(fades(frame.scale)[which] > 0)) return 0;
         const into = targetFor(frame.buffer[0], frame.buffer[1]), nearFlag = which === 'near' ? 1 : 0;
         gl.bindFramebuffer(gl.FRAMEBUFFER, into.fbo);
         gl.viewport(0, 0, into.width, into.height);
         gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
         gl.blendEquation(gl.MAX); gl.blendFunc(gl.ONE, gl.ONE);
-        gl.useProgram(specks.program); TauGL.setCamera(gl, specks, frame); gl.uniform1i(specks.uniforms.u_near, nearFlag);
+        gl.useProgram(specks.program); TauGL.setCamera(gl, specks, frame); gl.uniform1i(specks.uniforms.u_near, nearFlag); gl.uniform1f(specks.uniforms.u_scale, frame.scale);
         gl.bindVertexArray(mesh.vao); gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, count);
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.viewport(0, 0, frame.buffer[0], frame.buffer[1]);
@@ -134,7 +135,7 @@ void main() {
         gl.useProgram(compose.program);
         gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, into.texture); gl.uniform1i(compose.uniforms.u_dust, 0);
         gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, table); gl.uniform1i(compose.uniforms.u_galaxies, 1);
-        gl.uniform1f(compose.uniforms.u_k, frame.k); gl.uniform1i(compose.uniforms.u_near, nearFlag);
+        gl.uniform1f(compose.uniforms.u_scale, frame.scale); gl.uniform1i(compose.uniforms.u_near, nearFlag);
         gl.bindVertexArray(screen); gl.drawArrays(gl.TRIANGLES, 0, 6); gl.bindVertexArray(null);
         gl.activeTexture(gl.TEXTURE0);
         return 2;
