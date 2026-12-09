@@ -1060,6 +1060,14 @@ def same_file(name, a, b):
            len(ea) == len(eb) and len(declared) == len(differing) and sum(d.get('class') == 'tau-label-hit' for d in declared) <= 3, numbers[name + ': element differences'])
 
 
+# The SVG page's names measured afresh at its camera, as the hidden SVG graph's are: graph.js keeps each name's width
+# from the first time it measured it (widthCache), which on the page may have been at another scale during a travel
+# (its text lengths move with the scale by up to a pixel), so its names' boxes, and sometimes their places, depended on
+# the timing of earlier frames (a flake: 5 name hit boxes against 3 allowed in the export; 76 levels in the printed
+# chart). Settled as graph.js settles names, in further frames.
+FRESH_NAMES = "() => { const g = TauExplorer.graph; g.widthCache.clear(); g.render(); for (let i = 0; i < 8 && g.labelsDue; i++) g.render(); }"
+
+
 def export_and_print(browser):
     import re
     import xml.etree.ElementTree as ET
@@ -1078,6 +1086,8 @@ def export_and_print(browser):
     print_before, view_before = gl.evaluate(FINGERPRINT), gl.evaluate(GL_VIEW)
     files = {}
     for label, page in (('svg', svg), ('gl', gl)):
+        if label == 'svg':
+            page.evaluate(FRESH_NAMES)
         files[label] = page.evaluate("() => TauExplorer.graph.exportSVG()")
     cost = gl.evaluate("() => TauExplorer.graph.debugState().gl.twinMs")
     costs = [cost] + [gl.evaluate("() => { TauExplorer.graph.exportSVG(); return TauExplorer.graph.debugState().gl.twinMs; }") for _ in range(2)]
@@ -1117,6 +1127,7 @@ def export_and_print(browser):
         page.evaluate("id => TauExplorer.graph.setProgress({ [id]: 37 })", roadmap)
         settle(page, 600)
     view_before = gl.evaluate(GL_VIEW)
+    svg.evaluate(FRESH_NAMES)
     a, b = svg.evaluate("() => TauExplorer.graph.exportSVG()"), gl.evaluate("() => TauExplorer.graph.exportSVG()")
     same_file('Export after setProgress', a, b)
     record('Export after setProgress: the universe and the GL renderer\'s state (its progress 37) are as before', gl.evaluate(FINGERPRINT) == print_before and gl.evaluate(GL_VIEW) == view_before
@@ -1150,6 +1161,7 @@ def export_and_print(browser):
     # The printed picture: headless Chromium does not take screenshots in print media (they time out), so the print rule
     # is applied on screen for the picture, and compared with the SVG page's chart.
     shown = gl.add_style_tag(content='canvas.tau-graph-gl { display: none !important; } .tau-gl-twin { visibility: visible !important; }'); settle(gl, 300)
+    svg.evaluate(FRESH_NAMES); settle(svg, 300)
     states = [page.evaluate("() => { const s = TauExplorer.graph.captureState(); delete s.stars; return s; }") for page in (svg, gl)]
     record('Print: both pages in the same state before the printed chart is compared', states[0] == states[1], states)
     result = compare('Print GL page against the SVG page', shot(svg, 180000), shot(gl, 180000))
