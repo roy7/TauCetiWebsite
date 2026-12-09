@@ -3,7 +3,8 @@
    objects (D1): what the renderer needs to remember lives in these arrays and the tables beside them.
    Step G1 packs the background: the field (its stars, the distance rings and the sector rules), the sun, on the
    sector map each area's tint, outline and dust, and the landed pull requests' clouds (packLanded, again whenever the
-   landed counts change). */
+   landed counts change). Step G2a packs the roadmaps' marks: their layout for the per-frame pass (layoutMarks), their
+   instances (packMarks, again whenever progress changes). */
 (function () {
   'use strict';
   const { high, low } = window.TauGL;
@@ -233,13 +234,91 @@
     return { id: core.id, x: core.x, y: core.y, r, granules };
   }
 
+  // ----- the roadmaps' marks (step G2a; inventory 1.16-1.18, 1.22, 1.24) -----
+  // The objects in the order graph.js's collectScene meets them, which is the order the SVG layers draw them in: the areas
+  // in the universe's order, each area's roadmaps in its order, each roadmap's papers and layers in theirs. Every mark
+  // has an index in the renderer's state texture (context.js, stateTexture): roadmaps from 0, then layers, then papers.
+  // For the per-frame pass (pass.js), in doubles: each area's place and reach and its roadmaps' range; each roadmap's
+  // place, radius, whether it is unmapped and its layers' and papers' ranges; each layer's place and room; each paper's
+  // place. A roadmap listed by two areas, or without a place, is left out (graph.js draws it from the first area).
+  function layoutMarks(universe) {
+    const byId = universe.byId, seen = new Set(), roadmaps = [], stars = [], artefacts = [], areas = [];
+    const placed = o => o && [o.x, o.y].every(Number.isFinite);
+    (universe.galaxies || []).forEach(g => {
+      const first = roadmaps.length;
+      (g.constellationIds || []).forEach(id => {
+        const c = byId.get(id);
+        if (!placed(c) || !Number.isFinite(c.r) || seen.has(c)) return;
+        seen.add(c);
+        const starFirst = stars.length, artFirst = artefacts.length;
+        (c.artefactIds || []).forEach(a => { const node = byId.get(a); if (placed(node)) artefacts.push(node); });
+        (c.starIds || []).forEach(s => { const node = byId.get(s); if (placed(node) && Number.isFinite(node.r)) stars.push(node); });
+        roadmaps.push({ node: c, starFirst, starCount: stars.length - starFirst, artFirst, artCount: artefacts.length - artFirst });
+      });
+      areas.push({ node: g, first, count: roadmaps.length - first });
+    });
+    const R = roadmaps.length, S = stars.length, A = artefacts.length, G = areas.length;
+    const pass = {
+      areas: { x: new Float64Array(G), y: new Float64Array(G), reach: new Float64Array(G), first: new Int32Array(G), count: new Int32Array(G) },
+      roadmaps: { x: new Float64Array(R), y: new Float64Array(R), r: new Float64Array(R), unmapped: new Uint8Array(R), starFirst: new Int32Array(R), starCount: new Int32Array(R), artFirst: new Int32Array(R), artCount: new Int32Array(R) },
+      stars: { x: new Float64Array(S), y: new Float64Array(S), room: new Float64Array(S) },
+      artefacts: { x: new Float64Array(A), y: new Float64Array(A) },
+      offsets: { roadmaps: 0, stars: R, artefacts: R + S }, total: R + S + A
+    };
+    areas.forEach(({ node: g, first, count }, i) => {
+      const a = pass.areas; a.x[i] = g.x; a.y[i] = g.y; a.reach[i] = Math.max(g.rx, g.ry) * 1.2 + 64; a.first[i] = first; a.count[i] = count;
+    });
+    roadmaps.forEach((d, i) => {
+      const p = pass.roadmaps, c = d.node;
+      p.x[i] = c.x; p.y[i] = c.y; p.r[i] = c.r; p.unmapped[i] = c.unmapped ? 1 : 0;
+      p.starFirst[i] = d.starFirst; p.starCount[i] = d.starCount; p.artFirst[i] = d.artFirst; p.artCount[i] = d.artCount;
+    });
+    stars.forEach((s, i) => { pass.stars.x[i] = s.x; pass.stars.y[i] = s.y; pass.stars.room[i] = s.room; });
+    artefacts.forEach((a, i) => { pass.artefacts.x[i] = a.x; pass.artefacts.y[i] = a.y; });
+    const roadmapIndex = new Map(roadmaps.map((d, i) => [d.node.id, i]));
+    // Each layer's and paper's roadmap, as an index (their marks show while it is resolved).
+    const owner = (list, first, count) => { const out = new Int32Array(list.length); roadmaps.forEach((d, i) => { for (let j = 0; j < d[count]; j++) out[d[first] + j] = i; }); return out; };
+    return { roadmaps: roadmaps.map(d => d.node), stars, artefacts, roadmapIndex, starOwner: owner(stars, 'starFirst', 'starCount'), artOwner: owner(artefacts, 'artFirst', 'artCount'), pass };
+  }
+
+  // Per instance, each with its index in the state texture (graph.js's colours by progress, copied, D13; packed again when
+  // progress changes):
+  //   roadmap: position, (radius in map units, unmapped, index, 0), the beacon's fill, its stroke (rgb, 0)
+  //   layer:   position, (radius in map units, has progress, index, its roadmap's index), fill, stroke
+  //   paper:   position, (index, filled 0-1, unlocked, its roadmap's index), the fill's and outline's colour (rgb, 0)
+  const ROADMAP_LAYOUT = [['a_pos', 4], ['a_shape', 4], ['a_fill', 4], ['a_stroke', 4]];
+  const STAR_LAYOUT = ROADMAP_LAYOUT, ARTEFACT_LAYOUT = [['a_pos', 4], ['a_info', 4], ['a_colour', 4]];
+  function packMarks(layout, progressOf, unlockedOf) {
+    const { roadmaps, stars, artefacts, roadmapIndex, pass } = layout, BG = rgb('#0b1016');
+    const place = o => [high(o.x), high(o.y), low(o.x), low(o.y)];
+    const lit = node => progressValue(progressOf(node)) !== null, accent = node => rgb(progressColor(progressOf(node)) || NO_PROGRESS);
+    const roadmapData = new Float32Array(roadmaps.length * 16);
+    roadmaps.forEach((c, i) => {
+      const mapped = !c.unmapped, fill = mapped && lit(c) ? accent(c) : BG, stroke = c.unmapped ? rgb('#8a99a8') : lit(c) ? accent(c) : rgb(NO_PROGRESS);
+      roadmapData.set([...place(c), c.r, c.unmapped ? 1 : 0, pass.offsets.roadmaps + i, 0, ...fill, 0, ...stroke, 0], i * 16);
+    });
+    const starData = new Float32Array(stars.length * 16);
+    stars.forEach((s, i) => {
+      const on = lit(s), fill = on ? accent(s) : rgb('#1a222c'), stroke = on ? accent(s) : rgb(NO_PROGRESS);
+      starData.set([...place(s), s.r, on ? 1 : 0, pass.offsets.stars + i, layout.starOwner[i], ...fill, 0, ...stroke, 0], i * 16);
+    });
+    const artefactData = new Float32Array(artefacts.length * 12);
+    artefacts.forEach((a, i) => {
+      const filled = Math.max(0, Math.min(100, progressValue(progressOf(a)) || 0)), unlocked = unlockedOf(a);
+      artefactData.set([...place(a), pass.offsets.artefacts + i, filled / 100, unlocked ? 1 : 0, layout.artOwner[i], ...rgb(progressColor(filled)), 0], i * 12);
+    });
+    return { roadmaps: roadmapData, stars: starData, artefacts: artefactData, roadmapIndex };
+  }
+
   function pack(universe, progressOf) {
-    const polar = packPolar(universe);
+    const polar = packPolar(universe), marks = layoutMarks(universe);
     return {
       universe, field: packField(universe.bounds), polar, dust: packDust(polar.galaxies), sun: packSun(universe.core),
-      galaxies: polar.galaxies, galaxyTable: (active, activeNode) => galaxyTable(polar.galaxies, progressOf, active, activeNode)
+      galaxies: polar.galaxies, galaxyTable: (active, activeNode) => galaxyTable(polar.galaxies, progressOf, active, activeNode),
+      marks
     };
   }
 
-  window.TauGLScene = { pack, packLanded, progressValue, progressColor, rgb, colours: { ACCENT, TINT, BACKGROUND: '#0b1016' }, FIELD_LAYOUT, POLAR_LAYOUT, DUST_LAYOUT, LANDED_LAYOUT };
+  window.TauGLScene = { pack, packLanded, packMarks, progressValue, progressColor, rgb, colours: { ACCENT, TINT, BACKGROUND: '#0b1016' }, FIELD_LAYOUT, POLAR_LAYOUT, DUST_LAYOUT, LANDED_LAYOUT,
+    ROADMAP_LAYOUT, STAR_LAYOUT, ARTEFACT_LAYOUT };
 })();

@@ -1,0 +1,66 @@
+/* The GL renderer's per-frame pass (DESIGN-V2.md D7; inventory part 3): what graph.js's collectScene decides for each
+   frame about the marks, done again over arrays (D13), on the objects near the view only, and written as flags for the
+   shaders. No DOM is read or written, and nothing is written onto the universe (D1).
+
+   It decides which roadmaps, layers and papers are drawn (the cull) and which roadmaps are resolved (a disc with its
+   layers, papers and figure in place of a beacon). Names and the name solver (step G2b) and hit radii (G2c) are to be
+   added here, on the same lists. Pure: the scene's arrays (scene.js, layoutMarks) and the camera in, the flags and the
+   lists out, so that it can be run without a GL context (the Node fixtures of design section 3). */
+(function () {
+  'use strict';
+  // Flags in the state texture's first channel (context.js, stateTexture). Its second channel is the marks' state of
+  // highlight (hovered, selected, active), left at 0 in this step and written by step G2c, without repacking.
+  const SHOWN = 1, RESOLVED = 2;
+
+  // pass: scene.marks.pass. view: { rect: graph.js's cullRect, the view and 15% of it each side, in map units; k: the
+  // camera's scale; resolve: the threshold in px (graph.js, thresholds) }. flags: the state texture's bytes, two per mark
+  // (this pass writes the first of each). Returns the lists of what is drawn (indices into the scene's arrays) and
+  // whether any flag changed, and the runs of instances worth drawing (runs).
+  function run(pass, view, flags) {
+    const { x: rx, y: ry, w: rw, h: rh } = view.rect, k = view.k, x1 = rx + rw, y1 = ry + rh;
+    // graph.js, collectScene: intersects(x, y, r)
+    const meets = (x, y, r) => x + r > rx && x - r < x1 && y + r > ry && y - r < y1;
+    const areas = pass.areas, roadmaps = pass.roadmaps, stars = pass.stars, artefacts = pass.artefacts, off = pass.offsets;
+    const lists = { areas: [], roadmaps: [], resolved: [], stars: [], artefacts: [] };
+    let changed = false;
+    const set = (index, value) => { const at = index * 2; if (flags[at] !== value) { flags[at] = value; changed = true; } };
+    const seen = pass.seen || (pass.seen = new Uint8Array(pass.total));
+    seen.fill(0);
+    for (let g = 0; g < areas.x.length; g++) {
+      // An area is considered while any of its roadmaps could be in view: its reach and a margin of 40 px.
+      if (!meets(areas.x[g], areas.y[g], areas.reach[g] + 40 / k)) continue;
+      lists.areas.push(g);
+      for (let c = areas.first[g], end = c + areas.count[g]; c < end; c++) {
+        if (!meets(roadmaps.x[c], roadmaps.y[c], roadmaps.r[c] + 40 / k)) continue;
+        const resolved = roadmaps.r[c] * k >= view.resolve && !roadmaps.unmapped[c];
+        lists.roadmaps.push(c); seen[off.roadmaps + c] = SHOWN | (resolved ? RESOLVED : 0);
+        if (!resolved) continue;
+        lists.resolved.push(c);
+        for (let a = roadmaps.artFirst[c], last = a + roadmaps.artCount[c]; a < last; a++) if (meets(artefacts.x[a], artefacts.y[a], 20 / k)) { lists.artefacts.push(a); seen[off.artefacts + a] = SHOWN; }
+        for (let s = roadmaps.starFirst[c], last = s + roadmaps.starCount[c]; s < last; s++) if (meets(stars.x[s], stars.y[s], stars.room[s] + 30 / k)) { lists.stars.push(s); seen[off.stars + s] = SHOWN; }
+      }
+    }
+    for (let i = 0; i < pass.total; i++) set(i, seen[i]);
+    return { lists, changed, runs: runsOf(pass, lists) };
+  }
+
+  // The instances a frame draws, as runs [first, count] in each mark's packed order, neighbours merged: the roadmaps in
+  // view; the layers, papers and figure lines of the resolved ones (their own flags still decide each layer and paper).
+  // A software rasteriser runs the vertex shader for every instance drawn, shown or not: so only these are drawn.
+  function runsOf(pass, lists) {
+    const r = pass.roadmaps, out = { roadmaps: [], stars: [], artefacts: [], figures: [] };
+    const add = (list, first, count) => {
+      if (!(count > 0)) return;
+      const last = list[list.length - 1];
+      if (last && last[0] + last[1] === first) last[1] += count; else list.push([first, count]);
+    };
+    lists.roadmaps.forEach(c => add(out.roadmaps, c, 1));
+    lists.resolved.forEach(c => {
+      add(out.stars, r.starFirst[c], r.starCount[c]); add(out.artefacts, r.artFirst[c], r.artCount[c]);
+      if (r.figFirst) add(out.figures, r.figFirst[c], r.figCount[c]);
+    });
+    return out;
+  }
+
+  window.TauGLPass = { run, SHOWN, RESOLVED };
+})();

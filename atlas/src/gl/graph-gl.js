@@ -1,9 +1,11 @@
 /* TauGraphGL: the map drawn with WebGL2 (DESIGN-V2.md), behind the same surface as TauGraph (D1), chosen with
    #renderer=gl in the address (app.js). Step G1: the context, its size and its loss, frames on demand, the camera and
    its gestures, the background (the field, the sector map's guides and areas, their dust), the sun (which opens the
-   disk on hover and click), the landed clouds, and export and print through the SVG renderer (D11). Everything else on
-   the surface exists and keeps its state, so that the page runs: the marks, names, links and the disk come in later
-   steps, and until then pick() finds only the sun and tabStops() is empty.
+   disk on hover and click), the landed clouds, and export and print through the SVG renderer (D11). Step G2a: the
+   roadmaps' marks (routes, roadmaps, figures, layers' stars, papers) in their unhighlighted looks, with the per-frame
+   pass (pass.js) that decides which are drawn and which roadmaps are resolved. Everything else on the surface exists
+   and keeps its state, so that the page runs: names (G2b), picking and the highlight (G2c), links and open pull
+   requests (G3) and the disk (G4) come in later steps, and until then pick() finds only the sun and tabStops() is empty.
 
    The renderer never writes onto the universe's objects (D1): its own records (progress, the stars' clocks) are kept
    here, so that an SVG graph built beside it, or after it, shares the universe safely. */
@@ -88,13 +90,36 @@
       const gl = this.gl;
       // The texture the speck passes draw into (context.js), made with the context's other resources.
       this.scratch = TauGL.scratch(gl);
-      this.programs = { field: TauGLField.create(gl), polar: TauGLPolar.create(gl), sun: TauGLSun.create(gl), dust: TauGLDust.create(gl, this.scratch), landed: TauGLLanded.create(gl, this.scratch) };
-      this.table = null; this.tableKey = null;
+      this.programs = { field: TauGLField.create(gl), polar: TauGLPolar.create(gl), sun: TauGLSun.create(gl), dust: TauGLDust.create(gl, this.scratch), landed: TauGLLanded.create(gl, this.scratch),
+        roadmaps: TauGLRoadmaps.create(gl) };
+      this.table = null; this.tableKey = null; this.state = null;
       if (this.scene) this.upload();
     }
+    // Every program's buffers from the packed scene, and the marks' state texture (context.js, stateTexture) for its
+    // marks, its flags written by the next frame's pass.
     upload() {
       Object.values(this.programs).forEach(p => p.upload(this.scene));
       this.tableKey = null;
+      if (this.state) this.state.release();
+      this.state = TauGL.stateTexture(this.gl, this.scene.marks.pass.total);
+    }
+    // The marks' colours follow progress (scene.js, packMarks): packed again, and their three programs' buffers sent
+    // again, in the first frame after it changed.
+    markColours() {
+      if (this.marksVersion === this.progressVersion) return;
+      this.marksVersion = this.progressVersion;
+      this.scene.markData = TauGLScene.packMarks(this.scene.marks, node => this.progressOf(node), node => this.unlockedOf(node));
+      ['roadmaps'].forEach(name => this.programs[name].upload(this.scene));
+    }
+    // The per-frame pass (pass.js) for this camera: which marks are drawn and which roadmaps resolved, as graph.js's
+    // collectScene decides it (the cull is the view and 15% of it each side: graph.js's cullRect when no drag slides).
+    // Its flags go to the state texture when they changed. passMs: its time, the texture's upload included.
+    markPass() {
+      const started = performance.now(), k = this.transform.k;
+      const result = TauGLPass.run(this.scene.marks.pass, { rect: this.visibleRect(.15), k, resolve: 18 }, this.state.bytes);
+      if (result.changed) this.state.upload();
+      this.visibleMarks = result.lists; this.passMs = performance.now() - started;
+      return result.runs;
     }
     // The galaxies' table (scene.js, galaxyTable) for what is highlighted now and the progress known now.
     galaxyTable() {
@@ -320,7 +345,8 @@
 
     // Draws the frame now, in the SVG renderer's layer order: the field (its stars, rings, rules), the sun, then each
     // area's tint, dust far and near, and outline, then the landed clouds (graph.js, drawField, drawCore, drawGalaxies,
-    // drawLanded). Each mark's look follows the scale uniform; nothing here animates by itself.
+    // drawLanded), then the routes, roadmaps, figures, layers and papers (render). Each mark's look follows the scale
+    // uniform and the pass's flags; nothing here animates by itself.
     render() {
       this.loop.drawn();
       if (this.destroyed || this.lost) return;
@@ -341,6 +367,8 @@
       // Premultiplied colours, painter's order (D8).
       gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       const table = this.galaxyTable();
+      this.markColours();
+      const marks = this.markPass();
       let draws = p.field.draw(frame);
       draws += p.polar.draw(frame, 'guides', table);
       draws += p.sun.draw(frame);
@@ -349,6 +377,8 @@
       draws += p.dust.draw(frame, 'near', table);
       draws += p.polar.draw(frame, 'outlines', table);
       draws += p.landed.draw(frame);
+      // The roadmaps' layers (graph.js's order: route, constellation, figure, then link, star, planet, artefact).
+      draws += p.roadmaps.draw(frame, this.state, marks.roadmaps);
       this.frames++; this.draws = draws; this.lastFrameMs = performance.now() - started;
       // The sun moved under a pointer at rest (a wheel, a travel): the browser tells its hit of the pointer then too, so its
       // hover is tested again at the pointer (graph.js's sun hit does not wait for the pointer to move: no pointerResting).
@@ -386,6 +416,8 @@
       this.ruleInner = guides ? (this.diskState === 'open' && universe.disk ? Math.max(guides.inner, universe.disk.outer) : guides.inner) : undefined;
       this.scene = TauGLScene.pack(universe, node => this.progressOf(node));
       this.scene.landed = TauGLScene.packLanded(universe, this.landedOwners);
+      this.marksVersion = this.progressVersion; this.visibleMarks = null;
+      this.scene.markData = TauGLScene.packMarks(this.scene.marks, node => this.progressOf(node), node => this.unlockedOf(node));
       if (!this.lost) this.upload();
       if (settings.camera) this.restoreCamera(settings.camera);
       else if (settings.keepCamera && this.transform !== d3.zoomIdentity) this.scheduleRender();
@@ -584,11 +616,13 @@
     // labelBoxes is empty. gl: the renderer's own figures (frames drawn, draw calls in the last, its time in ms).
     debugState() {
       const universe = this.universe || { galaxies: [], constellations: [], stars: [], planets: [], routes: [] }, k = this.transform.k;
+      // What the last frame's pass drew (pass.js); its lists are indices into the scene's marks.
+      const seen = this.visibleMarks || { areas: [], roadmaps: [], resolved: [], stars: [], artefacts: [] };
       return {
         layout: 'universe', width: this.width, height: this.height, transform: { x: this.transform.x, y: this.transform.y, k },
         selectedId: this.selectedId, hoveredId: this.hoveredId, focus: this.focus(), lastFocus: this.lastFocus, busy: this.busy, clicksSuppressed: Date.now() < this.suppressClicksUntil,
         counts: { galaxies: universe.galaxies.length, constellations: universe.constellations.length, stars: universe.stars.length, planets: universe.planets.length, routes: universe.routes.length, strongRoutes: universe.routes.filter(r => r.strong).length },
-        visible: { galaxies: 0, constellations: 0, resolved: 0, stars: 0, planets: 0, artefacts: 0, labels: 0 },
+        visible: { galaxies: seen.areas.length, constellations: seen.roadmaps.length, resolved: seen.resolved.length, stars: seen.stars.length, planets: 0, artefacts: seen.artefacts.length, labels: 0 },
         artefacts: (universe.artefacts || []).map(a => ({ id: a.id, constellationId: a.constellationId, x: a.x, y: a.y, progress: TauGLScene.progressValue(this.progressOf(a)), unlocked: this.unlockedOf(a) })),
         rendered: 0,
         fields: (universe.fields || []).map(f => ({ id: f.id, label: f.label, galaxyIds: f.galaxyIds, labelVisible: false })),
@@ -600,7 +634,7 @@
         routes: universe.routes.map(({ source, target, dependencies, witnesses, strong }) => ({ source, target, dependencies, witnesses, strong: !!strong })),
         labelBoxes: [],
         diskState: this.diskState || null,
-        gl: { frames: this.frames, draws: this.draws, frameMs: this.lastFrameMs, lost: this.lost, failed: this.failed, buffer: [this.gl.drawingBufferWidth, this.gl.drawingBufferHeight], twinMs: this.twinMs === undefined ? null : this.twinMs, keepMs: this.keepMs === undefined ? null : this.keepMs }
+        gl: { frames: this.frames, draws: this.draws, frameMs: this.lastFrameMs, passMs: this.passMs === undefined ? null : this.passMs, lost: this.lost, failed: this.failed, buffer: [this.gl.drawingBufferWidth, this.gl.drawingBufferHeight], twinMs: this.twinMs === undefined ? null : this.twinMs, keepMs: this.keepMs === undefined ? null : this.keepMs }
       };
     }
     progressOf(node) {
@@ -736,12 +770,13 @@
         if (this.programs) Object.values(this.programs).forEach(p => p.destroy());
         if (this.scratch) this.scratch.release();
         if (this.table) gl.deleteTexture(this.table);
+        if (this.state) this.state.release();
         // The browser keeps only so many contexts: this one is given back now rather than when it is collected. Its
         // loss event finds no listener (unlisten) and the renderer destroyed.
         const lose = gl.getExtension('WEBGL_lose_context');
         if (lose) lose.loseContext();
       }
-      this.table = null; this.scene = null;
+      this.table = null; this.state = null; this.scene = null;
       this.canvas.remove(); if (this.scale) this.scale.remove();
       if (this.containerPosition !== undefined) this.container.style.position = this.containerPosition;
       if (this.containerOverflow !== undefined) this.container.style.overflow = this.containerOverflow;

@@ -65,6 +65,21 @@
     return { vao, buffers };
   }
 
+  // Draws runs of instances ([first, count] each) of a vertex array made by vertexArray from one buffer with the
+  // layout given, as quads: its per-instance attributes are pointed at each run's first instance in turn.
+  function drawRuns(gl, prog, mesh, layout, runs) {
+    if (!runs.length) return 0;
+    const stride = layout.reduce((total, [, size]) => total + size, 0) * 4;
+    gl.bindVertexArray(mesh.vao); gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffers[0]);
+    runs.forEach(([first, count]) => {
+      let offset = first * stride;
+      layout.forEach(([name, size]) => { gl.vertexAttribPointer(prog.attributes.indexOf(name), size, gl.FLOAT, false, stride, offset); offset += size * 4; });
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, count);
+    });
+    gl.bindVertexArray(null);
+    return runs.length;
+  }
+
   // The unit quad every instanced mark is drawn on: two triangles, corners at -1 and 1.
   const QUAD = new Float32Array([-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1]);
   function addQuad(gl, prog, name, into) {
@@ -179,5 +194,39 @@ float discCover(float d, float r) { float e = max(r, .75); return clamp(sqrt(e *
     };
   }
 
-  window.TauGL = { createContext, program, vertexArray, addQuad, tableTexture, high, low, FrameLoop, CAMERA_GLSL, CAMERA_UNIFORMS, COVERAGE_GLSL, setCamera, scratch };
+  // The marks' state (step G2a on): two bytes for each mark, read by its shader with texelFetch at its index (STATE_GLSL).
+  // The first is the per-frame pass's level of detail (pass.js: shown, resolved), the second the highlight (step G2c).
+  // Rows of STATE_WIDTH marks. bytes: the copy kept on the CPU; upload() sends it whole after a change.
+  const STATE_WIDTH = 1024;
+  function stateTexture(gl, count) {
+    const height = Math.max(1, Math.ceil(count / STATE_WIDTH)), bytes = new Uint8Array(STATE_WIDTH * height * 2);
+    const texture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8UI, STATE_WIDTH, height, 0, gl.RG_INTEGER, gl.UNSIGNED_BYTE, bytes);
+    return {
+      texture, bytes,
+      upload() {
+        gl.bindTexture(gl.TEXTURE_2D, texture); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, STATE_WIDTH, height, gl.RG_INTEGER, gl.UNSIGNED_BYTE, bytes);
+      },
+      release() { gl.deleteTexture(texture); }
+    };
+  }
+  const STATE_GLSL = `
+uniform highp usampler2D u_state;
+uvec2 stateOf(float index) { int i = int(index + .5); return texelFetch(u_state, ivec2(i % ${STATE_WIDTH}, i / ${STATE_WIDTH}), 0).rg; }
+bool shown(uvec2 state) { return (state.r & 1u) != 0u; }
+bool resolvedOf(uvec2 state) { return (state.r & 2u) != 0u; }
+`;
+  function setState(gl, prog, state, unit) {
+    gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, state.texture); gl.uniform1i(prog.uniforms.u_state, unit);
+  }
+  // A clip-space position outside the view: a mark not shown has every corner there, so its triangles cover no pixel.
+  const NOWHERE = 'vec4(2., 2., 2., 1.)';
+
+  window.TauGL = { createContext, program, vertexArray, addQuad, tableTexture, high, low, FrameLoop, CAMERA_GLSL, CAMERA_UNIFORMS, COVERAGE_GLSL, setCamera, scratch,
+    stateTexture, STATE_GLSL, setState, NOWHERE, drawRuns };
 })();

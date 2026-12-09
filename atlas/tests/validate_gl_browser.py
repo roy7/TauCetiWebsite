@@ -85,6 +85,14 @@ HIDE_SVG = """.tau-layer-disk, .tau-layer-core, .tau-layer-landed, .tau-layer-ro
 # The sun and the landed clouds are drawn by GL from step G1b on: shown on the SVG side too.
 HIDE_SVG_G1B = HIDE_SVG.replace('.tau-layer-disk, .tau-layer-core, .tau-layer-landed, ', '.tau-layer-disk, ')
 HIDE_CONTROLS = """.graph-tools, .graph-hint, .atlas-progress, #graph-empty { display: none !important; }"""
+# The roadmaps' marks are drawn by GL from step G2a on: routes, roadmaps, figures, layers' stars, papers (shown on the
+# SVG side in the part that compares them, marks). The parts before it compare the background, the sun and the clouds:
+# there GL's mark programs are switched off (MARKS_GL), as the SVG's layers are hidden.
+HIDE_SVG_G2A = HIDE_SVG_G1B.replace('.tau-layer-route, .tau-layer-constellation, .tau-layer-figure,\n  .tau-layer-link, .tau-layer-star, ', '.tau-layer-link, ').replace('.tau-layer-planet, .tau-layer-artefact, ', '.tau-layer-planet, ')
+MARK_LAYERS = '.tau-layer-route, .tau-layer-constellation, .tau-layer-figure, .tau-layer-star, .tau-layer-artefact'
+MARKS_GL = """arg => { const g = TauExplorer.graph, kept = g.__marks || (g.__marks = {}), [on, names] = Array.isArray(arg) ? arg : [arg, ['strokes', 'roadmaps', 'stars', 'artefacts']];
+  names.forEach(n => { const p = g.programs[n]; if (!p) return; if (!kept[n] || kept[n].p !== p) kept[n] = { p, draw: p.draw }; p.draw = on ? kept[n].draw : () => 0; });
+  g.render(); }"""
 
 
 def record(name, ok, detail=None):
@@ -220,7 +228,7 @@ def screenshots(browser):
     ctx_svg, svg = open_page(browser, 'svg', viewport={'width': 1440, 'height': 900})
     ctx_gl, gl = open_page(browser, 'gl', viewport={'width': 1440, 'height': 900})
     record('Screenshots: the GL page draws with GL', drawing(gl) == 'gl', gl.evaluate("() => TauExplorer.renderer"))
-    svg.add_style_tag(content=HIDE_SVG_G1B + HIDE_CONTROLS); gl.add_style_tag(content=HIDE_CONTROLS)
+    svg.add_style_tag(content=HIDE_SVG_G1B + HIDE_CONTROLS); gl.add_style_tag(content=HIDE_CONTROLS); gl.evaluate(MARKS_GL, False)
     # The landed clouds swamp these cameras' faint layers: none on either side here (they have their own, clouds).
     for page in (svg, gl):
         page.evaluate("() => TauExplorer.graph.setLanded({})")
@@ -297,7 +305,7 @@ def screenshots(browser):
     for scale, viewport, label in ((1, {'width': 568, 'height': 320}, 'Phone landscape roadmap open'), (1.25, {'width': 1440, 'height': 900}, 'Overview at pixel ratio 1.25')):
         ctx_svg, svg = open_page(browser, 'svg', viewport=viewport, device_scale_factor=scale)
         ctx_gl, gl = open_page(browser, 'gl', viewport=viewport, device_scale_factor=scale)
-        svg.add_style_tag(content=HIDE_SVG_G1B + HIDE_CONTROLS); gl.add_style_tag(content=HIDE_CONTROLS)
+        svg.add_style_tag(content=HIDE_SVG_G1B + HIDE_CONTROLS); gl.add_style_tag(content=HIDE_CONTROLS); gl.evaluate(MARKS_GL, False)
         # The landed clouds swamp these cameras' faint layers: none on either side here (they have their own, clouds).
         for page in (svg, gl):
             page.evaluate("() => TauExplorer.graph.setLanded({})")
@@ -415,7 +423,7 @@ def pixels(browser):
     # a fraction of a pixel, the sun about 40 px across, nothing but the sun and its neighbours drawn.
     ctx_svg, svg = open_page(browser, 'svg', viewport={'width': 1440, 'height': 900}, device_scale_factor=1.25)
     ctx_gl, gl = open_page(browser, 'gl', viewport={'width': 1440, 'height': 900}, device_scale_factor=1.25)
-    svg.add_style_tag(content=HIDE_SVG_G1B + HIDE_CONTROLS + SITE_BAR); gl.add_style_tag(content=HIDE_CONTROLS + SITE_BAR)
+    svg.add_style_tag(content=HIDE_SVG_G1B + HIDE_CONTROLS + SITE_BAR); gl.add_style_tag(content=HIDE_CONTROLS + SITE_BAR); gl.evaluate(MARKS_GL, False)
     for page in (svg, gl):
         page.evaluate("() => TauExplorer.graph.setLanded({})")
     home(svg); home(gl)
@@ -507,7 +515,7 @@ def light_ratio(svg, gl, hide_css, name):
 def clouds(browser):
     ctx_svg, svg = open_page(browser, 'svg', viewport={'width': 1440, 'height': 900})
     ctx_gl, gl = open_page(browser, 'gl', viewport={'width': 1440, 'height': 900})
-    svg.add_style_tag(content=HIDE_SVG_G1B + HIDE_CONTROLS); gl.add_style_tag(content=HIDE_CONTROLS)
+    svg.add_style_tag(content=HIDE_SVG_G1B + HIDE_CONTROLS); gl.add_style_tag(content=HIDE_CONTROLS); gl.evaluate(MARKS_GL, False)
     home(svg); home(gl)
     cams = svg.evaluate(CLOUD_CAMERAS)
     numbers['cloud cameras'] = cams
