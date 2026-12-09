@@ -1,8 +1,9 @@
 /* The GL renderer's scene (DESIGN-V2.md D3, D7, D8): the universe packed once, on setUniverse, into typed arrays that
    the programs upload as they are. Nothing here runs in a camera frame, and nothing is written onto the universe's
    objects (D1): what the renderer needs to remember lives in these arrays and the tables beside them.
-   Step G1a packs the background only: the field (its stars, the distance rings and the sector rules) and, on the
-   sector map, each area's tint, outline and dust. */
+   Step G1 packs the background: the field (its stars, the distance rings and the sector rules), on the sector map each
+   area's tint, outline and dust, and the landed pull requests' clouds (packLanded, again whenever the landed counts
+   change). */
 (function () {
   'use strict';
   const { high, low } = window.TauGL;
@@ -160,6 +161,61 @@
     return { data: table, width: n };
   }
 
+  // ----- the landed pull requests' clouds (graph.js, drawLanded; inventory 1.15) -----
+  // graph.js's generator and cloud, copied (D13): the same seeds give the same points, drawn in the same order (a lump,
+  // two gaussians of four draws, a star inside 1.08 r of the roadmap drawn again at most 8 times), then its brightness.
+  const LANDED_AREA = 120;
+  const nameHash = text => Array.from(String(text)).reduce((seed, character) => ((seed * 31 + character.charCodeAt(0)) >>> 0), 7);
+  const seededRandom = seed => () => {
+    seed = (seed + 0x6D2B79F5) >>> 0;
+    let t = seed;
+    t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const gaussian = random => (random() + random() + random() + random() - 2) * Math.sqrt(3);
+  function cloudShape(node, count) {
+    const random = seededRandom(nameHash(node.id + '#cloud'));
+    const reach = Math.sqrt(node.r * node.r + LANDED_AREA * Math.max(count, 4) / Math.PI) - node.r * .92;
+    const number = 3 + Math.floor(random() * 3), first = random() * Math.PI * 2;
+    const lumps = Array.from({ length: number }, (_, index) => {
+      const angle = first + (index + (random() - .5) * .8) * 2 * Math.PI / number, distance = node.r + reach * (.15 + random() * .5);
+      return { x: Math.cos(angle) * distance, y: Math.sin(angle) * distance, weight: .4 + random(),
+               spread: reach * (.28 + random() * .22), stretch: 1 + random() * 1.4, turn: random() * Math.PI };
+    });
+    return { lumps, total: lumps.reduce((sum, lump) => sum + lump.weight, 0) };
+  }
+  function cloudStar(node, shape, random, rim) {
+    for (let attempt = 0; ; attempt++) {
+      let pick = random() * shape.total, lump = shape.lumps[shape.lumps.length - 1];
+      for (const each of shape.lumps) if ((pick -= each.weight) <= 0) { lump = each; break; }
+      let u = gaussian(random), v = gaussian(random);
+      if (rim) { const length = Math.hypot(u, v) || 1, out = 1.5 + random() * .8; u = u / length * out; v = v / length * out; }
+      const along = u * lump.spread * Math.sqrt(lump.stretch), across = v * lump.spread / Math.sqrt(lump.stretch);
+      const x = node.x + lump.x + along * Math.cos(lump.turn) - across * Math.sin(lump.turn);
+      const y = node.y + lump.y + along * Math.sin(lump.turn) + across * Math.cos(lump.turn);
+      if (attempt >= 8 || Math.hypot(x - node.x, y - node.y) > node.r * 1.08) return [x, y];
+    }
+  }
+  // Every cloud's specks, for owners (roadmap id → count, the renderer's landedOwnerCounts): per speck its position, as
+  // the SVG renderer writes it (toFixed(1)), and its path: 0 the glow (a bright star again), 1 bright, 2 medium, 3 faint
+  // (shine under .1, under .55, else).
+  const LANDED_LAYOUT = [['a_pos', 4], ['a_class', 1]];
+  function packLanded(universe, owners) {
+    const out = [], byId = universe.byId;
+    owners.forEach((count, id) => {
+      const node = byId.get(id);
+      if (!node || !(count > 0)) return;
+      const shape = cloudShape(node, count), random = seededRandom(nameHash(node.id + '#stars'));
+      for (let index = 0; index < count; index++) {
+        const [x0, y0] = cloudStar(node, shape, random, false), shine = random(), x = +x0.toFixed(1), y = +y0.toFixed(1);
+        const place = [high(x), high(y), low(x), low(y)];
+        if (shine < .1) out.push(...place, 0, ...place, 1);
+        else out.push(...place, shine < .55 ? 2 : 3);
+      }
+    });
+    return new Float32Array(out);
+  }
+
   function pack(universe, progressOf) {
     const polar = packPolar(universe);
     return {
@@ -168,5 +224,5 @@
     };
   }
 
-  window.TauGLScene = { pack, progressValue, progressColor, rgb, colours: { ACCENT, TINT, BACKGROUND: '#0b1016' }, FIELD_LAYOUT, POLAR_LAYOUT, DUST_LAYOUT };
+  window.TauGLScene = { pack, packLanded, progressValue, progressColor, rgb, colours: { ACCENT, TINT, BACKGROUND: '#0b1016' }, FIELD_LAYOUT, POLAR_LAYOUT, DUST_LAYOUT, LANDED_LAYOUT };
 })();

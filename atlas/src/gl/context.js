@@ -153,10 +153,12 @@ float discCover(float d, float r) { float e = max(r, .75); return clamp(sqrt(e *
     let target = null;
     return {
       margin(buffer, wanted) { return Math.max(0, Math.min(wanted, Math.floor((most - Math.max(buffer[0], buffer[1])) / 2))); },
-      // The target for a drawing buffer of this size with this margin.
+      // The target for a drawing buffer of this size with this margin: { texture, fbo, width, height }, the part of the
+      // texture to use from its corner. The texture is kept while it is large enough for the same drawing buffer (the
+      // passes' margins differ), and made again for another.
       get(buffer, margin) {
         const width = buffer[0] + 2 * margin, height = buffer[1] + 2 * margin;
-        if (target && target.width === width && target.height === height) return target;
+        if (target && target.buffer[0] === buffer[0] && target.buffer[1] === buffer[1] && target.width >= width && target.height >= height) return { texture: target.texture, fbo: target.fbo, width, height };
         this.release();
         const texture = gl.createTexture();
         gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -167,8 +169,8 @@ float discCover(float d, float r) { float e = max(r, .75); return clamp(sqrt(e *
         gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        target = { width, height, texture, fbo };
-        return target;
+        target = { width, height, texture, fbo, buffer: [buffer[0], buffer[1]] };
+        return { texture, fbo, width, height };
       },
       release() { if (target) { gl.deleteFramebuffer(target.fbo); gl.deleteTexture(target.texture); target = null; } }
     };

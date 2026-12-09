@@ -1,8 +1,9 @@
 /* TauGraphGL: the map drawn with WebGL2 (DESIGN-V2.md), behind the same surface as TauGraph (D1), chosen with
-   #renderer=gl in the address (app.js). Step G1a: the context, its size and its loss, frames on demand, the camera and
-   its gestures, and the background (the field, the sector map's guides and areas, their dust). Everything else on the
-   surface exists and keeps its state, so that the page runs: the marks, names, links and the disk come in later steps,
-   and until then pick() finds nothing, tabStops() is empty and exportSVG() gives null.
+   #renderer=gl in the address (app.js). Step G1: the context, its size and its loss, frames on demand, the camera and
+   its gestures, the background (the field, the sector map's guides and areas, their dust) and the landed clouds.
+   Everything else on the surface exists and keeps its state, so that the page runs: the marks, names, links and the
+   disk come in later steps, and until then pick() finds nothing, tabStops() is empty and exportSVG() gives
+   null.
 
    The renderer never writes onto the universe's objects (D1): its own records (progress, the stars' clocks) are kept
    here, so that an SVG graph built beside it, or after it, shares the universe safely. */
@@ -71,7 +72,7 @@
       const gl = this.gl;
       // The texture the speck passes draw into (context.js), made with the context's other resources.
       this.scratch = TauGL.scratch(gl);
-      this.programs = { field: TauGLField.create(gl), polar: TauGLPolar.create(gl), dust: TauGLDust.create(gl, this.scratch) };
+      this.programs = { field: TauGLField.create(gl), polar: TauGLPolar.create(gl), dust: TauGLDust.create(gl, this.scratch), landed: TauGLLanded.create(gl, this.scratch) };
       this.table = null; this.tableKey = null;
       if (this.scene) this.upload();
     }
@@ -212,7 +213,8 @@
     }
 
     // Draws the frame now, in the SVG renderer's layer order: the field (its stars, rings, rules), then each area's tint,
-    // dust far and near, and outline (graph.js, drawField, drawGalaxies). Each mark's look follows the scale uniform.
+    // dust far and near, and outline, then the landed clouds (graph.js, drawField, drawGalaxies, drawLanded). Each mark's
+    // look follows the scale uniform.
     render() {
       this.loop.drawn();
       if (this.destroyed || this.lost) return;
@@ -233,6 +235,7 @@
       draws += p.dust.draw(frame, 'far', table);
       draws += p.dust.draw(frame, 'near', table);
       draws += p.polar.draw(frame, 'outlines', table);
+      draws += p.landed.draw(frame);
       this.frames++; this.draws = draws; this.lastFrameMs = performance.now() - started;
       // The sector rules' inner end follows the disk while it opens or closes (setDisk): a frame each until it is there.
       if (this.ruleTween && started < this.ruleTween.start + this.ruleTween.duration) this.loop.request();
@@ -252,11 +255,13 @@
       if (universe.disk) this.diskState = this.diskState || 'closed';
       // Landed counts given before the universe came are placed on it now (graph.js, setUniverse: drawLanded).
       this.landedOwners = this.landedOwnerCounts();
+      this.scene = null;
       // The sector rules start where this universe's guides and the disk's state put them, without a tween.
       const guides = universe.guides;
       this.ruleTween = null;
       this.ruleInner = guides ? (this.diskState === 'open' && universe.disk ? Math.max(guides.inner, universe.disk.outer) : guides.inner) : undefined;
       this.scene = TauGLScene.pack(universe, node => this.progressOf(node));
+      this.scene.landed = TauGLScene.packLanded(universe, this.landedOwners);
       if (!this.lost) this.upload();
       if (settings.camera) this.restoreCamera(settings.camera);
       else if (settings.keepCamera && this.transform !== d3.zoomIdentity) this.scheduleRender();
@@ -278,11 +283,20 @@
     }
 
     setReferences(show) { this.showReferences = !!show; this.scheduleRender(); return this; }
-    setLanded(counts) { this.landedCounts = counts instanceof Map ? counts : new Map(Object.entries(counts || {})); this.landedOwners = this.landedOwnerCounts(); this.scheduleRender(); return this; }
+    // The clouds are packed again for the new counts (graph.js, drawLanded); before a universe the counts are kept for it.
+    // Open pull requests on a cloud's outskirts move at the next setLive or setUniverse, as in graph.js (inventory 7.16).
+    setLanded(counts) {
+      this.landedCounts = counts instanceof Map ? counts : new Map(Object.entries(counts || {}));
+      this.landedOwners = this.landedOwnerCounts();
+      if (this.scene) { this.scene.landed = TauGLScene.packLanded(this.universe, this.landedOwners); if (!this.lost) this.programs.landed.upload(this.scene); }
+      this.scheduleRender();
+      return this;
+    }
     setLive(items) { this.liveItems = items || []; this.placeLive(); this.scheduleRender(); return this; }
 
     // The roadmaps that carry landed pull requests and how many (graph.js, drawLanded): an umbrella with no layers
-    // spreads its count over its sub-roadmaps with layers. Kept for the open pull requests' places (a later step).
+    // spreads its count over its sub-roadmaps with layers. The clouds' specks (scene.js, packLanded) and, in a later
+    // step, the open pull requests' places come from it.
     landedOwnerCounts() {
       const owners = new Map();
       if (!this.universe) return owners;
