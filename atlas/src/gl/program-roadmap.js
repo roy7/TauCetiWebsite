@@ -1,7 +1,8 @@
 /* The roadmaps' marks (graph.js, renderConstellations; inventory 1.17): a roadmap far away is a beacon, a small disc
    of a few pixels with a 1 px stroke (dashed for an area without a roadmap), and once resolved (its radius 18 px on
    screen, the per-frame pass) a faint disc a little larger than itself, under its figure and layers. A roadmap is one
-   or the other: the discs are drawn first, as instanced quads, then the beacons, as points, each kind in the scene's
+   or the other: the discs (and the beacons within reach of the canvas's edge, pass.js EDGE: a point whose centre is
+   outside the viewport is dropped whole) are drawn first, as instanced quads, then the other beacons, as points, each kind in the scene's
    order (graph.js's), a beacon compositing its fill and then its stroke. graph.js draws the two kinds interleaved in
    that order: they differ only where a beacon meets a neighbour's faint disc, which here lies under it. The highlight ring (opacity .9 while active) and the active disc's
    opacity (.12) are step G2c's, from the state texture's second channel. */
@@ -19,7 +20,8 @@ float beaconR(float r, bool unmapped, float k) {
 
   // Two programs over the same instances: the resolved roadmaps' discs as instanced quads (they grow to fill the view),
   // and the beacons, a few pixels across, as points (one vertex each: a software rasteriser spends most of a small
-  // quad's cost on its six vertices). Each draws only its own roadmaps; the other kind goes nowhere.
+  // quad's cost on its six vertices), but for those within reach of the canvas's edge. Each draws only its own roadmaps;
+  // the other kind goes nowhere.
   const vertex = points => `#version 300 es
 precision highp float;
 ${CAMERA_GLSL}
@@ -40,7 +42,8 @@ flat out vec3 v_stroke;
 void main() {
   uvec2 state = stateOf(a_shape.z);
   bool resolved = resolvedOf(state), unmapped = a_shape.y > .5;
-  if (!shown(state) || resolved == ${points ? 'true' : 'false'}) { gl_Position = ${NOWHERE}; return; }
+  bool quad = resolved || edgeOf(state);
+  if (!shown(state) || quad == ${points ? 'true' : 'false'}) { gl_Position = ${NOWHERE}; return; }
   float s = devicePx(), r = a_shape.x, k = u_scale;
   float disc = resolved ? r * 1.12 * u_k : 0., beacon = resolved ? 0. : beaconR(r, unmapped, k) * u_k * u_looks.x;
   float width = (unmapped ? 1. : 1.1) / k * u_k, dash = unmapped ? 2. / k * u_k : 0.;
@@ -91,6 +94,10 @@ void main() {
     const quads = TauGL.program(gl, 'roadmap discs', vertex(false), fragment(false), ['a_corner', 'a_pos', 'a_shape', 'a_fill', 'a_stroke'], uniforms);
     const points = TauGL.program(gl, 'roadmap beacons', vertex(true), fragment(true), ['a_pos', 'a_shape', 'a_fill', 'a_stroke'], uniforms);
     const range = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE), maxPoint = range && range[1] > 0 ? range[1] : 1;
+    // A beacon's largest reach, CSS px, for looks factor b (its radius at most 4.8 px, half its 1.1 px stroke, the 1.5
+    // device px of antialiasing): the pass takes those within this of the canvas's edge, and every beacon when a point
+    // that size is more than the context draws (graph-gl.js, markPass).
+    const beaconReach = (b, ratio) => 4.8 * b + .55 + 1.5 / ratio;
     let mesh = null, dots = null, count = 0;
     const use = (prog, frame, state) => {
       gl.useProgram(prog.program); TauGL.setCamera(gl, prog, frame); gl.uniform1f(prog.uniforms.u_scale, frame.scale); gl.uniform1f(prog.uniforms.u_maxPoint, maxPoint); gl.uniform3fv(prog.uniforms.u_looks, frame.looks);
@@ -107,11 +114,12 @@ void main() {
         dots = TauGL.vertexArray(gl, points, data, TauGLScene.ROADMAP_LAYOUT, 0);
         count = data.length / 16;
       },
-      // runs: the roadmaps to draw (pass.js, runsOf); resolved: whether any is (else no disc is drawn).
-      draw(frame, state, runs, resolved) {
+      maxPoint, beaconReach,
+      // runs: the roadmaps to draw (pass.js, runsOf); quadRuns: those of them drawn as quads (resolved, at the edge).
+      draw(frame, state, runs, quadRuns) {
         if (!mesh || !count || !runs.length) return 0;
         let draws = 0;
-        if (resolved) { use(quads, frame, state); draws += TauGL.drawRuns(gl, quads, mesh, TauGLScene.ROADMAP_LAYOUT, runs); }
+        if (quadRuns.length) { use(quads, frame, state); draws += TauGL.drawRuns(gl, quads, mesh, TauGLScene.ROADMAP_LAYOUT, quadRuns); }
         use(points, frame, state);
         gl.bindVertexArray(dots.vao);
         for (let i = 0; i < runs.length; i += 2) gl.drawArrays(gl.POINTS, runs[i], runs[i + 1]);

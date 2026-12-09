@@ -123,9 +123,19 @@
     // The per-frame pass (pass.js) for this camera: which marks are drawn and which roadmaps resolved, as graph.js's
     // collectScene decides it (the cull is the view and 15% of it each side: graph.js's cullRect when no drag slides).
     // Its flags go to the state texture when they changed. passMs: its time, the texture's upload included.
-    markPass() {
-      const started = performance.now(), k = this.transform.k;
-      const result = TauGLPass.run(this.scene.marks.pass, { rect: this.visibleRect(.15), k, resolve: 18 }, this.state.bytes);
+    // inner: the canvas (frame: frameCamera) less a beacon's reach and a pixel, in map units; a beacon whose centre is
+    // not inside it is drawn as a quad (pass.js, EDGE), and so is every beacon when a point that size is more than the
+    // context draws (the rect then empty). graph.testPointsOnly (checks only) leaves every beacon a point.
+    markPass(frame) {
+      const started = performance.now(), k = this.transform.k, roadmaps = this.programs.roadmaps;
+      let inner;
+      if (!this.testPointsOnly) {
+        const ratio = .5 * (frame.px[0] + frame.px[1]), reach = roadmaps.beaconReach(frame.looks[0], ratio) + 1, m = reach / frame.k;
+        const cx = frame.camHi[0] + frame.camLo[0], cy = frame.camHi[1] + frame.camLo[1], hw = frame.width / 2 / frame.k, hh = frame.height / 2 / frame.k;
+        inner = 2 * reach * ratio > roadmaps.maxPoint ? { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity }
+          : { x0: cx - hw + m, y0: cy - hh + m, x1: cx + hw - m, y1: cy + hh - m };
+      }
+      const result = TauGLPass.run(this.scene.marks.pass, { rect: this.visibleRect(.15), k, resolve: 18, inner }, this.state.bytes);
       if (result.changed) this.state.upload();
       this.visibleMarks = result.lists; this.passMs = performance.now() - started;
       return result.runs;
@@ -392,7 +402,7 @@
       gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       const table = this.galaxyTable();
       this.markColours();
-      const marks = this.markPass(), activeNode = this.universe.byId.get(this.activeId()), area = activeNode && activeNode.level === 'galaxy' ? this.scene.strokes.galaxyIndex.get(activeNode.id) : undefined;
+      const marks = this.markPass(frame), activeNode = this.universe.byId.get(this.activeId()), area = activeNode && activeNode.level === 'galaxy' ? this.scene.strokes.galaxyIndex.get(activeNode.id) : undefined;
       let draws = p.field.draw(frame);
       draws += p.polar.draw(frame, 'guides', table);
       draws += p.sun.draw(frame);
@@ -403,7 +413,7 @@
       draws += p.landed.draw(frame);
       // The roadmaps' layers (graph.js's order: route, constellation, figure, then link, star, planet, artefact).
       if (area != null) { const v = this.visibleRect(0), m = 4 / frame.k; draws += p.strokes.drawRoutes(frame, this.state, area, { x: v.x - m, y: v.y - m, w: v.w + 2 * m, h: v.h + 2 * m }); }
-      draws += p.roadmaps.draw(frame, this.state, marks.roadmaps, this.visibleMarks.resolved.length > 0);
+      draws += p.roadmaps.draw(frame, this.state, marks.roadmaps, marks.quads);
       draws += p.strokes.drawFigures(frame, this.state, marks.figures);
       draws += p.stars.draw(frame, this.state, marks.stars);
       draws += p.artefacts.draw(frame, this.state, marks.artefacts);

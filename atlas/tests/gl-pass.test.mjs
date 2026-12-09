@@ -13,7 +13,7 @@ import vm from 'node:vm';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const window = {};
 vm.runInNewContext(readFileSync(join(ROOT, 'atlas/src/gl/pass.js'), 'utf8'), {window});
-const {run, SHOWN, RESOLVED} = window.TauGLPass;
+const {run, SHOWN, RESOLVED, EDGE} = window.TauGLPass;
 const fixture = JSON.parse(readFileSync(join(ROOT, 'atlas/tests/fixtures/gl/pass.json'), 'utf8'));
 
 // The fixture's lists as the typed arrays scene.js's layoutMarks makes.
@@ -52,4 +52,22 @@ test('the fixture covers the resolve threshold and deep zoom', () => {
   assert.equal(by['under the resolve threshold'].resolved.includes(fixture.subject), false);
   assert.equal(by['over the resolve threshold'].resolved.includes(fixture.subject), true);
   assert.ok(by['over the resolve threshold'].resolved.length > 0 && by['scale 900 on a layer'].stars.length > 0);
+});
+
+// The beacons within reach of the canvas's edge (view.inner: the canvas less that reach) are flagged EDGE and drawn as
+// quads, with the resolved roadmaps; the others stay points. The same lists as without it.
+test('edge beacons: flagged and among the quads, the lists unchanged', () => {
+  const camera = fixture.cameras.find(c => c.name === 'over the resolve threshold'), r = camera.rect;
+  const inner = {x0: r.x + r.w * .3, y0: r.y + r.h * .3, x1: r.x + r.w * .7, y1: r.y + r.h * .7};
+  const {lists, runs} = run(pass, {rect: r, k: camera.k, resolve: fixture.resolve, inner}, flags);
+  assert.deepEqual(Array.from(lists.roadmaps, i => ids.roadmaps[i]), camera.roadmaps);
+  const resolved = new Set(lists.resolved), edge = new Set(lists.edge), quads = new Set();
+  for (let i = 0; i < runs.quads.length; i += 2) for (let c = runs.quads[i]; c < runs.quads[i] + runs.quads[i + 1]; c++) quads.add(c);
+  assert.ok(edge.size > 0 && edge.size < lists.roadmaps.length - resolved.size);
+  for (const c of lists.roadmaps) {
+    const x = pass.roadmaps.x[c], y = pass.roadmaps.y[c], outside = !(x > inner.x0 && x < inner.x1 && y > inner.y0 && y < inner.y1);
+    assert.equal(edge.has(c), !resolved.has(c) && outside);
+    assert.equal(quads.has(c), resolved.has(c) || edge.has(c));
+    assert.equal(flags[c * 2], SHOWN | (resolved.has(c) ? RESOLVED : 0) | (edge.has(c) ? EDGE : 0));
+  }
 });

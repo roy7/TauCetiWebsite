@@ -94,7 +94,9 @@ LIMITS = {'Sector zoom highlighted': {'mean': .2, 'share24': .0012}, 'Deep zoom'
           # two, but for the large layers' rims (Skia's quarter steps), the beacons of 2-3 px and their dashes.
           # The unmapped beacons, within 7 px of each (2.4-3 px across, dashed 2 px on 2 px off): their dashes fall
           # differently pixel by pixel (about half the difference of a missing beacon).
-          'Marks overview unmapped': {'mean': 5.5, 'share24': .09}, 'Marks area unmapped': {'mean': 5.5, 'share24': .09},
+          'Marks overview unmapped': {'mean': 5.5, 'share24': .09},
+          # Step G2b review: the beacons across the chart's left and top edges, within 7 px of each.
+          'Marks edge beacons': {'mean': 5.5, 'share24': .09}, 'Marks area unmapped': {'mean': 5.5, 'share24': .09},
           'Marks overview': {'mean': .4, 'share24': .001}, 'Marks area': {'mean': .15, 'share12': .0012},
           'Marks routes': {'mean': .6, 'share24': .0014}, 'Marks roadmap': {'mean': .14, 'share24': .002},
           'Marks figure alone': {'mean': .009, 'block8': .006}, 'Marks layers alone': {'mean': .13, 'share24': .002},
@@ -910,7 +912,7 @@ def marks(browser):
         page.evaluate(PAPERS, setup['id'])
     record('Marks: the GL page draws with GL', drawing(gl) == 'gl', gl.evaluate("() => TauExplorer.renderer"))
 
-    def pair(name, camera, highlight=None, controls=(), kind=ALL_MARKS, focus=None, looks=()):
+    def pair(name, camera, highlight=None, controls=(), kind=ALL_MARKS, focus=None, looks=(), switches=()):
         for page in (svg, gl):
             page.evaluate("id => TauExplorer.graph.select(id)", highlight)
             camera_to(page, camera)
@@ -933,6 +935,12 @@ def marks(browser):
             gl.evaluate("f => { const g = TauExplorer.graph; g.testLooks = f; g.render(); }", factors)
             control = mark_compare('Control %s, %s' % (name, label), svg, gl, None, keep=False, kind=kind, focus=points)
             gl.evaluate("() => { const g = TauExplorer.graph; g.testLooks = null; g.render(); }")
+            record('Control %s, %s fails the thresholds of its camera' % (name, label), not passes(control, name), control)
+        # A switch of the GL renderer's own for the checks (graph-gl.js: testPointsOnly, the old path): caught.
+        for label, prop in switches:
+            gl.evaluate("p => { const g = TauExplorer.graph; g[p] = true; g.render(); }", prop)
+            control = mark_compare('Control %s, %s' % (name, label), svg, gl, None, keep=False, kind=kind, focus=points)
+            gl.evaluate("p => { const g = TauExplorer.graph; g[p] = false; g.render(); }", prop)
             record('Control %s, %s fails the thresholds of its camera' % (name, label), not passes(control, name), control)
         return result
     pair('Marks overview', cams['overview'], None, (('the SVG beacons hidden', '.tau-beacon'),), looks=(('GL beacons 15% larger', [1.15, 1, 1]),))
@@ -967,6 +975,19 @@ def marks(browser):
     for page in (svg, gl):
         page.evaluate("""() => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), camera = g.captureCamera();
           u.constellations.forEach((c, i) => { if (i % 25 === 3) delete c.unmapped; }); g.setUniverse(u, { camera }); }""")
+    # Beacons across the canvas's left and top edges (the overview panned so that one beacon's centre lies 1.5 px left of
+    # the chart and another's 1.5 px above it): drawn as quads, their visible parts as SVG draws them. Its control, every
+    # beacon a point (the path before), drops those whose centre is outside.
+    edge = gl.evaluate("""c => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), W = g.width, H = g.height;
+      const on = u.constellations.map(r => [r.x * c.k + c.x, r.y * c.k + c.y]).filter(([x, y]) => x > 20 && y > 20 && x < W - 20 && y < H - 20);
+      const a = on.reduce((m, p) => p[0] < m[0] ? p : m), dx = -1.5 - a[0];
+      const b = on.filter(p => p !== a && p[0] + dx > 10).reduce((m, p) => p[1] < m[1] ? p : m), dy = -1.5 - b[1];
+      return { ...c, x: c.x + dx, y: c.y + dy }; }""", cams['overview'])
+    numbers['edge beacons camera'] = edge
+    at_edge = """() => { const g = TauExplorer.graph, t = g.transform, u = TauExplorer.getUniverse();
+      return u.constellations.map(c => [c.x * t.k + t.x, c.y * t.k + t.y]).filter(([x, y]) => (x > -8 && x < 8 && y > -8 && y < g.height + 8) || (y > -8 && y < 8 && x > -8 && x < g.width + 8)); }"""
+    pair('Marks edge beacons', edge, None, (('the SVG beacons hidden', '.tau-beacon'),), focus=at_edge, switches=(('every beacon a point', 'testPointsOnly'),))
+    numbers['edge beacons in focus'] = len(svg.evaluate(at_edge))
     # A frame with the marks: what the per-frame pass costs (its own time, the texture's upload included), under its
     # budget of 1 ms (D7), with the camera moving a little each frame so that its flags change.
     for name in ('overview', 'roadmap'):

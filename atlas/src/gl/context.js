@@ -220,6 +220,7 @@ uniform highp usampler2D u_state;
 uvec2 stateOf(float index) { int i = int(index + .5); return texelFetch(u_state, ivec2(i % ${STATE_WIDTH}, i / ${STATE_WIDTH}), 0).rg; }
 bool shown(uvec2 state) { return (state.r & 1u) != 0u; }
 bool resolvedOf(uvec2 state) { return (state.r & 2u) != 0u; }
+bool edgeOf(uvec2 state) { return (state.r & 4u) != 0u; }
 `;
   function setState(gl, prog, state, unit) {
     gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, state.texture); gl.uniform1i(prog.uniforms.u_state, unit);

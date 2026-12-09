@@ -10,10 +10,13 @@
   'use strict';
   // Flags in the state texture's first channel (context.js, stateTexture). Its second channel is the marks' state of
   // highlight (hovered, selected, active), left at 0 in this step and written by step G2c, without repacking.
-  const SHOWN = 1, RESOLVED = 2;
+  // EDGE: a beacon (a roadmap not resolved) whose centre lies within reach of the canvas's edge, drawn as a quad (a point
+  // whose centre is outside the viewport is dropped whole, so its visible part would be lost: program-roadmap.js).
+  const SHOWN = 1, RESOLVED = 2, EDGE = 4;
 
   // pass: scene.marks.pass. view: { rect: graph.js's cullRect, the view and 15% of it each side, in map units; k: the
-  // camera's scale; resolve: the threshold in px (graph.js, thresholds) }. flags: the state texture's bytes, two per mark
+  // camera's scale; resolve: the threshold in px (graph.js, thresholds); inner: optional, { x0, y0, x1, y1 } in map units, the
+  // canvas less the beacons' reach: a beacon whose centre is not strictly inside it is an edge beacon (EDGE) }. flags: the state texture's bytes, two per mark
   // (this pass writes the first of each). Returns the lists of what is drawn (indices into the scene's arrays) and
   // whether any flag changed, and the runs of instances worth drawing (runs). The lists and runs are the pass's own
   // arrays, emptied and filled again each frame (no garbage per frame): read them before the next run.
@@ -22,7 +25,7 @@
     // graph.js, collectScene: intersects(x, y, r)
     const meets = (x, y, r) => x + r > rx && x - r < x1 && y + r > ry && y - r < y1;
     const areas = pass.areas, roadmaps = pass.roadmaps, stars = pass.stars, artefacts = pass.artefacts, off = pass.offsets;
-    const kept = pass.kept || (pass.kept = { lists: { areas: [], roadmaps: [], resolved: [], stars: [], artefacts: [] }, runs: { roadmaps: [], stars: [], artefacts: [], figures: [] } });
+    const kept = pass.kept || (pass.kept = { lists: { areas: [], roadmaps: [], resolved: [], edge: [], stars: [], artefacts: [] }, runs: { roadmaps: [], quads: [], stars: [], artefacts: [], figures: [] } });
     const lists = kept.lists;
     Object.values(lists).forEach(list => { list.length = 0; });
     let changed = false;
@@ -37,7 +40,11 @@
         if (!meets(roadmaps.x[c], roadmaps.y[c], roadmaps.r[c] + 40 / k)) continue;
         const resolved = roadmaps.r[c] * k >= view.resolve && !roadmaps.unmapped[c];
         lists.roadmaps.push(c); seen[off.roadmaps + c] = SHOWN | (resolved ? RESOLVED : 0);
-        if (!resolved) continue;
+        if (!resolved) {
+          const n = view.inner, x = roadmaps.x[c], y = roadmaps.y[c];
+          if (n && !(x > n.x0 && x < n.x1 && y > n.y0 && y < n.y1)) { lists.edge.push(c); seen[off.roadmaps + c] |= EDGE; }
+          continue;
+        }
         lists.resolved.push(c);
         for (let a = roadmaps.artFirst[c], last = a + roadmaps.artCount[c]; a < last; a++) if (meets(artefacts.x[a], artefacts.y[a], 20 / k)) { lists.artefacts.push(a); seen[off.artefacts + a] = SHOWN; }
         for (let s = roadmaps.starFirst[c], last = s + roadmaps.starCount[c]; s < last; s++) if (meets(stars.x[s], stars.y[s], stars.room[s] + 30 / k)) { lists.stars.push(s); seen[off.stars + s] = SHOWN; }
@@ -48,7 +55,7 @@
   }
 
   // The instances a frame draws, as runs in each mark's packed order (flat: first, count, first, count, ...), neighbours
-  // merged: the roadmaps in view; the layers, papers and figure lines of the resolved ones (their own flags still decide
+  // merged: the roadmaps in view, and those of them drawn as quads (resolved discs, edge beacons: quads); the layers, papers and figure lines of the resolved ones (their own flags still decide
   // each layer and paper). A software rasteriser runs the vertex shader for every instance drawn, shown or not: so only
   // these are drawn. out: the arrays to fill (emptied first).
   function runsOf(pass, lists, out) {
@@ -59,7 +66,8 @@
       const n = list.length;
       if (n && list[n - 2] + list[n - 1] === first) list[n - 1] += count; else list.push(first, count);
     };
-    lists.roadmaps.forEach(c => add(out.roadmaps, c, 1));
+    const seen = pass.seen, base = pass.offsets.roadmaps;
+    lists.roadmaps.forEach(c => { add(out.roadmaps, c, 1); if (seen[base + c] & (RESOLVED | EDGE)) add(out.quads, c, 1); });
     lists.resolved.forEach(c => {
       add(out.stars, r.starFirst[c], r.starCount[c]); add(out.artefacts, r.artFirst[c], r.artCount[c]);
       if (r.figFirst) add(out.figures, r.figFirst[c], r.figCount[c]);
@@ -67,5 +75,5 @@
     return out;
   }
 
-  window.TauGLPass = { run, SHOWN, RESOLVED };
+  window.TauGLPass = { run, SHOWN, RESOLVED, EDGE };
 })();
