@@ -278,6 +278,8 @@
       // themselves, so a new universe starts from its own (the same universe given again keeps it).
       if (universe !== this.universe) this.progressValues.clear();
       this.universe = universe; this.busy = false;
+      // The sun under the pointer belonged to the old universe: the next pointer move or frame tests it again.
+      this.overSun = false; this.canvas.style.cursor = '';
       this.selectedId = universe.byId.has(settings.selectedId) ? settings.selectedId : null;
       this.showReferences = !!settings.showReferences;
       this.progressVersion = (this.progressVersion || 0) + 1;
@@ -515,10 +517,11 @@
     // A TauGraph in a hidden box beside this one's, of its size and at its place (its code reads computed styles, measures
     // text and reads the page's controls over the map), handed this renderer's state and progress as a renderer switch
     // hands them (app.js, fallBack), and drawn at once until its names are settled. It shares the universe: this
-    // renderer keeps nothing on the universe's objects (D1). { graph, box, destroy() }, or null with no universe.
+    // renderer keeps nothing on the universe's objects (D1). { graph, box, destroy() }, or null with no universe or once
+    // this renderer is destroyed.
     svgTwin() {
       const host = this.container.parentNode, mine = this.container;
-      if (!host || !this.universe || !window.TauGraph) return null;
+      if (this.destroyed || !host || !this.universe || !window.TauGraph) return null;
       const box = document.createElement('div');
       box.className = 'tau-gl-twin'; box.setAttribute('aria-hidden', 'true');
       // Placed as the box is: as a share of the containing block when they share it (#graph in .graph-shell), so that a
@@ -562,11 +565,14 @@
       if (this.destroyed || this.printTwin) return;
       const started = performance.now(), twin = this.svgTwin();
       if (!twin) return;
-      twin.graph.beforePrint();
-      const style = document.createElement('style');
-      style.className = 'tau-gl-print';
-      style.textContent = '@media print { canvas.tau-graph-gl { display: none !important; } .tau-gl-twin { visibility: visible !important; } }';
-      document.head.appendChild(style);
+      let style = null;
+      try {
+        twin.graph.beforePrint();
+        style = document.createElement('style');
+        style.className = 'tau-gl-print';
+        style.textContent = '@media print { canvas.tau-graph-gl { display: none !important; } .tau-gl-twin { visibility: visible !important; } }';
+        document.head.appendChild(style);
+      } catch (error) { if (style) style.remove(); twin.destroy(); throw error; }  // nothing is left half made
       this.printTwin = twin; this.printStyle = style; this.twinMs = performance.now() - started;
     }
     printEnd() {
