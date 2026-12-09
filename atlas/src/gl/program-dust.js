@@ -9,9 +9,9 @@
    as the SVG does: the three classes over one another at their opacities in the area's colour, times the group's fade.
    Neighbouring areas' wedges do not overlap, and their dust lies inside them, so one texture holds them all (up to 255
    areas: more are drawn in groups of 255, a texture each, scene.js packDust).
-   The texture reaches a few pixels past the chart on every side: a point is dropped whole when its centre is outside
-   the viewport, so a speck whose centre is just past the chart's edge, half of which the SVG renderer shows, would be
-   lost at the edge of a texture of the chart's size. */
+   The texture (context.js, scratch) reaches a few pixels past the chart on every side: a point is dropped whole when its
+   centre is outside the viewport, so a speck whose centre is just past the chart's edge, half of which the SVG renderer
+   shows, would be lost at the edge of a texture of the chart's size. */
 (function () {
   'use strict';
   const { CAMERA_GLSL, CAMERA_UNIFORMS, COVERAGE_GLSL } = window.TauGL;
@@ -99,31 +99,15 @@ void main() {
   colour = vec4(row.rgb * alpha, alpha);
 }`;
 
-  function create(gl) {
+  // scratch: the renderer's speck texture (context.js), shared with the landed clouds' pass.
+  function create(gl, scratch) {
     const specks = TauGL.program(gl, 'dust specks', SPECK_VERTEX, SPECK_FRAGMENT, ['a_pos', 'a_class', 'a_galaxy'], [...CAMERA_UNIFORMS, 'u_near', 'u_scale', 'u_pad', 'u_maxPoint']);
     const compose = TauGL.program(gl, 'dust composition', COMPOSE_VERTEX, COMPOSE_FRAGMENT, ['a_corner'], ['u_dust', 'u_galaxies', 'u_scale', 'u_near', 'u_margin', 'u_base']);
     // The largest speck needs a point about 2 × (1.6 × device px + 1.5) wide (13 at a ratio of 3); WebGL promises 1.
     const pointRange = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE), maxPoint = pointRange && pointRange[1] > 0 ? pointRange[1] : 1;
     const screen = gl.createVertexArray(), screenBuffers = [];
     gl.bindVertexArray(screen); TauGL.addQuad(gl, compose, 'a_corner', screenBuffers); gl.bindVertexArray(null);
-    let far = null, near = null, groups = [], target = null;
-
-    // The texture the specks are drawn into, at the drawing buffer's size (made again when that changes).
-    function targetFor(width, height) {
-      if (target && target.width === width && target.height === height) return target;
-      if (target) { gl.deleteFramebuffer(target.fbo); gl.deleteTexture(target.texture); }
-      const texture = gl.createTexture();
-      gl.bindTexture(gl.TEXTURE_2D, texture);
-      [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER].forEach(p => gl.texParameteri(gl.TEXTURE_2D, p, gl.NEAREST));
-      [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].forEach(p => gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE));
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-      const fbo = gl.createFramebuffer();
-      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      target = { width, height, texture, fbo };
-      return target;
-    }
+    let far = null, near = null, groups = [];
 
     return {
       fades,
@@ -140,9 +124,10 @@ void main() {
       draw(frame, which, table) {
         const mesh = which === 'near' ? near : far;
         if (!mesh || !(fades(frame.scale)[which] > 0)) return 0;
-        // The margin: the largest speck's half width (the far class 2, at the grain's most) and a pixel to spare.
-        const s = .5 * (frame.px[0] + frame.px[1]), margin = Math.min(Math.ceil(maxPoint / 2), Math.ceil(1.6 * s + 1.5)) + 1;
-        const into = targetFor(frame.buffer[0] + 2 * margin, frame.buffer[1] + 2 * margin), nearFlag = which === 'near' ? 1 : 0;
+        // The margin: the largest speck's half width (the far class 2, at the grain's most) and a pixel to spare, within
+        // the largest texture (scratch.margin).
+        const s = .5 * (frame.px[0] + frame.px[1]), margin = scratch.margin(frame.buffer, Math.min(Math.ceil(maxPoint / 2), Math.ceil(1.6 * s + 1.5)) + 1);
+        const into = scratch.get(frame.buffer, margin), nearFlag = which === 'near' ? 1 : 0;
         let draws = 0;
         groups.forEach(group => {
           const [first, count] = group[which];
@@ -175,7 +160,6 @@ void main() {
       },
       destroy() {
         this.release();
-        if (target) { gl.deleteFramebuffer(target.fbo); gl.deleteTexture(target.texture); target = null; }
         gl.deleteVertexArray(screen); screenBuffers.forEach(b => gl.deleteBuffer(b));
         gl.deleteProgram(specks.program); gl.deleteProgram(compose.program);
       }

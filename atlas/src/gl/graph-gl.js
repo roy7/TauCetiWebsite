@@ -69,7 +69,9 @@
     // ----- the context and its resources ----------------------------------------
     buildPrograms() {
       const gl = this.gl;
-      this.programs = { field: TauGLField.create(gl), polar: TauGLPolar.create(gl), dust: TauGLDust.create(gl) };
+      // The texture the speck passes draw into (context.js), made with the context's other resources.
+      this.scratch = TauGL.scratch(gl);
+      this.programs = { field: TauGLField.create(gl), polar: TauGLPolar.create(gl), dust: TauGLDust.create(gl, this.scratch) };
       this.table = null; this.tableKey = null;
       if (this.scene) this.upload();
     }
@@ -177,9 +179,11 @@
     // The box's size in CSS pixels: the chart's, except under 160 pixels, where the map (this.width by this.height) is
     // shown scaled into the smaller box. With no box (hidden), the chart's.
     viewSize() { const [width, height] = this.box || [0, 0]; return width > 0 && height > 0 ? [width, height] : [this.width, this.height]; }
-    // The drawing buffer for the box's size and the device pixel ratio; true if it changed (and so was cleared).
+    // The drawing buffer for the box's size and the device pixel ratio; true if it changed (and so was cleared). It stays
+    // within the largest texture too, which the speck passes' texture must hold it in (context.js, scratch).
     sizeCanvas() {
-      const gl = this.gl, ratio = window.devicePixelRatio || 1, limit = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) || 4096, [w, h] = this.viewSize();
+      const gl = this.gl, ratio = window.devicePixelRatio || 1, [w, h] = this.viewSize();
+      const limit = Math.min(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) || 4096, gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096);
       const scale = Math.min(ratio, limit / w, limit / h);
       const width = Math.max(1, Math.round(w * scale)), height = Math.max(1, Math.round(h * scale));
       if (this.canvas.width === width && this.canvas.height === height) return false;
@@ -455,6 +459,7 @@
       const gl = this.gl;
       if (!gl.isContextLost()) {
         if (this.programs) Object.values(this.programs).forEach(p => p.destroy());
+        if (this.scratch) this.scratch.release();
         if (this.table) gl.deleteTexture(this.table);
         // The browser keeps only so many contexts: this one is given back now rather than when it is collected. Its
         // loss event finds no listener (unlisten) and the renderer destroyed.

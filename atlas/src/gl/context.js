@@ -1,6 +1,6 @@
 /* The GL renderer's drawing surface (DESIGN-V2.md D2, D5, D9): a WebGL2 context on a canvas that fills the chart's box,
-   its size in device pixels, the loss and return of the context, and frames on demand. Plain WebGL2, no library.
-   Loaded before graph-gl.js, which is the only user. */
+   its size in device pixels, the loss and return of the context, frames on demand, and what the programs share (the
+   camera, coverage, the speck passes' texture). Plain WebGL2, no library. Loaded before the programs and graph-gl.js. */
 (function () {
   'use strict';
 
@@ -142,5 +142,37 @@ float strokeCover(float d, float w) { return clamp(min(d + w * .5, .5) - max(d -
 float discCover(float d, float r) { float e = max(r, .75); return clamp(sqrt(e * e - 1. / 12.) - d + .5, 0., 1.) * (r * r) / (e * e); }
 `;
 
-  window.TauGL = { createContext, program, vertexArray, addQuad, tableTexture, high, low, FrameLoop, CAMERA_GLSL, CAMERA_UNIFORMS, COVERAGE_GLSL, setCamera };
+  // The texture that the passes drawing specks as one shape (the areas' dust, the landed clouds) draw into before they
+  // compose it onto the chart: the drawing buffer's size and a margin round it, so that a speck whose centre lies just
+  // past the chart's edge (a point is dropped whole when its centre is outside the viewport) still shows its part.
+  // One for the renderer, shared by those passes (they use it one after the other), made again when its size changes.
+  // margin(buffer, wanted): the margin in device pixels, cut so that the texture stays within MAX_TEXTURE_SIZE (no
+  // margin at all at the limit: the specks at the very edge are then cut, as the chart itself is).
+  function scratch(gl) {
+    const most = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096;
+    let target = null;
+    return {
+      margin(buffer, wanted) { return Math.max(0, Math.min(wanted, Math.floor((most - Math.max(buffer[0], buffer[1])) / 2))); },
+      // The target for a drawing buffer of this size with this margin.
+      get(buffer, margin) {
+        const width = buffer[0] + 2 * margin, height = buffer[1] + 2 * margin;
+        if (target && target.width === width && target.height === height) return target;
+        this.release();
+        const texture = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER].forEach(p => gl.texParameteri(gl.TEXTURE_2D, p, gl.NEAREST));
+        [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].forEach(p => gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE));
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        const fbo = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        target = { width, height, texture, fbo };
+        return target;
+      },
+      release() { if (target) { gl.deleteFramebuffer(target.fbo); gl.deleteTexture(target.texture); target = null; } }
+    };
+  }
+
+  window.TauGL = { createContext, program, vertexArray, addQuad, tableTexture, high, low, FrameLoop, CAMERA_GLSL, CAMERA_UNIFORMS, COVERAGE_GLSL, setCamera, scratch };
 })();
