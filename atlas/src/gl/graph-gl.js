@@ -52,7 +52,12 @@
 
       if (window.getComputedStyle(container).position === 'static') { this.containerPosition = container.style.position; container.style.position = 'relative'; }
       // The canvas, on whole device pixels, may reach past the box by a few device pixels (sizeCanvas): the box clips it.
-      if (window.getComputedStyle(container).overflow === 'visible') { this.containerOverflow = container.style.overflow; container.style.overflow = 'hidden'; }
+      // overflow: clip, which no scrolling can move (focus, a selection's drag, scrollIntoView); where a browser lacks it,
+      // hidden, whose scroll offsets each frame puts back to 0 (render).
+      if (window.getComputedStyle(container).overflow === 'visible') {
+        const clip = !!(window.CSS && CSS.supports && CSS.supports('overflow', 'clip'));
+        this.containerOverflow = container.style.overflow; container.style.overflow = clip ? 'clip' : 'hidden'; this.unscroll = !clip;
+      }
       // The canvas is the map: its role and name are the SVG map's. It covers the box, on whole device pixels (sizeCanvas);
       // under 160 pixels either way the map is drawn scaled down into it (frameCamera), as the SVG's viewBox does.
       canvas.className = 'tau-graph-gl';
@@ -193,7 +198,15 @@
       box.addEventListener('touchcancel', this.onTouchEnd, { passive: true, capture: true });
       box.addEventListener('pointermove', this.onPointerMove, { passive: true });
       box.addEventListener('pointerleave', this.onPointerLeave, { passive: true });
+      // A scroll of the page or of any box round the chart, or of the visual viewport (a pinch-zoomed page), can move the
+      // box off whole device pixels without a resize: a frame then places the canvas again (render).
+      this.onScroll = () => { if (this.placedAt) this.scheduleRender(); };
+      const viewport = window.visualViewport;
+      window.addEventListener('scroll', this.onScroll, { passive: true, capture: true });
+      if (viewport) { viewport.addEventListener('scroll', this.onScroll, { passive: true }); viewport.addEventListener('resize', this.onScroll, { passive: true }); }
       this.unlisten = () => {
+        window.removeEventListener('scroll', this.onScroll, { capture: true });
+        if (viewport) { viewport.removeEventListener('scroll', this.onScroll); viewport.removeEventListener('resize', this.onScroll); }
         canvas.removeEventListener('webglcontextlost', this.onLost); canvas.removeEventListener('webglcontextrestored', this.onRestored);
         canvas.removeEventListener('click', this.onClick);
         box.removeEventListener('touchstart', this.onTouchStart, { capture: true }); box.removeEventListener('touchend', this.onTouchEnd, { capture: true });
@@ -284,20 +297,21 @@
         // a 64th off, lands on the mark and not a 64th short of it (the offsets are never above 0).
         const css = (v, sign) => v + sign / (256 * ratio) + 'px';
         place = { left: css(x, -1), top: css(y, -1), width: css(width / ratio, 1), height: css(height / ratio, 1) };
-        this.canvasBox = { x, y, width: width / ratio, height: height / ratio }; this.placedAt = [rect.left, rect.top, ratio];
+        this.canvasBox = { x, y, width: width / ratio, height: height / ratio, laid: [width / ratio, height / ratio] }; this.placedAt = [rect.left, rect.top, ratio];
       } else {
         const scale = Math.min(ratio, limit / w, limit / h);
         width = Math.max(1, Math.round(w * scale)); height = Math.max(1, Math.round(h * scale));
         place = { left: '0px', top: '0px', width: '100%', height: '100%' };
-        this.canvasBox = { x: 0, y: 0, width: w, height: h }; this.placedAt = null;
+        this.canvasBox = { x: 0, y: 0, width: w, height: h, laid: [w, h] }; this.placedAt = null;
       }
       const key = [place.left, place.top, place.width, place.height].join(' ');
       if (key !== this.placed) { Object.assign(style, place); this.placed = key; }
       // The browser counted another size for this very placement, by a pixel at most (an emulated ratio counts CSS
-      // pixels: not taken): its count is the size the canvas is shown at.
+      // pixels: not taken): its count is the size the canvas is shown at, one buffer pixel to each device pixel from the
+      // canvas's corner, so the frame's screen is that many device pixels wide (frameCamera: px is then the ratio).
       else if (place.width !== '100%' && this.counted && this.counted.key === key) {
         const [cw, ch] = this.counted.size;
-        if (Math.abs(cw - width) <= 1 && Math.abs(ch - height) <= 1) { width = cw; height = ch; }
+        if (Math.abs(cw - width) <= 1 && Math.abs(ch - height) <= 1) { width = cw; height = ch; this.canvasBox.width = cw / ratio; this.canvasBox.height = ch / ratio; }
       }
       if (this.canvas.width === width && this.canvas.height === height) return false;
       this.canvas.width = width; this.canvas.height = height;
@@ -311,7 +325,7 @@
       const size = entry && entry.devicePixelContentBoxSize && entry.devicePixelContentBoxSize[0];
       if (!size || this.destroyed) return;
       const box = this.canvasBox, rect = entry.contentRect;
-      if (!box || Math.abs(rect.width - box.width) > .02 || Math.abs(rect.height - box.height) > .02) return;
+      if (!box || Math.abs(rect.width - box.laid[0]) > .02 || Math.abs(rect.height - box.laid[1]) > .02) return;
       const before = this.counted;
       this.counted = { key: this.placed, size: [size.inlineSize, size.blockSize] };
       if (before && before.key === this.placed && before.size[0] === size.inlineSize && before.size[1] === size.blockSize) return;
@@ -356,6 +370,7 @@
       if (!(gl.drawingBufferWidth > 0 && gl.drawingBufferHeight > 0)) return;
       // The box moved on the page without changing its size (the layout above it, which no observer reports): the canvas
       // is placed on whole device pixels again before it is drawn. Layout is clean in a frame, so the read is cheap.
+      if (this.unscroll && (this.container.scrollLeft || this.container.scrollTop)) { this.container.scrollLeft = 0; this.container.scrollTop = 0; }
       if (this.placedAt) {
         const rect = this.container.getBoundingClientRect(), [left, top, ratio] = this.placedAt;
         if (rect.left !== left || rect.top !== top || (window.devicePixelRatio || 1) !== ratio) this.sizeCanvas(rect);
