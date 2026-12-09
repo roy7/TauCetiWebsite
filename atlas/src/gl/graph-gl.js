@@ -428,11 +428,19 @@
     // What takes the pointer at a point of the box: in this step only the sun, where it opens the disk (graph.js: its hit,
     // a disc of 2.1 radii, drawn only with a disk), { id, kind: 'core', tier: 'core' }; the background is null. Roadmaps,
     // names and the other tiers come with their marks (step G2).
+    // As graph.js's, nothing is found where something outside the box lies over the point (the page's controls over the
+    // map, a dialog) or where the point is outside the browser's viewport.
     pick(x, y) {
+      if (!this.sunUnder(x, y)) return null;
+      const box = this.container.getBoundingClientRect(), top = document.elementFromPoint(box.left + x, box.top + y);
+      return top && this.container.contains(top) ? { id: this.scene.sun.id, kind: 'core', tier: 'core' } : null;
+    }
+    // The geometry alone: whether the sun's hit (with a disk) covers a point of the box.
+    sunUnder(x, y) {
       const sun = this.scene && this.scene.sun, [width, height] = this.box || [this.width, this.height];
-      if (!sun || !this.universe.disk || !(x >= 0 && y >= 0 && x < width && y < height)) return null;
+      if (!sun || !this.universe.disk || !(x >= 0 && y >= 0 && x < width && y < height)) return false;
       const [mx, my] = this.mapPoint(x, y);
-      return Math.hypot(mx - sun.x, my - sun.y) <= sun.r * 2.1 ? { id: sun.id, kind: 'core', tier: 'core' } : null;
+      return Math.hypot(mx - sun.x, my - sun.y) <= sun.r * 2.1;
     }
     // Where an object's mark is drawn, { x, y, r } in the box's pixels: the sun's disc while its corona is within the
     // view and 15% round it (graph.js, screenOf, with its cull); null for every other object, whose marks come later.
