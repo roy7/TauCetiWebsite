@@ -25,7 +25,7 @@
   const SCENE_KEYS = ['labelVisible', 'headingVisible', 'resolved', 'nameVisible', 'systemVisible', 'kindVisible', 'cardVisible', 'moonsVisible', 'moonNamesVisible', 'progress', 'progressLabel', 'unlocked'];
   const MOON_KEYS = ['x', 'y', 'r', 'planetId', 'id'], PROGRESS_KEYS = ['progress', 'progressLabel', 'unlocked'];
   const KEPT = new WeakMap();
-  // The marks' looks as drawn: the strokes' width and opacity (and, later, more), each
+  // The marks' looks as drawn: the beacons' radius, the strokes' width, and the strokes' and roadmap discs' opacity, each
   // times 1. The checks set graph.testLooks to other factors to prove that a small change of look is caught
   // (validate_gl_browser.py, marks).
   const LOOKS = [1, 1, 1];
@@ -398,7 +398,7 @@
       draws += p.landed.draw(frame);
       // The roadmaps' layers (graph.js's order: route, constellation, figure, then link, star, planet, artefact).
       if (area != null) { const v = this.visibleRect(0), m = 4 / frame.k; draws += p.strokes.drawRoutes(frame, this.state, area, { x: v.x - m, y: v.y - m, w: v.w + 2 * m, h: v.h + 2 * m }); }
-      draws += p.roadmaps.draw(frame, this.state, marks.roadmaps);
+      draws += p.roadmaps.draw(frame, this.state, marks.roadmaps, this.visibleMarks.resolved.length > 0);
       draws += p.strokes.drawFigures(frame, this.state, marks.figures);
       draws += p.stars.draw(frame, this.state, marks.stars);
       draws += p.artefacts.draw(frame, this.state, marks.artefacts);
