@@ -41,8 +41,10 @@ in float a_galaxy;
 flat out float v_radius;
 flat out float v_size;
 flat out vec4 v_key;
+flat out int v_near;
 void main() {
   int c = int(a_class + .5);
+  v_near = u_near;
   // A far speck is 1.2, 1.6 or 2 px wide by class, times the grain; a near one .9 px.
   float width = u_near == 1 ? .9 : (c == 0 ? 1.2 : c == 1 ? 1.6 : 2.) * grainOf(u_scale);
   // A point sprite, in device pixels: the speck and a pixel and a half of antialiasing round it.
@@ -62,10 +64,14 @@ ${COVERAGE_GLSL}
 flat in float v_radius;
 flat in float v_size;
 flat in vec4 v_key;
+flat in int v_near;
+const float FAR_LIGHT = .86;
 out vec4 colour;
 void main() {
   // The pixel's offset from the speck's centre, in device pixels (a point's fragments are measured from its centre).
-  float cover = discCover(length((gl_PointCoord - .5) * v_size), v_radius);
+  // A far speck's light is FAR_LIGHT of its area's: GPU-rasterised SVG gives the far dust about that much (GL/SVG
+  // 1.15 to 1.18 on a real GPU, step G1a). The near specks keep their area: the GPU's SVG leaves most of them out.
+  float cover = discCover(length((gl_PointCoord - .5) * v_size), v_radius) * (v_near == 1 ? 1. : FAR_LIGHT);
   if (cover <= 0.) discard;
   colour = vec4(v_key.rgb * cover, v_key.a);
 }`;
