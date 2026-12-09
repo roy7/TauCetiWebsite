@@ -29,33 +29,34 @@ ${CAMERA_GLSL}
 ${GLSL}
 uniform int u_near;
 uniform float u_scale;  // the camera's scale (the box's fit left out: frameCamera)
-in vec2 a_corner;
 in vec4 a_pos;
 in float a_class;
 in float a_galaxy;
-out vec2 v_local;
 flat out float v_radius;
+flat out float v_size;
 flat out vec4 v_key;
 void main() {
   int c = int(a_class + .5);
   // A far speck is 1.2, 1.6 or 2 px wide by class, times the grain; a near one .9 px.
   float width = u_near == 1 ? .9 : (c == 0 ? 1.2 : c == 1 ? 1.6 : 2.) * grainOf(u_scale);
-  float s = devicePx(), r = width * .5, reach = max(r, .75 / s) + 1.5 / s;
-  v_local = a_corner * reach; v_radius = r;
+  // A point sprite, in device pixels: the speck and a pixel and a half of antialiasing round it.
+  float s = devicePx(), r = width * .5 * s;
+  v_radius = r; v_size = 2. * (max(r, .75) + 1.5); gl_PointSize = v_size;
   v_key = vec4(c == 0 ? 1. : 0., c == 1 ? 1. : 0., c == 2 ? 1. : 0., a_galaxy / 255.);
-  gl_Position = toClip(toScreen(a_pos) + v_local);
+  gl_Position = toClip(toScreen(a_pos));
 }`;
 
   const SPECK_FRAGMENT = `#version 300 es
 precision highp float;
 ${CAMERA_GLSL}
 ${COVERAGE_GLSL}
-in vec2 v_local;
 flat in float v_radius;
+flat in float v_size;
 flat in vec4 v_key;
 out vec4 colour;
 void main() {
-  float s = devicePx(), cover = discCover(length(v_local) * s, v_radius * s);
+  // The pixel's offset from the speck's centre, in device pixels (a point's fragments are measured from its centre).
+  float cover = discCover(length((gl_PointCoord - .5) * v_size), v_radius);
   if (cover <= 0.) discard;
   colour = vec4(v_key.rgb * cover, v_key.a);
 }`;
@@ -87,7 +88,7 @@ void main() {
 }`;
 
   function create(gl) {
-    const specks = TauGL.program(gl, 'dust specks', SPECK_VERTEX, SPECK_FRAGMENT, ['a_corner', 'a_pos', 'a_class', 'a_galaxy'], [...CAMERA_UNIFORMS, 'u_near', 'u_scale']);
+    const specks = TauGL.program(gl, 'dust specks', SPECK_VERTEX, SPECK_FRAGMENT, ['a_pos', 'a_class', 'a_galaxy'], [...CAMERA_UNIFORMS, 'u_near', 'u_scale']);
     const compose = TauGL.program(gl, 'dust composition', COMPOSE_VERTEX, COMPOSE_FRAGMENT, ['a_corner'], ['u_dust', 'u_galaxies', 'u_scale', 'u_near']);
     const screen = gl.createVertexArray(), screenBuffers = [];
     gl.bindVertexArray(screen); TauGL.addQuad(gl, compose, 'a_corner', screenBuffers); gl.bindVertexArray(null);
@@ -114,7 +115,9 @@ void main() {
       fades,
       upload(scene) {
         this.release();
-        const make = data => data.length ? TauGL.vertexArray(gl, specks, data, TauGLScene.DUST_LAYOUT, 1, buffers => TauGL.addQuad(gl, specks, 'a_corner', buffers)) : null;
+        // One point per speck, in one draw: specks are a few pixels wide, well under any point size limit, and points need
+        // no instancing (which software renderers, such as headless Chromium's, draw one instance at a time).
+        const make = data => data.length ? TauGL.vertexArray(gl, specks, data, TauGLScene.DUST_LAYOUT, 0) : null;
         far = make(scene.dust.far); near = make(scene.dust.near);
         counts = { far: scene.dust.far.length / 6, near: scene.dust.near.length / 6 };
       },
@@ -128,7 +131,7 @@ void main() {
         gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
         gl.blendEquation(gl.MAX); gl.blendFunc(gl.ONE, gl.ONE);
         gl.useProgram(specks.program); TauGL.setCamera(gl, specks, frame); gl.uniform1i(specks.uniforms.u_near, nearFlag); gl.uniform1f(specks.uniforms.u_scale, frame.scale);
-        gl.bindVertexArray(mesh.vao); gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, count);
+        gl.bindVertexArray(mesh.vao); gl.drawArrays(gl.POINTS, 0, count);
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.viewport(0, 0, frame.buffer[0], frame.buffer[1]);
         gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
