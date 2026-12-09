@@ -104,7 +104,7 @@ LIMITS = {'Sector zoom highlighted': {'mean': .2, 'share24': .0012}, 'Deep zoom'
           'Marks deep dashed layer': {'mean': .03, 'share24': .0002}, 'Marks deep solid layer': {'mean': .045, 'share24': .0007},
           'Marks deep figure': {'mean': .0025, 'block8': .0025}, 'Marks ratio 2 roadmap': {'mean': .07, 'share24': .0011, 'block8': .04},
           'Marks phone roadmap open': {'mean': .55, 'share24': .003},
-          'Marks deep route': {'mean': .02, 'block8': .006}, 'Marks just under the resolve size': {'mean': .1, 'share12': .0012},
+          'Marks deep route': {'mean': .02, 'block8': .006}, 'Marks deep route, its level made again': {'mean': .02, 'block8': .006}, 'Marks just under the resolve size': {'mean': .1, 'share12': .0012},
           'Marks just over the resolve size': {'mean': .12, 'share24': .0005},
           }
 
@@ -1007,6 +1007,19 @@ def marks(browser):
         'made here (areas highlighted here, levels made)': g.programs.strokes.routeStats() }; }""")
     numbers['route pieces'] = stats
     print('route pieces', json.dumps(stats), flush=True)
+    # The routes kept on the GPU stay under their bound (program-stroke.js, ROUTE_BYTES): areas highlighted in turn at
+    # scale 900 (most pieces first), the finest levels evicted; then the deep route's area, its level made again, drawn
+    # as the SVG renderer draws it.
+    cycle = gl.evaluate("""() => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), s = g.scene.strokes, W = g.width, H = g.height, out = [];
+      const order = [...s.areaRoutes.keys()].map(area => [area, s.areaRoutes.get(area).length]).sort((a, b) => b[1] - a[1]).slice(0, 14);
+      order.forEach(([area]) => { const c = s.routes[s.areaRoutes.get(area)[0]].c, x = (c[0] + 3 * c[2] + 3 * c[4] + c[6]) / 8, y = (c[1] + 3 * c[3] + 3 * c[5] + c[7]) / 8;
+        g.select(u.galaxies[area].id); g.restoreCamera({ x: W / 2 - x * 900, y: H / 2 - y * 900, k: 900, width: W, height: H }); g.render();
+        const st = g.programs.strokes.routeStats(); out.push([area, st.entries.length, st.bytes]); });
+      const st = g.programs.strokes.routeStats(); g.select(null);
+      return { visited: out, bytes: st.bytes, bound: st.bound, evicted: st.evicted, kept: st.entries.length, most: Math.max(...out.map(v => v[2])) }; }""")
+    numbers['route cache, areas in turn at scale 900 (area, entries, bytes)'] = cycle
+    record('Marks: the routes kept on the GPU stay under their bound with areas highlighted in turn at scale 900 (some evicted)', cycle['most'] <= cycle['bound'] and cycle['evicted'] > 0, {k: v for k, v in cycle.items() if k != 'visited'})
+    pair('Marks deep route, its level made again', route['camera'], route['area'], (('the SVG routes hidden', '.tau-route'),))
     # The context lost and given back with the marks drawn: the same picture as before.
     camera_to(gl, cams['roadmap']); settle(gl, 400)
     before = shot(gl)

@@ -77,8 +77,21 @@ void main() {
     const prog = TauGL.program(gl, 'strokes', VERTEX, FRAGMENT, ['a_corner', 'a_p0', 'a_p1', 'a_joins', 'a_paint', 'a_info'], [...CAMERA_UNIFORMS, 'u_state', 'u_area', 'u_roadmaps', 'u_looks']);
     let figures = null, scene = null, roadmapBase = 0;  // roadmapBase: the roadmaps' first index in the state texture (scene.js)
     // Each area's routes as made the first time it is highlighted at a scale that needs that level (scene.js,
-    // packAreaRoutes): per level, its chunks and its pieces' vertex array. Kept until the scene is uploaded again.
-    const areas = new Map(), runs = [];
+    // packAreaRoutes): per area and level, its chunks and its pieces' vertex array (the pieces themselves are not kept
+    // once sent). At most ROUTE_BYTES of pieces are kept on the GPU: past that the finest level's least recently drawn
+    // entry goes first, then the next level's (a coarse level is small and quick to make, the finest about 3 MB at most).
+    const ROUTE_BYTES = 24 * 1024 * 1024;
+    const areas = new Map(), runs = [];  // areas: key (area * 3 + level) -> { area, level, mesh, chunks, pieces, bytes, used }
+    let routeBytes = 0, clock = 0, evicted = 0;
+    const evict = keep => {
+      while (routeBytes > ROUTE_BYTES) {
+        let victim = null;
+        areas.forEach((e, key) => { if (key !== keep && (!victim || e.level > victim.level || (e.level === victim.level && e.used < victim.used))) victim = e; });
+        if (!victim) return;
+        if (victim.mesh) release(victim.mesh);
+        areas.delete(victim.area * 3 + victim.level); routeBytes -= victim.bytes; evicted++;
+      }
+    };
     const release = mesh => { gl.deleteVertexArray(mesh.vao); mesh.buffers.forEach(b => gl.deleteBuffer(b)); };
     const use = (frame, state, area) => {
       const u = prog.uniforms;
@@ -103,14 +116,19 @@ void main() {
       // finer, the chunks that reach into view (the view and a margin, map units) only.
       drawRoutes(frame, state, area, view) {
         if (!scene || !(area >= 0) || !scene.strokes.areaRoutes.has(area)) return 0;
-        const made = areas.get(area) || areas.set(area, []).get(area), scales = TauGLScene.ROUTE_SCALES;
+        const scales = TauGLScene.ROUTE_SCALES;
         let index = scales.findIndex(scale => scale >= frame.k);
         if (index < 0) index = scales.length - 1;
-        if (!made[index]) {
-          const level = TauGLScene.packAreaRoutes(scene.strokes, area, index);
-          made[index] = { ...level, mesh: level.data.length ? TauGL.vertexArray(gl, prog, level.data, TauGLScene.STROKE_LAYOUT, 1, buffers => TauGL.addQuad(gl, prog, 'a_corner', buffers)) : null };
+        const key = area * 3 + index;
+        let level = areas.get(key);
+        if (!level) {
+          const made = TauGLScene.packAreaRoutes(scene.strokes, area, index), data = made.data;
+          level = { area, level: index, chunks: made.chunks, pieces: data.length / TauGLScene.STROKE_FLOATS, bytes: data.byteLength,
+            mesh: data.length ? TauGL.vertexArray(gl, prog, data, TauGLScene.STROKE_LAYOUT, 1, buffers => TauGL.addQuad(gl, prog, 'a_corner', buffers)) : null };
+          areas.set(key, level); routeBytes += level.bytes;
+          evict(key);
         }
-        const level = made[index];
+        level.used = ++clock;
         if (!level.mesh) return 0;
         const c = level.chunks, x1 = view.x + view.w, y1 = view.y + view.h;
         runs.length = 0;
@@ -123,13 +141,14 @@ void main() {
         use(frame, state, area);
         return TauGL.drawRuns(gl, prog, level.mesh, TauGLScene.STROKE_LAYOUT, runs);
       },
-      // What the routes made so far hold: pieces and bytes per level (for the checks).
-      routeStats() { const out = []; areas.forEach((levels, area) => out.push({ area, pieces: Array.from(levels, l => l ? l.data.length / TauGLScene.STROKE_FLOATS : null), bytes: levels.reduce((t, l) => t + (l ? l.data.byteLength + l.chunks.byteLength : 0), 0) })); return out; },
+      // What the routes kept hold (for the checks): each area and level's pieces and bytes on the GPU, their sum, its
+      // bound, and how many were evicted.
+      routeStats() { const entries = []; areas.forEach(e => entries.push({ area: e.area, level: e.level, pieces: e.pieces, bytes: e.bytes })); return { entries, bytes: routeBytes, bound: ROUTE_BYTES, evicted }; },
       release() {
         if (figures) release(figures);
         figures = null;
-        areas.forEach(levels => levels.forEach(l => { if (l && l.mesh) release(l.mesh); }));
-        areas.clear();
+        areas.forEach(e => { if (e.mesh) release(e.mesh); });
+        areas.clear(); routeBytes = 0;
       },
       destroy() { this.release(); gl.deleteProgram(prog.program); }
     };
