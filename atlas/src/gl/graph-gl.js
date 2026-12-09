@@ -125,7 +125,8 @@
     // Its flags go to the state texture when they changed. passMs: its time, the texture's upload included.
     // inner: the canvas (frame: frameCamera) less a beacon's reach and a pixel, in map units; a beacon whose centre is
     // not inside it is drawn as a quad (pass.js, EDGE), and so is every beacon when a point that size is more than the
-    // context draws (the rect then empty). graph.testPointsOnly (checks only) leaves every beacon a point.
+    // context draws (the rect then empty). graph.testPointsOnly (checks only) leaves every beacon a point, those whose
+    // centre is outside the view dropped as the GL spec has it (frameCamera, strictPoints): the path before, on a GPU.
     markPass(frame) {
       const started = performance.now(), k = this.transform.k, roadmaps = this.programs.roadmaps;
       let inner;
@@ -370,7 +371,7 @@
       const N = Math.hypot(ox, oy), split = v => [TauGL.high(v), TauGL.low(v)];
       const gl = this.gl, buffer = [gl.drawingBufferWidth, gl.drawingBufferHeight];
       return {
-        k: kk, scale: t.k, width, height, buffer, px: [buffer[0] / width, buffer[1] / height], looks: this.testLooks ? Float32Array.from(LOOKS, (one, i) => this.testLooks[i] === undefined ? one : this.testLooks[i]) : LOOKS,
+        k: kk, scale: t.k, width, height, buffer, px: [buffer[0] / width, buffer[1] / height], strictPoints: !!this.testPointsOnly, looks: this.testLooks ? Float32Array.from(LOOKS, (one, i) => this.testLooks[i] === undefined ? one : this.testLooks[i]) : LOOKS,
         camHi: [TauGL.high(ox), TauGL.high(oy)], camLo: [TauGL.low(ox), TauGL.low(oy)],
         polar: { N: split(N), theta: split(Math.atan2(oy, ox)), er: N > 0 ? [ox / N, oy / N] : [1, 0], twoPi: split(Math.PI * 2), ruleInner: split(this.ruleInnerAt(now)) }
       };

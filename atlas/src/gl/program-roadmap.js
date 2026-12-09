@@ -30,7 +30,9 @@ ${GLSL}
 uniform float u_scale;    // the camera's own scale (frameCamera)
 uniform float u_maxPoint; // the largest point size the context draws
 uniform vec3 u_looks;     // the checks' factors (graph-gl.js, LOOKS): the beacon's radius and the disc's opacity here
-${points ? '' : 'in vec2 a_corner;'}
+${points ? `uniform float u_strict;   // the checks' control (graph-gl.js, testPointsOnly): a point whose centre is outside the
+                          // view dropped, as the GL spec has it (SwiftShader draws its visible part)
+` : ''}${points ? '' : 'in vec2 a_corner;'}
 in vec4 a_pos;
 in vec4 a_shape;          // radius (map units), unmapped, index, 0
 in vec4 a_fill;
@@ -51,7 +53,9 @@ void main() {
   v_sizes = vec4(disc, beacon, width, dash); v_fill = a_fill.rgb; v_stroke = a_stroke.rgb;
   ${points ? `float size = min(2. * reach * s, u_maxPoint);
   v_span = size / s; gl_PointSize = size;
-  gl_Position = toClip(toScreen(a_pos));` : `v_local = a_corner * reach;
+  vec2 at = toScreen(a_pos);
+  if (u_strict > .5 && (any(lessThan(at, vec2(0.))) || any(greaterThan(at, u_view)))) { gl_Position = ${NOWHERE}; return; }
+  gl_Position = toClip(at);` : `v_local = a_corner * reach;
   gl_Position = toClip(toScreen(a_pos) + v_local);`}
 }`;
 
@@ -90,7 +94,7 @@ void main() {
 }`;
 
   function create(gl) {
-    const uniforms = [...CAMERA_UNIFORMS, 'u_scale', 'u_state', 'u_maxPoint', 'u_looks'];
+    const uniforms = [...CAMERA_UNIFORMS, 'u_scale', 'u_state', 'u_maxPoint', 'u_looks', 'u_strict'];
     const quads = TauGL.program(gl, 'roadmap discs', vertex(false), fragment(false), ['a_corner', 'a_pos', 'a_shape', 'a_fill', 'a_stroke'], uniforms);
     const points = TauGL.program(gl, 'roadmap beacons', vertex(true), fragment(true), ['a_pos', 'a_shape', 'a_fill', 'a_stroke'], uniforms);
     const range = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE), maxPoint = range && range[1] > 0 ? range[1] : 1;
@@ -101,6 +105,7 @@ void main() {
     let mesh = null, dots = null, count = 0;
     const use = (prog, frame, state) => {
       gl.useProgram(prog.program); TauGL.setCamera(gl, prog, frame); gl.uniform1f(prog.uniforms.u_scale, frame.scale); gl.uniform1f(prog.uniforms.u_maxPoint, maxPoint); gl.uniform3fv(prog.uniforms.u_looks, frame.looks, 0, 3);
+      if (prog.uniforms.u_strict) gl.uniform1f(prog.uniforms.u_strict, frame.strictPoints ? 1 : 0);
       TauGL.setState(gl, prog, state, 0);
     };
     return {

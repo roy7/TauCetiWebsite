@@ -95,8 +95,9 @@ LIMITS = {'Sector zoom highlighted': {'mean': .2, 'share24': .0012}, 'Deep zoom'
           # The unmapped beacons, within 7 px of each (2.4-3 px across, dashed 2 px on 2 px off): their dashes fall
           # differently pixel by pixel (about half the difference of a missing beacon).
           'Marks overview unmapped': {'mean': 5.5, 'share24': .09},
-          # Step G2b review: the beacons across the chart's left and top edges, within 7 px of each.
-          'Marks edge beacons': {'mean': 5.5, 'share24': .09}, 'Marks area unmapped': {'mean': 5.5, 'share24': .09},
+          # Step G2b review: the beacons across the chart's left and top edges, within 7 px of each (measured: mean .8,
+          # share24 0).
+          'Marks edge beacons': {'mean': 1.6, 'share24': .005}, 'Marks area unmapped': {'mean': 5.5, 'share24': .09},
           'Marks overview': {'mean': .4, 'share24': .001}, 'Marks area': {'mean': .15, 'share12': .0012},
           'Marks routes': {'mean': .6, 'share24': .0014}, 'Marks roadmap': {'mean': .14, 'share24': .002},
           'Marks figure alone': {'mean': .009, 'block8': .006}, 'Marks layers alone': {'mean': .13, 'share24': .002},
