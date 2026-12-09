@@ -118,20 +118,22 @@
       // ends a drag.
       this.onClick = event => { if (event.target === canvas) this.select(null, true); };
       canvas.addEventListener('click', this.onClick);
-      // A pinch is a camera gesture: the click a browser may synthesise after it is ignored for 700 ms (graph.js).
+      // A pinch is a camera gesture: the click a browser may synthesise after it is ignored for 700 ms (graph.js). These
+      // listen on the box, where the zoom does, so that what comes to lie over the canvas (the link card) is covered.
+      const box = this.container;
       this.gestureTouches = 0; this.suppressClicksUntil = 0; this.pointer = null; this.pointerAtTravel = null;
       this.onTouchStart = event => { this.gestureTouches = Math.max(this.gestureTouches, event.touches.length); if (event.touches.length >= 2) this.suppressClicksUntil = Infinity; };
       this.onTouchEnd = event => { if (event.touches && event.touches.length) return; if (this.gestureTouches >= 2) this.suppressClicksUntil = Date.now() + 700; this.gestureTouches = 0; };
       this.onPointerMove = event => { this.pointer = [event.clientX, event.clientY]; };
-      canvas.addEventListener('touchstart', this.onTouchStart, { passive: true, capture: true });
-      canvas.addEventListener('touchend', this.onTouchEnd, { passive: true, capture: true });
-      canvas.addEventListener('touchcancel', this.onTouchEnd, { passive: true, capture: true });
-      canvas.addEventListener('pointermove', this.onPointerMove, { passive: true });
+      box.addEventListener('touchstart', this.onTouchStart, { passive: true, capture: true });
+      box.addEventListener('touchend', this.onTouchEnd, { passive: true, capture: true });
+      box.addEventListener('touchcancel', this.onTouchEnd, { passive: true, capture: true });
+      box.addEventListener('pointermove', this.onPointerMove, { passive: true });
       this.unlisten = () => {
         canvas.removeEventListener('webglcontextlost', this.onLost); canvas.removeEventListener('webglcontextrestored', this.onRestored);
         canvas.removeEventListener('click', this.onClick);
-        canvas.removeEventListener('touchstart', this.onTouchStart, { capture: true }); canvas.removeEventListener('touchend', this.onTouchEnd, { capture: true });
-        canvas.removeEventListener('touchcancel', this.onTouchEnd, { capture: true }); canvas.removeEventListener('pointermove', this.onPointerMove);
+        box.removeEventListener('touchstart', this.onTouchStart, { capture: true }); box.removeEventListener('touchend', this.onTouchEnd, { capture: true });
+        box.removeEventListener('touchcancel', this.onTouchEnd, { capture: true }); box.removeEventListener('pointermove', this.onPointerMove);
         listen(this.forcedColours, this.forcedChanged, false); if (this.unwatchRatio) this.unwatchRatio();
       };
     }

@@ -26,7 +26,8 @@
       });
     graph.letGo = () => { graph.holding = false; };
     graph.zoom.on('end.hold', graph.letGo);
-    window.addEventListener('blur', graph.letGo);
+    // A gesture cut off by the window losing focus or the tab being hidden lets go too (graph.js, panLost).
+    window.addEventListener('blur', graph.letGo); document.addEventListener('visibilitychange', graph.letGo);
     graph.zoomHost = d3.select(container);
     graph.hostStyles = ['touch-action', '-webkit-tap-highlight-color'].map(name => [name, container.style.getPropertyValue(name), container.style.getPropertyPriority(name)]);
     graph.zoomHost.call(graph.zoom).on('dblclick.zoom', null);
@@ -38,7 +39,7 @@
   // a graph made later on the same box (the SVG renderer after a lost context) starts afresh (graph.js, destroy).
   function unbindZoom(graph) {
     const container = graph.container, gesture = container.__zooming;
-    window.removeEventListener('blur', graph.letGo);
+    window.removeEventListener('blur', graph.letGo); document.removeEventListener('visibilitychange', graph.letGo);
     if (gesture) {
       clearTimeout(gesture.wheel);
       const view = d3.select(window);
