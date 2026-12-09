@@ -91,7 +91,7 @@
       // The texture the speck passes draw into (context.js), made with the context's other resources.
       this.scratch = TauGL.scratch(gl);
       this.programs = { field: TauGLField.create(gl), polar: TauGLPolar.create(gl), sun: TauGLSun.create(gl), dust: TauGLDust.create(gl, this.scratch), landed: TauGLLanded.create(gl, this.scratch),
-        strokes: TauGLStrokes.create(gl), roadmaps: TauGLRoadmaps.create(gl) };
+        strokes: TauGLStrokes.create(gl), roadmaps: TauGLRoadmaps.create(gl), stars: TauGLStars.create(gl) };
       this.table = null; this.tableKey = null; this.state = null;
       if (this.scene) this.upload();
     }
@@ -109,7 +109,7 @@
       if (this.marksVersion === this.progressVersion) return;
       this.marksVersion = this.progressVersion;
       this.scene.markData = TauGLScene.packMarks(this.scene.marks, node => this.progressOf(node), node => this.unlockedOf(node));
-      ['roadmaps'].forEach(name => this.programs[name].upload(this.scene));
+      ['roadmaps', 'stars'].forEach(name => this.programs[name].upload(this.scene));
     }
     // The per-frame pass (pass.js) for this camera: which marks are drawn and which roadmaps resolved, as graph.js's
     // collectScene decides it (the cull is the view and 15% of it each side: graph.js's cullRect when no drag slides).
@@ -381,6 +381,7 @@
       draws += p.strokes.draw(frame, 'routes', this.state, area === undefined ? -1 : area, area === undefined ? null : this.scene.strokes.areaRoutes.get(area));
       draws += p.roadmaps.draw(frame, this.state, marks.roadmaps);
       draws += p.strokes.draw(frame, 'figures', this.state, -1, marks.figures);
+      draws += p.stars.draw(frame, this.state, marks.stars);
       this.frames++; this.draws = draws; this.lastFrameMs = performance.now() - started;
       // The sun moved under a pointer at rest (a wheel, a travel): the browser tells its hit of the pointer then too, so its
       // hover is tested again at the pointer (graph.js's sun hit does not wait for the pointer to move: no pointerResting).
