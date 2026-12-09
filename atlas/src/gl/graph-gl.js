@@ -19,6 +19,10 @@
   const liveState = d => d.state === 'merged' ? 'merged' : d.state === 'closed' ? 'closed' : d.fresh ? 'new' : 'open';
   const hasProgress = node => TauGLScene.progressValue(node.progress) !== null;
   const accentOf = node => TauGLScene.progressColor(node.progress) || '#6f7f8c';
+  // What graph.js writes onto the universe's objects (keepUniverse), and the universes a hidden SVG graph is drawing on.
+  const SCENE_KEYS = ['labelVisible', 'headingVisible', 'resolved', 'nameVisible', 'systemVisible', 'kindVisible', 'cardVisible', 'moonsVisible', 'moonNamesVisible', 'progress', 'progressLabel', 'unlocked'];
+  const MOON_KEYS = ['x', 'y', 'r', 'planetId', 'id'], PROGRESS_KEYS = ['progress', 'progressLabel', 'unlocked'];
+  const KEPT = new WeakMap();
 
   class TauGraphGL {
     constructor(container, options) {
@@ -516,7 +520,7 @@
         routes: universe.routes.map(({ source, target, dependencies, witnesses, strong }) => ({ source, target, dependencies, witnesses, strong: !!strong })),
         labelBoxes: [],
         diskState: this.diskState || null,
-        gl: { frames: this.frames, draws: this.draws, frameMs: this.lastFrameMs, lost: this.lost, failed: this.failed, buffer: [this.gl.drawingBufferWidth, this.gl.drawingBufferHeight], twinMs: this.twinMs === undefined ? null : this.twinMs }
+        gl: { frames: this.frames, draws: this.draws, frameMs: this.lastFrameMs, lost: this.lost, failed: this.failed, buffer: [this.gl.drawingBufferWidth, this.gl.drawingBufferHeight], twinMs: this.twinMs === undefined ? null : this.twinMs, keepMs: this.keepMs === undefined ? null : this.keepMs }
       };
     }
     progressOf(node) {
@@ -565,21 +569,45 @@
         graph.restoreState(state);
         // Names measured for the first time move others: drawn again until none is (graph.js does it in later frames).
         for (let i = 0; i < 8 && graph.labelsDue; i++) graph.render();
-      } catch (error) { if (graph) graph.destroy(); box.remove(); restore(); throw error; }
-      return { graph, box, destroy: () => { graph.destroy(); box.remove(); restore(); } };
+      } catch (error) { try { if (graph) graph.destroy(); } finally { box.remove(); restore(); } throw error; }
+      // Each step of the clean-up runs whatever the one before it did.
+      return { graph, box, destroy: () => { try { graph.destroy(); } finally { try { box.remove(); } finally { restore(); } } } };
     }
-    // The SVG renderer writes onto the universe's objects (graph.js: setProgress's progress, progressLabel and unlocked;
-    // each render's scene flags, resolved, nameVisible and more), which this renderer and a later fallback would then
-    // read. Each object's own fields are kept before a hidden SVG graph is made, and a function is returned that puts
-    // them back (fields added are removed): the universe is left as it was found (D1).
+    // The SVG renderer writes onto the universe's objects (graph.js, by grep for writes onto them: setProgress's progress,
+    // progressLabel and unlocked on the objects given; collectScene's labelVisible on fields, headingVisible on
+    // galaxies, resolved and nameVisible on roadmaps, systemVisible and nameVisible on layers, nameVisible, kindVisible,
+    // cardVisible, moonsVisible and moonNamesVisible on planets, x, y, r, planetId and id on their moons; collectDisk's
+    // __named on disk items), which this renderer and a later fallback would then read. Those fields of those objects
+    // are kept before a hidden SVG graph is made, and the returned function puts back those that differ when it goes
+    // (a field that was absent is removed): the universe is left as it was found (D1). Fields nobody else writes are
+    // not rewound. Two hidden graphs on one universe (a page with two renderers printing): only the first keeps and
+    // only the last puts back, so the order they go in does not matter. keepMs: the cost of keeping and putting back.
     keepUniverse() {
-      const u = this.universe, objects = new Set(u.byId.values()), own = Object.prototype.hasOwnProperty;
-      if (u.core) objects.add(u.core);
-      if (u.disk) (u.disk.items || []).forEach(item => objects.add(item));
-      Object.values(u).forEach(list => { if (Array.isArray(list)) list.forEach(o => { if (o && typeof o === 'object' && !Array.isArray(o)) objects.add(o); }); });
-      const kept = [];
-      objects.forEach(o => kept.push([o, Object.assign({}, o)]));
-      return () => kept.forEach(([o, was]) => { for (const key of Object.keys(o)) if (!own.call(was, key)) delete o[key]; Object.assign(o, was); });
+      const u = this.universe, holder = KEPT.get(u);
+      if (holder) { holder.count++; return () => { if (--holder.count === 0) { KEPT.delete(u); holder.restore(); } }; }
+      const started = performance.now(), objects = [], own = Object.prototype.hasOwnProperty;
+      const add = (list, keys) => (list || []).forEach(o => { if (o) objects.push([o, keys]); });
+      add(u.fields, SCENE_KEYS); add(u.galaxies, SCENE_KEYS); add(u.constellations, SCENE_KEYS); add(u.stars, SCENE_KEYS); add(u.planets, SCENE_KEYS);
+      (u.planets || []).forEach(planet => add(planet.moons, MOON_KEYS));
+      if (u.disk) add(u.disk.items, ['__named']);
+      this.progressValues.forEach((value, id) => add([u.byId.get(id)], PROGRESS_KEYS));
+      add(u.artefacts, PROGRESS_KEYS);
+      const kept = objects.map(([o, keys]) => [o, keys, keys.map(key => own.call(o, key) ? [true, o[key]] : [false])]);
+      const entry = {
+        count: 1,
+        restore: () => {
+          const back = performance.now();
+          kept.forEach(([o, keys, was]) => keys.forEach((key, index) => {
+            const [had, value] = was[index];
+            if (had && o[key] !== value) o[key] = value;
+            else if (!had && own.call(o, key)) delete o[key];
+          }));
+          this.keepMs = (this.keepMs || 0) + performance.now() - back;
+        }
+      };
+      KEPT.set(u, entry);
+      this.keepMs = performance.now() - started;
+      return () => { if (--entry.count === 0) { KEPT.delete(u); entry.restore(); } };
     }
     // The file the SVG renderer would give for this state (graph.js, exportSVG), from a hidden SVG graph made for it and
     // destroyed at once. twinMs: what that took, in ms.
@@ -607,8 +635,9 @@
       this.printTwin = twin; this.printStyle = style; this.twinMs = performance.now() - started;
     }
     printEnd() {
-      if (this.printTwin) { this.printTwin.destroy(); this.printTwin = null; }
-      if (this.printStyle) { this.printStyle.remove(); this.printStyle = null; }
+      const twin = this.printTwin, style = this.printStyle;
+      this.printTwin = null; this.printStyle = null;
+      try { if (twin) twin.destroy(); } finally { if (style) style.remove(); }
     }
 
     // Also undoes a constructor that failed part-way: each step is undone only if it was made.

@@ -374,14 +374,10 @@ def clouds(browser):
             # The sun at 6 px: the 48 px square round it alone, as the dust round it outweighs it in the whole chart.
             result = sun_crop('Sun small, its square', svg, gl)
             record(within('Sun small, its square'), passes(result, 'Sun small, its square'), result)
-    # Granules are left out below 12 device px of radius (program-sun.js): at 11 px the square round the sun still
-    # matches the SVG's.
+    # A sun of 11 px: the square round it, granules under a pixel there.
     screenshot_pair(svg, gl, 'Sun at 11 px', cams['sunEleven'])
     result = sun_crop('Sun at 11 px, its square', svg, gl)
     record(within('Sun at 11 px, its square'), passes(result, 'Sun at 11 px, its square'), result)
-    gl.evaluate("() => { TauGLSun.OPTIONS.granulesFrom = 0; TauExplorer.graph.render(); }")
-    numbers['Sun at 11 px, its square, granules drawn'] = sun_crop('Sun at 11 px, its square, granules drawn', svg, gl, keep=False)
-    gl.evaluate("() => { TauGLSun.OPTIONS.granulesFrom = 12; TauExplorer.graph.render(); }")
     # The disk opened and peeking: the sun is the same (the disk's own drawing, step G4, hidden on the SVG side).
     for state in ('open', 'peek'):
         for page in (svg, gl):
@@ -532,13 +528,6 @@ def clouds(browser):
     numbers['idle frames over 2 s, landed cloud and sun'] = [after['frames'] - before, after_sun['frames'] - before_sun]
     record('Idle with landed clouds or the sun in view: no frame over 2 s', after['frames'] == before and after_sun['frames'] == before_sun and not after['pending'] and not after_sun['pending'], numbers['idle frames over 2 s, landed cloud and sun'])
     numbers['GL frame at the sun (software GL)'] = gl.evaluate("() => { TauExplorer.graph.render(); return TauExplorer.graph.debugState().gl; }")
-    # The sun small (6 px): a frame's time with its granules drawn and left out (software GL; readPixels waits for it).
-    camera_to(gl, cams['sunSmall']); settle(gl, 400)
-    cost = gl.evaluate("""() => { const g = TauExplorer.graph, px = new Uint8Array(4), time = from => { TauGLSun.OPTIONS.granulesFrom = from; const t = [];
-      for (let i = 0; i < 12; i++) { const s = performance.now(); g.render(); g.gl.readPixels(0, 0, 1, 1, g.gl.RGBA, g.gl.UNSIGNED_BYTE, px); t.push(performance.now() - s); }
-      t.sort((a, b) => a - b); return +t[6].toFixed(2); }; const all = time(0), cut = time(12); TauGLSun.OPTIONS.granulesFrom = 12; return { 'granules drawn': all, 'granules left out': cut }; }""")
-    numbers['frame ms with the sun at 6 px, median of 12 (software GL)'] = cost
-    print('sun cost', json.dumps(cost), flush=True)
     ctx_svg.close(); ctx_gl.close()
 
 
@@ -569,6 +558,7 @@ def normalise(text):
 # export or print must leave them as it found them (D1).
 FINGERPRINT = """() => { const u = TauExplorer.getUniverse(), seen = new Set(u.byId.values());
   if (u.core) seen.add(u.core); if (u.disk) (u.disk.items || []).forEach(o => seen.add(o));
+  (u.planets || []).forEach(p => (p.moons || []).forEach(m => seen.add(m)));
   Object.values(u).forEach(l => { if (Array.isArray(l)) l.forEach(o => { if (o && typeof o === 'object' && !Array.isArray(o)) seen.add(o); }); });
   let hash = 0, length = 0;
   seen.forEach(o => { const text = Object.keys(o).sort().map(k => { const v = o[k]; return k + (v !== null && typeof v === 'object' ? ':o' : '=' + String(v)); }).join(',') + '|';
@@ -646,6 +636,7 @@ def export_and_print(browser):
         at = next((i for i in range(min(len(na), len(nb))) if na[i] != nb[i]), min(len(na), len(nb)))
         numbers['export first difference'] = {'at': at, 'svg': na[max(0, at - 200):at + 200], 'gl': nb[max(0, at - 200):at + 200]}
     same_file('Export', a, b)
+    numbers['export: keeping and putting back the universe\'s fields (ms, software)'] = gl.evaluate("() => TauExplorer.graph.debugState().gl.keepMs")
     record('Export: the universe and the GL renderer\'s state are as before (D1)', gl.evaluate(FINGERPRINT) == print_before and gl.evaluate(GL_VIEW) == view_before, [print_before, gl.evaluate(FINGERPRINT)])
     record('Export: nothing left behind (no hidden graph, no nodes, no listeners)', left_before == left_after and heard_before == heard_after and left_after['twins'] == 0 and left_after['graphs'] == 0,
            {'before': left_before, 'after': left_after, 'listeners before': heard_before, 'listeners after': heard_after})
