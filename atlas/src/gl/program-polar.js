@@ -19,6 +19,7 @@ uniform vec2 u_theta;    // its angle, radians, two parts
 uniform vec2 u_er;       // the unit vector from Mathlib towards the camera
 uniform vec2 u_twoPi;    // 2π in two parts
 uniform vec2 u_ruleInner;// where the sector rules start now (the open disk's rim moves it), two parts
+uniform float u_one;     // 1: keeps the compiler from simplifying the two-sums (twoSum)
 const float PI = 3.141592653589793;
 `;
 
@@ -42,11 +43,20 @@ flat out ivec2 v_kind;
 
 // (camera distance − r) in CSS px: exact when the two are close, as their parts are subtracted separately.
 float radial(vec2 r) { return ((u_N.x - r.x) + (u_N.y - r.y)) * u_k; }
-// θ − α in (−π, π], from their parts.
+// a + b and its rounding error, exactly (Knuth's two-sum). Each step is multiplied by u_one (1, a uniform) so that a
+// compiler allowed to re-associate floats cannot see that (a + b) − a is b and drop the error.
+vec2 twoSum(float a, float b) {
+  float s = (a + b) * u_one, v = (s - a) * u_one;
+  return vec2(s, (a - (s - v)) + (b - v));
+}
+// θ − α in (−π, π], from their parts. Where the two lie either side of ±π, θ − α is near ±2π and its high parts' sum
+// is not exact: its rounding error (up to 2.4e-7 rad, a pixel or two at zone 10 and scale 900) is kept in the low
+// part, as is that of each turn by 2π.
 float turn(vec2 a) {
-  float h = u_theta.x - a.x, l = u_theta.y - a.y;
-  for (int i = 0; i < 3; i++) if (h + l > PI) { h -= u_twoPi.x; l -= u_twoPi.y; }
-  for (int i = 0; i < 3; i++) if (h + l <= -PI) { h += u_twoPi.x; l += u_twoPi.y; }
+  vec2 d = twoSum(u_theta.x, -a.x);
+  float h = d.x, l = d.y + (u_theta.y - a.y);
+  for (int i = 0; i < 3; i++) if (h + l > PI) { d = twoSum(h, -u_twoPi.x); h = d.x; l += d.y - u_twoPi.y; }
+  for (int i = 0; i < 3; i++) if (h + l <= -PI) { d = twoSum(h, u_twoPi.x); h = d.x; l += d.y + u_twoPi.y; }
   return h + l;
 }
 // (sin d, 1 − cos d), by series near 0 where the built-ins are not precise enough (their error is multiplied by N·k).
@@ -137,7 +147,7 @@ void main() {
 }`;
 
   function create(gl) {
-    const uniforms = [...CAMERA_UNIFORMS, 'u_N', 'u_theta', 'u_er', 'u_twoPi', 'u_ruleInner', 'u_galaxies', 'u_galaxyCount', 'u_accent', 'u_tint'];
+    const uniforms = [...CAMERA_UNIFORMS, 'u_N', 'u_theta', 'u_er', 'u_twoPi', 'u_ruleInner', 'u_one', 'u_galaxies', 'u_galaxyCount', 'u_accent', 'u_tint'];
     const prog = TauGL.program(gl, 'polar', VERTEX, FRAGMENT, TauGLScene.POLAR_LAYOUT.map(([name]) => name), uniforms);
     const accent = TauGLScene.rgb(TauGLScene.colours.ACCENT), tint = TauGLScene.rgb(TauGLScene.colours.TINT);
     let mesh = null, ranges = null;
@@ -154,7 +164,7 @@ void main() {
         gl.useProgram(prog.program); TauGL.setCamera(gl, prog, frame);
         const u = prog.uniforms, p = frame.polar;
         gl.uniform2f(u.u_N, p.N[0], p.N[1]); gl.uniform2f(u.u_theta, p.theta[0], p.theta[1]); gl.uniform2f(u.u_er, p.er[0], p.er[1]);
-        gl.uniform2f(u.u_twoPi, p.twoPi[0], p.twoPi[1]); gl.uniform2f(u.u_ruleInner, p.ruleInner[0], p.ruleInner[1]);
+        gl.uniform2f(u.u_twoPi, p.twoPi[0], p.twoPi[1]); gl.uniform2f(u.u_ruleInner, p.ruleInner[0], p.ruleInner[1]); gl.uniform1f(u.u_one, 1);
         gl.uniform3f(u.u_accent, accent[0], accent[1], accent[2]); gl.uniform3f(u.u_tint, tint[0], tint[1], tint[2]);
         gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, table); gl.uniform1i(u.u_galaxies, 0);
         gl.bindVertexArray(mesh.vao); gl.drawArrays(gl.TRIANGLES, range[0], range[1]); gl.bindVertexArray(null);
