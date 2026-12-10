@@ -673,7 +673,7 @@
         routes: universe.routes.map(({ source, target, dependencies, witnesses, strong }) => ({ source, target, dependencies, witnesses, strong: !!strong })),
         labelBoxes: [],
         diskState: this.diskState || null,
-        gl: { frames: this.frames, draws: this.draws, frameMs: this.lastFrameMs, passMs: this.passMs === undefined ? null : this.passMs, lost: this.lost, failed: this.failed, buffer: [this.gl.drawingBufferWidth, this.gl.drawingBufferHeight], twinMs: this.twinMs === undefined ? null : this.twinMs, twinLabelsDue: this.twinLabelsDue === undefined ? null : this.twinLabelsDue, keepMs: this.keepMs === undefined ? null : this.keepMs }
+        gl: { frames: this.frames, draws: this.draws, frameMs: this.lastFrameMs, passMs: this.passMs === undefined ? null : this.passMs, lost: this.lost, failed: this.failed, buffer: [this.gl.drawingBufferWidth, this.gl.drawingBufferHeight], twinMs: this.twinMs === undefined ? null : this.twinMs, twinLabelsDue: this.twinLabelsDue === undefined ? null : this.twinLabelsDue, routeMs: this.programs && this.programs.strokes ? this.programs.strokes.buildMs : null, keepMs: this.keepMs === undefined ? null : this.keepMs }
       };
     }
     // What the last frame's pass drew, by id, in the scene's order: areas, roadmaps, resolved roadmaps, layers, papers (as

@@ -334,7 +334,9 @@
   // curvature taken as the largest at the piece's start, middle and end. Pieces are made per area, the first time it is
   // highlighted at a scale that needs it (packAreaRoutes), at three levels: a frame takes the first whose scale is at
   // least its own, and only the chunks of ROUTE_CHUNK pieces near the view are drawn (program-stroke.js).
-  const ROUTE_SAG = .25, ROUTE_SCALES = [4, 60, 900], ROUTE_CHUNK = 64, ROUTE_MIN_PIECES = 8;
+  // A route has at least ROUTE_MIN_PIECES pieces and at most ROUTE_MAX_PIECES (a bound on one route's work and memory,
+  // whatever its curve).
+  const ROUTE_SAG = .25, ROUTE_SCALES = [4, 60, 900], ROUTE_CHUNK = 64, ROUTE_MIN_PIECES = 8, ROUTE_MAX_PIECES = 20000;
   // The route's path as universe.js writes it (M start C c1 c2 end), read back as numbers.
   const cubicOf = path => { const n = String(path).match(/-?\d*\.?\d+(?:e[-+]?\d+)?/gi); return n && n.length === 8 ? Float64Array.from(n.map(Number)) : null; };
   // The curvature of the cubic c (x0, y0, ... x3, y3) at t, and its speed |B'(t)|.
@@ -347,12 +349,12 @@
   }
   // The parameters where the pieces of c meet, for a sag of `sag` map units: visit(t) for each, 0 and 1 included.
   function march(c, sag, visit) {
-    const most = 1 / ROUTE_MIN_PIECES, step = t => { const [k, v] = bend(c, Math.min(1, t)); return k > 0 ? Math.sqrt(8 * sag / k) / v : Infinity; };
+    const most = 1 / ROUTE_MIN_PIECES, least = 1 / ROUTE_MAX_PIECES, step = t => { const [k, v] = bend(c, Math.min(1, t)); return k > 0 ? Math.sqrt(8 * sag / k) / v : Infinity; };
     let t = 0;
     visit(0);
     while (t < 1) {
       let dt = Math.min(most, step(t));
-      dt = Math.min(dt, step(t + dt / 2), step(t + dt));
+      dt = Math.max(least, Math.min(dt, step(t + dt / 2), step(t + dt)));
       t = 1 - t <= dt * 1.0001 ? 1 : t + dt;
       visit(t);
     }

@@ -82,15 +82,15 @@ void main() {
     // once sent). At most ROUTE_BYTES of pieces are kept on the GPU: past that the finest level's least recently drawn
     // entry goes first, then the next level's (a coarse level is small and quick to make, the finest about 3 MB at most).
     const ROUTE_BYTES = 24 * 1024 * 1024;
-    const areas = new Map(), runs = [];  // areas: key (area * 3 + level) -> { area, level, mesh, chunks, pieces, bytes, used }
-    let routeBytes = 0, clock = 0, evicted = 0;
+    const areas = new Map(), runs = [], LEVELS = TauGLScene.ROUTE_SCALES.length;  // areas: key (area * LEVELS + level) -> { area, level, mesh, chunks, pieces, bytes, used }
+    let routeBytes = 0, clock = 0, evicted = 0, buildMs = null;  // buildMs: the last area and level made, sent included
     const evict = keep => {
       while (routeBytes > ROUTE_BYTES) {
         let victim = null;
         areas.forEach((e, key) => { if (key !== keep && (!victim || e.level > victim.level || (e.level === victim.level && e.used < victim.used))) victim = e; });
         if (!victim) return;
         if (victim.mesh) release(victim.mesh);
-        areas.delete(victim.area * 3 + victim.level); routeBytes -= victim.bytes; evicted++;
+        areas.delete(victim.area * LEVELS + victim.level); routeBytes -= victim.bytes; evicted++;
       }
     };
     const release = mesh => { gl.deleteVertexArray(mesh.vao); mesh.buffers.forEach(b => gl.deleteBuffer(b)); };
@@ -120,13 +120,13 @@ void main() {
         const scales = TauGLScene.ROUTE_SCALES;
         let index = scales.findIndex(scale => scale >= frame.k);
         if (index < 0) index = scales.length - 1;
-        const key = area * 3 + index;
+        const key = area * LEVELS + index;
         let level = areas.get(key);
         if (!level) {
-          const made = TauGLScene.packAreaRoutes(scene.strokes, area, index), data = made.data;
+          const started = performance.now(), made = TauGLScene.packAreaRoutes(scene.strokes, area, index), data = made.data;
           level = { area, level: index, chunks: made.chunks, pieces: data.length / TauGLScene.STROKE_FLOATS, bytes: data.byteLength,
             mesh: data.length ? TauGL.vertexArray(gl, prog, data, TauGLScene.STROKE_LAYOUT, 1, buffers => TauGL.addQuad(gl, prog, 'a_corner', buffers)) : null };
-          areas.set(key, level); routeBytes += level.bytes;
+          areas.set(key, level); routeBytes += level.bytes; buildMs = performance.now() - started;
           evict(key);
         }
         level.used = ++clock;
@@ -144,7 +144,8 @@ void main() {
       },
       // What the routes kept hold (for the checks): each area and level's pieces and bytes on the GPU, their sum, its
       // bound, and how many were evicted.
-      routeStats() { const entries = []; areas.forEach(e => entries.push({ area: e.area, level: e.level, pieces: e.pieces, bytes: e.bytes })); return { entries, bytes: routeBytes, bound: ROUTE_BYTES, evicted }; },
+      routeStats() { const entries = []; areas.forEach(e => entries.push({ area: e.area, level: e.level, pieces: e.pieces, bytes: e.bytes })); return { entries, bytes: routeBytes, bound: ROUTE_BYTES, evicted, buildMs }; },
+      get buildMs() { return buildMs; },
       release() {
         if (figures) release(figures);
         figures = null;

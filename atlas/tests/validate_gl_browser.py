@@ -1023,10 +1023,12 @@ def marks(browser):
       const order = [...s.areaRoutes.keys()].map(area => [area, s.areaRoutes.get(area).length]).sort((a, b) => b[1] - a[1]).slice(0, 14);
       order.forEach(([area]) => { const c = s.routes[s.areaRoutes.get(area)[0]].c, x = (c[0] + 3 * c[2] + 3 * c[4] + c[6]) / 8, y = (c[1] + 3 * c[3] + 3 * c[5] + c[7]) / 8;
         g.select(u.galaxies[area].id); g.restoreCamera({ x: W / 2 - x * 900, y: H / 2 - y * 900, k: 900, width: W, height: H }); g.render();
-        const st = g.programs.strokes.routeStats(); out.push([area, st.entries.length, st.bytes]); });
+        const st = g.programs.strokes.routeStats(); out.push([area, st.entries.length, st.bytes, g.debugState().gl.routeMs]); });
       const st = g.programs.strokes.routeStats(); g.select(null);
-      return { visited: out, bytes: st.bytes, bound: st.bound, evicted: st.evicted, kept: st.entries.length, most: Math.max(...out.map(v => v[2])) }; }""")
-    numbers['route cache, areas in turn at scale 900 (area, entries, bytes)'] = cycle
+      return { visited: out, bytes: st.bytes, bound: st.bound, evicted: st.evicted, kept: st.entries.length, most: Math.max(...out.map(v => v[2])), slowest: Math.max(...out.map(v => v[3])) }; }""")
+    numbers['route cache, areas in turn at scale 900 (area, entries, bytes, ms to make and send)'] = cycle
+    # Each made the first time it is highlighted at scale 900 (the areas with most routes first): within 50 ms.
+    record('Marks: an area\'s routes at scale 900 are made and sent within 50 ms (debugState().gl.routeMs, software)', 0 < cycle['slowest'] < 50, cycle['slowest'])
     record('Marks: the routes kept on the GPU stay under their bound with areas highlighted in turn at scale 900 (some evicted)', cycle['most'] <= cycle['bound'] and cycle['evicted'] > 0, {k: v for k, v in cycle.items() if k != 'visited'})
     pair('Marks deep route, its level made again', route['camera'], route['area'], (('the SVG routes hidden', '.tau-route'),))
     # The context lost and given back with the marks drawn: the same picture as before.
