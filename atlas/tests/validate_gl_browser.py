@@ -66,6 +66,7 @@ no_stop = '--no-stop' in args
 positional = [a for i, a in enumerate(args) if not a.startswith('--') and (i == 0 or args[i - 1] not in ('--shots', '--only'))]
 url = (positional[0] if positional else (REPO / 'index.html').as_uri()).split('#')[0]
 checks, errors, numbers, failed = [], [], {}, []
+own_mask = None  # the marks' own pixels of the last picture compared with own (mark_compare)
 LAUNCH = ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist']
 
 # Pass thresholds for a screenshot against the SVG renderer, over the chart's box: the largest mean absolute difference
@@ -100,7 +101,7 @@ LIMITS = {'Sector zoom highlighted': {'mean': .2, 'share24': .0012}, 'Deep zoom'
           'Marks edge beacons': {'mean': 1.6, 'share24': .005}, 'Marks area unmapped': {'mean': 5.5, 'share24': .09},
           'Marks overview': {'mean': .4, 'share24': .001}, 'Marks area': {'mean': .15, 'share12': .0012},
           'Marks routes': {'mean': .6, 'share24': .0014}, 'Marks roadmap': {'mean': .14, 'share24': .002},
-          'Marks figure alone': {'mean': .009, 'block8': .006}, 'Marks layers alone': {'mean': .13, 'share24': .002},
+          'Marks figure alone': {'mean': .009, 'block8': .006}, 'Marks figure, its own pixels': {'mean': 2.}, 'Marks layers alone': {'mean': .13, 'share24': .002},
           'Marks papers alone': {'mean': .005, 'block8': .003}, 'Marks disc alone': {'mean': .025, 'block8': .015},
           'Marks deep dashed layer': {'mean': .03, 'share24': .0002}, 'Marks deep solid layer': {'mean': .045, 'share24': .0007},
           'Marks deep figure': {'mean': .0025, 'block8': .0025}, 'Marks ratio 2 roadmap': {'mean': .07, 'share24': .0011, 'block8': .04},
@@ -865,11 +866,17 @@ def mark_shots(svg, gl, svg_hide=None, kind=ALL_MARKS):
     return a - base_svg, b - base_gl, a, b
 
 
-def mark_compare(name, svg, gl, svg_hide=None, keep=True, kind=ALL_MARKS, focus=None):
+def mark_compare(name, svg, gl, svg_hide=None, keep=True, kind=ALL_MARKS, focus=None, own=False):
     """focus: points of the chart (CSS px); then only the pixels within 7 px of them are compared (a few small marks
-    among many: the unmapped beacons)."""
+    among many: the unmapped beacons). own: only the marks' own pixels are compared, those that the SVG's marks change by
+    more than 2 levels (faint thin lines: the figure's)."""
     da, db, a, b = mark_shots(svg, gl, svg_hide, kind)
     whole = np.abs(da - db)
+    if own:
+        global own_mask
+        if svg_hide is None:
+            own_mask = np.abs(da).max(axis=2) > 2
+        da, db = da[own_mask][:, None, :], db[own_mask][:, None, :]
     if focus is not None:
         ratio = da.shape[1] / svg.evaluate("() => TauExplorer.graph.chartBox().width")
         yy, xx = np.mgrid[0:da.shape[0], 0:da.shape[1]]
@@ -913,7 +920,7 @@ def marks(browser):
         page.evaluate(PAPERS, setup['id'])
     record('Marks: the GL page draws with GL', drawing(gl) == 'gl', gl.evaluate("() => TauExplorer.renderer"))
 
-    def pair(name, camera, highlight=None, controls=(), kind=ALL_MARKS, focus=None, looks=(), switches=()):
+    def pair(name, camera, highlight=None, controls=(), kind=ALL_MARKS, focus=None, looks=(), switches=(), own=False):
         for page in (svg, gl):
             page.evaluate("id => TauExplorer.graph.select(id)", highlight)
             camera_to(page, camera)
@@ -926,16 +933,16 @@ def marks(browser):
         differ = {key: [sorted(set(ids[0][key]) - set(ids[1][key]))[:5], sorted(set(ids[1][key]) - set(ids[0][key]))[:5]] for key in ids[0] if set(ids[0][key]) != set(ids[1][key])}
         record(name + ': the per-frame pass draws what the SVG renderer draws, id for id (areas, roadmaps, resolved, layers, papers)', counts[0] == counts[1] and not differ, {'counts': counts, 'differ (svg only, gl only)': differ})
         points = svg.evaluate(focus) if focus else None
-        result = mark_compare(name, svg, gl, kind=kind, focus=points)
+        result = mark_compare(name, svg, gl, kind=kind, focus=points, own=own)
         record(within(name), passes(result, name), result)
         for label, hide in controls:
-            control = mark_compare('Control %s, %s' % (name, label), svg, gl, hide, keep=False, kind=kind, focus=points)
+            control = mark_compare('Control %s, %s' % (name, label), svg, gl, hide, keep=False, kind=kind, focus=points, own=own)
             record('Control %s, %s fails the thresholds of its camera' % (name, label), not passes(control, name), control)
         # GL's own look changed a little (graph-gl.js, testLooks: beacon radius, stroke width, stroke opacity): caught.
         # (A third element False: measured only, for a change too faint for the camera's thresholds.)
         for label, factors, *checked in looks:
             gl.evaluate("f => { const g = TauExplorer.graph; g.testLooks = f; g.render(); }", factors)
-            control = mark_compare('Control %s, %s' % (name, label), svg, gl, None, keep=False, kind=kind, focus=points)
+            control = mark_compare('Control %s, %s' % (name, label), svg, gl, None, keep=False, kind=kind, focus=points, own=own)
             gl.evaluate("() => { const g = TauExplorer.graph; g.testLooks = null; g.render(); }")
             if checked and not checked[0]:
                 numbers['%s: %s (measured only; as drawn: %s)' % (name, label, json.dumps(result))] = control
@@ -944,7 +951,7 @@ def marks(browser):
         # A switch of the GL renderer's own for the checks (graph-gl.js: testPointsOnly, the old path): caught.
         for label, prop in switches:
             gl.evaluate("p => { const g = TauExplorer.graph; g[p] = true; g.render(); }", prop)
-            control = mark_compare('Control %s, %s' % (name, label), svg, gl, None, keep=False, kind=kind, focus=points)
+            control = mark_compare('Control %s, %s' % (name, label), svg, gl, None, keep=False, kind=kind, focus=points, own=own)
             gl.evaluate("p => { const g = TauExplorer.graph; g[p] = false; g.render(); }", prop)
             record('Control %s, %s fails the thresholds of its camera' % (name, label), not passes(control, name), control)
         return result
@@ -960,6 +967,9 @@ def marks(browser):
     # The figure lines are faint (.14 to .32 opacity, under a pixel wide): 20% fainter is measured, 40% must be caught.
     figure_looks = (('GL figure lines 20% fainter', [1, 1, 1, .8], False), ('GL figure lines 40% fainter', [1, 1, 1, .6]))
     pair('Marks figure alone', cams['roadmap'], None, (('the SVG figure hidden', '.tau-layer-figure'),), ('.tau-layer-figure', ['strokes']), looks=figure_looks)
+    # The same over the figure's own pixels (where the SVG with and without its figure differ): there 20% fainter shows.
+    pair('Marks figure, its own pixels', cams['roadmap'], None, (('the SVG figure hidden', '.tau-layer-figure'),), ('.tau-layer-figure', ['strokes']),
+         looks=(('GL figure lines 20% fainter', [1, 1, 1, .8]),), own=True)
     # The roadmap either side of the resolve threshold: a beacon at 17.9 px, a disc with its figure and layers at 18.1.
     pair('Marks just under the resolve size', cams['under'], None, (('the SVG roadmaps hidden', '.tau-layer-constellation'),))
     pair('Marks just over the resolve size', cams['over'], None, (('the SVG roadmaps hidden', '.tau-layer-constellation'),))
