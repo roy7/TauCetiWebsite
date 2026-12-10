@@ -88,6 +88,10 @@ def timed(kind):
                 return fn(*a, **k)
             finally:
                 end = _time.perf_counter(); _charge(kind, end - stack.pop()[1])
+                if end - now > 2 and kind in ('evaluate', 'wait'):  # the slow calls, with what they ran and where
+                    where = a[0].url.split('#')[-1][:40] if a and hasattr(a[0], 'url') else ''
+                    PROFILE.setdefault('slow calls', []).append({'part': PROFILE['part'], 'kind': kind, 's': round(end - now, 2), 'page': where,
+                                                                 'what': str(a[1] if len(a) > 1 else '')[:100]})
                 if stack:
                     stack[-1][1] = end
         return inner
@@ -115,7 +119,9 @@ def profile_mark(part=None):
 def profile_summary():
     parts = {name: {**{k: round(v, 1) for k, v in kinds.items()}, 'wall': round(sum(kinds.values()), 1)} for name, kinds in PROFILE['parts'].items()}
     slow = sorted(PROFILE['checks'], key=lambda c: -c['s'])[:25]
-    return {'parts': parts, 'slowest checks': slow, 'checks timed': len(PROFILE['checks'])}
+    calls = sorted(PROFILE.get('slow calls', []), key=lambda c: -c['s'])
+    return {'parts': parts, 'slowest checks': slow, 'checks timed': len(PROFILE['checks']), 'slow calls (over 2 s)': len(calls),
+            'slow calls, seconds': round(sum(c['s'] for c in calls), 1), 'slowest calls': calls[:40]}
 
 REPO = Path(__file__).resolve().parents[1]
 args = sys.argv[1:]
