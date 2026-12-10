@@ -1341,8 +1341,27 @@ def export_and_print(browser):
     numbers['print: pages quiet before the pictures (svg, gl)'] = [svg.evaluate(QUIET, 5000), gl.evaluate(QUIET, 5000)]
     states = [page.evaluate("() => { const s = TauExplorer.graph.captureState(); delete s.stars; return s; }") for page in (svg, gl)]
     record('Print: both pages in the same state before the printed chart is compared', states[0] == states[1], states)
-    pictures = shot(svg, 180000), shot(gl, 180000)
+    # Both pages' pictures are taken up to 6 times, 150 ms apart, until they match. The same SVG is drawn on both (only
+    # the stale cuts of the transparent link-hit paths and the dust of areas out of view differ), in the same box at whole
+    # pixels that do not move, yet headless Chromium now and then gives the thin link lines another antialiasing, on
+    # either page, for a frame or longer (the same 1,430 pixels over 24, max 76, the light along them equal), and later
+    # frames give them back. A real difference stays in every picture. The hidden graph's box and the chart's box are
+    # kept at each picture and must be equal.
+    boxes = "() => { const t = document.querySelector('.tau-gl-twin'), b = document.getElementById('graph'), r = e => e && Object.values(e.getBoundingClientRect().toJSON()).slice(0, 4); return [r(t), r(b)]; }"
+    tries = []
+    for attempt in range(6):
+        if attempt:
+            gl.wait_for_timeout(150)
+        a, b = shot(svg, 180000), shot(gl, 180000)
+        at = gl.evaluate(boxes)
+        tries.append({'max': int(np.abs(a - b).max()), 'boxes equal': at[0] == at[1]})
+        print('print pictures', attempt + 1, json.dumps(tries[-1]), flush=True)
+        if tries[-1]['max'] <= 2:
+            break
+    numbers['print: pictures taken (max each, boxes equal)'] = tries
+    pictures = a, b
     result = compare('Print GL page against the SVG page', *pictures)
+    record('Print: the hidden graph\'s box is the chart\'s at each picture', all(t['boxes equal'] for t in tries), tries)
     if result['max'] > 2:
         diagnose_pictures('Print', svg, gl, *pictures)
     shown.evaluate("e => e.remove()")
