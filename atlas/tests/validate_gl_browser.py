@@ -256,13 +256,22 @@ def home(page):
 def shot(page, timeout=30000):
     """The chart's picture. The page's background is never pure black, so a full row of pure black pixels is a part of
     the page not yet painted (seen on the real GPU: the SVG page's top 167 rows black in one picture of a deep zoom): the
-    picture is taken again after a frame, up to 5 times. numbers['pictures retaken'] counts those."""
+    picture is taken again after a frame, up to 5 times. On the real GPU a part of the page can also be stale rather
+    than black (the SVG page's top 167 rows without their marks, seen once on area unmapped), so there the picture is
+    taken until two in a row agree (no pixel apart by more than 24 in more than 1 in 10,000), up to 6 pictures.
+    numbers['pictures retaken'] counts the extra pictures."""
     box = page.evaluate("() => { const b = TauExplorer.graph.chartBox(); return { x: b.left, y: b.top, width: b.width, height: b.height }; }")
+    last = None
     for attempt in range(6):
         image = np.asarray(Image.open(BytesIO(page.screenshot(clip=box, timeout=timeout))).convert('RGB')).astype(np.int16)
-        if attempt == 5 or not (image == 0).all(axis=2).all(axis=1).any():
+        painted = not (image == 0).all(axis=2).all(axis=1).any()
+        settled = not gpu or (last is not None and last.shape == image.shape
+                              and (np.abs(image - last).max(axis=2) > 24).mean() <= 1e-4)
+        if attempt == 5 or (painted and settled):
             return image
-        numbers['pictures retaken'] = numbers.get('pictures retaken', 0) + 1
+        last = image if painted else None
+        if not painted or last is None or attempt > 0:
+            numbers['pictures retaken'] = numbers.get('pictures retaken', 0) + 1
         page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
 
 
