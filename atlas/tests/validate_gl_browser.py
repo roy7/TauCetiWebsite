@@ -45,9 +45,12 @@
 - #renderer=gl kept in the address through navigation;
 - no console errors through a short session.
 
-Usage: validate_gl_browser.py [PAGE_URL] [--shots DIR] [--only PART] [--no-stop]   (default page: index.html beside
-atlas/, as the other suites). --shots DIR keeps each camera's svg, gl and diff images there (PNG). --only runs one part:
-screenshots, clouds, pixels, marks, export, shapes, camera, fallback or session. --no-stop reports every failed check and goes on (for measuring).
+Usage: validate_gl_browser.py [PAGE_URL] [--shots DIR] [--only PART] [--no-stop] [--gpu [--chrome PATH]]   (default
+page: index.html beside atlas/, as the other suites). --shots DIR keeps each camera's svg, gl and diff images there (PNG).
+--only runs one part: screenshots, clouds, pixels, marks, export, shapes, camera, fallback or session (run_gl_parts.py
+runs the parts side by side). --no-stop reports every failed check and goes on (for measuring). --gpu draws both pages
+on the machine's GPU (ANGLE over its GL driver) instead of SwiftShader, in the Chrome at --chrome PATH (or $GL_CHROME;
+else Playwright's own); the thresholds are those measured in software, so this is for looking, not for passing.
 Needs a WebGL2 context: headless Chromium gives one through SwiftShader (--enable-unsafe-swiftshader)."""
 import json
 import sys
@@ -56,18 +59,78 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 from io import BytesIO
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, Page
+
+# ----- timing (always on, cheap) -----------------------------------------------------------------------------------------
+# Where the suite's time goes, per part and per check: page loads (open_page whole: the context, goto, the app and
+# its lazy data, the first settle), waits (fixed timeouts,
+# settle), screenshots, evaluate (page scripts, frames waited for in them), comparison (numpy) and the rest. Each moment
+# counts once, for the innermost of these it is in. Printed at the end ("timing") and kept in numbers['timing'].
+import time as _time
+PROFILE = {'stack': [], 'part': 'start', 'parts': {}, 'checks': [], 'since': {}, 'last': None}
+
+
+def _charge(kind, seconds):
+    for bucket in (PROFILE['parts'].setdefault(PROFILE['part'], {}), PROFILE['since']):
+        bucket[kind] = bucket.get(kind, 0.) + seconds
+
+
+def timed(kind):
+    def wrap(fn):
+        def inner(*a, **k):
+            now = _time.perf_counter(); stack = PROFILE['stack']
+            if any(entry[0] == 'load' for entry in stack):  # a page load takes everything inside it
+                return fn(*a, **k)
+            if stack:
+                _charge(stack[-1][0], now - stack[-1][1])
+            stack.append([kind, now])
+            try:
+                return fn(*a, **k)
+            finally:
+                end = _time.perf_counter(); _charge(kind, end - stack.pop()[1])
+                if stack:
+                    stack[-1][1] = end
+        return inner
+    return wrap
+
+
+for _name, _kind in (('goto', 'load'), ('wait_for_function', 'load'), ('wait_for_timeout', 'wait'), ('screenshot', 'shot'), ('evaluate', 'evaluate')):
+    setattr(Page, _name, timed(_kind)(getattr(Page, _name)))
+
+
+def profile_mark(part=None):
+    """Closes the time since the last mark (a check or a part's start), charging what no kind took to 'other'."""
+    now = _time.perf_counter()
+    if PROFILE['last'] is not None:
+        spent = now - PROFILE['last']
+        rest = spent - sum(PROFILE['since'].values())
+        if rest > 0:
+            _charge('other', rest)
+        PROFILE['done'] = spent
+    PROFILE['last'] = now
+    if part:
+        PROFILE['part'] = part; PROFILE['since'] = {}
+
+
+def profile_summary():
+    parts = {name: {**{k: round(v, 1) for k, v in kinds.items()}, 'wall': round(sum(kinds.values()), 1)} for name, kinds in PROFILE['parts'].items()}
+    slow = sorted(PROFILE['checks'], key=lambda c: -c['s'])[:25]
+    return {'parts': parts, 'slowest checks': slow, 'checks timed': len(PROFILE['checks'])}
 
 REPO = Path(__file__).resolve().parents[1]
 args = sys.argv[1:]
 shots = Path(args[args.index('--shots') + 1]) if '--shots' in args else None
 only = args[args.index('--only') + 1] if '--only' in args else None
 no_stop = '--no-stop' in args
-positional = [a for i, a in enumerate(args) if not a.startswith('--') and (i == 0 or args[i - 1] not in ('--shots', '--only'))]
+positional = [a for i, a in enumerate(args) if not a.startswith('--') and (i == 0 or args[i - 1] not in ('--shots', '--only', '--chrome'))]
+gpu = '--gpu' in args
+chrome = args[args.index('--chrome') + 1] if '--chrome' in args else __import__('os').environ.get('GL_CHROME')
 url = (positional[0] if positional else (REPO / 'index.html').as_uri()).split('#')[0]
 checks, errors, numbers, failed = [], [], {}, []
 own_mask = None  # the marks' own pixels of the last picture compared with own (mark_compare)
 LAUNCH = ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist']
+if gpu:
+    LAUNCH = ['--use-gl=angle', '--use-angle=gl-egl', '--ignore-gpu-blocklist', '--enable-gpu']
 
 # Pass thresholds for a screenshot against the SVG renderer, over the chart's box: the largest mean absolute difference
 # of a channel (of 255) and the share of pixels whose largest channel difference is over 24, 12 or 8. Antialiasing
@@ -100,7 +163,9 @@ LIMITS = {'Sector zoom highlighted': {'mean': .2, 'share24': .0012}, 'Deep zoom'
           # share24 0).
           'Marks edge beacons': {'mean': 1.6, 'share24': .005}, 'Marks area unmapped': {'mean': 5.5, 'share24': .09},
           'Marks overview': {'mean': .4, 'share24': .001}, 'Marks area': {'mean': .15, 'share12': .0012},
-          'Marks routes': {'mean': .6, 'share24': .0014}, 'Marks roadmap': {'mean': .14, 'share24': .002},
+          # Routes: block8 as well, as on a real GPU (RTX 2080 Ti) GL's routes match so closely that 20% fainter ones keep
+          # share24 at .00096; block8 measured .094 (software) and .071 (GPU), 20% fainter .358 and .344, 20% wider .337.
+          'Marks routes': {'mean': .6, 'share24': .0014, 'block8': .2}, 'Marks roadmap': {'mean': .14, 'share24': .002},
           'Marks figure alone': {'mean': .009, 'block8': .006}, 'Marks figure, its own pixels': {'mean': 2., 'light': .15},
           # (figure, its own pixels: measured light .928 of the SVG's, .746 with GL's 20% fainter)
           'Marks layers alone': {'mean': .13, 'share24': .002},
@@ -134,6 +199,9 @@ MARKS_GL = """arg => { const g = TauExplorer.graph, kept = g.__marks || (g.__mar
 
 def record(name, ok, detail=None):
     checks.append(name)
+    profile_mark()
+    PROFILE['checks'].append({'part': PROFILE['part'], 'check': name[:90], 's': round(PROFILE.get('done', 0.), 2), **{k: round(v, 2) for k, v in PROFILE['since'].items() if v >= .01}})
+    PROFILE['since'] = {}
     print(('PASS ' if ok else 'FAIL ') + name + ('' if ok or detail is None else ': ' + json.dumps(detail, default=str)[:2000]), flush=True)
     if not ok and no_stop:
         failed.append(name)
@@ -147,6 +215,7 @@ def settle(page, ms=400):
     page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
 
 
+@timed('load')
 def open_page(browser, renderer, record_errors=True, init=None, **context):
     ctx = browser.new_context(**context)
     if init:
@@ -179,10 +248,19 @@ def home(page):
 
 # ----- screenshots -----------------------------------------------------------------------------------------------------
 def shot(page, timeout=30000):
+    """The chart's picture. The page's background is never pure black, so a full row of pure black pixels is a part of
+    the page not yet painted (seen on the real GPU: the SVG page's top 167 rows black in one picture of a deep zoom): the
+    picture is taken again after a frame, up to 5 times. numbers['pictures retaken'] counts those."""
     box = page.evaluate("() => { const b = TauExplorer.graph.chartBox(); return { x: b.left, y: b.top, width: b.width, height: b.height }; }")
-    return np.asarray(Image.open(BytesIO(page.screenshot(clip=box, timeout=timeout))).convert('RGB')).astype(np.int16)
+    for attempt in range(6):
+        image = np.asarray(Image.open(BytesIO(page.screenshot(clip=box, timeout=timeout))).convert('RGB')).astype(np.int16)
+        if attempt == 5 or not (image == 0).all(axis=2).all(axis=1).any():
+            return image
+        numbers['pictures retaken'] = numbers.get('pictures retaken', 0) + 1
+        page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
 
 
+@timed('compare')
 def compare(name, svg, gl, keep=True):
     if svg.shape != gl.shape:
         record(name + ': the two screenshots have the same size', False, [svg.shape, gl.shape])
@@ -1690,7 +1768,7 @@ def navigation_and_errors(browser):
 
 
 with sync_playwright() as p:
-    browser = p.chromium.launch(headless=True, args=LAUNCH)
+    browser = p.chromium.launch(headless=True, args=LAUNCH, **({'executable_path': chrome} if gpu and chrome else {}))
     probe = browser.new_page()
     info = probe.evaluate("() => { const gl = document.createElement('canvas').getContext('webgl2'); const d = gl && gl.getExtension('WEBGL_debug_renderer_info'); return gl ? (d ? gl.getParameter(d.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) : null; }")
     probe.close()
@@ -1698,8 +1776,12 @@ with sync_playwright() as p:
     record('A WebGL2 context is available', bool(info), info)
     for part, run in (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors)):
         if only in (None, part):
+            profile_mark(part)
             run(browser)
+    profile_mark('end')
     browser.close()
 record('No page errors', not errors, errors)
+numbers['timing'] = profile_summary()
+print('timing', json.dumps(numbers['timing']), flush=True)
 print(json.dumps({'checks': len(checks), 'numbers': numbers, 'failed': failed, 'passed': not failed}, indent=2, default=str))
 sys.exit(1 if failed else 0)
