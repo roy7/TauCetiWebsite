@@ -101,7 +101,7 @@ LIMITS = {'Sector zoom highlighted': {'mean': .2, 'share24': .0012}, 'Deep zoom'
           'Marks edge beacons': {'mean': 1.6, 'share24': .005}, 'Marks area unmapped': {'mean': 5.5, 'share24': .09},
           'Marks overview': {'mean': .4, 'share24': .001}, 'Marks area': {'mean': .15, 'share12': .0012},
           'Marks routes': {'mean': .6, 'share24': .0014}, 'Marks roadmap': {'mean': .14, 'share24': .002},
-          'Marks figure alone': {'mean': .009, 'block8': .006}, 'Marks figure, its own pixels': {'mean': 2.}, 'Marks layers alone': {'mean': .13, 'share24': .002},
+          'Marks figure alone': {'mean': .009, 'block8': .006}, 'Marks figure, its own pixels': {'mean': 2., 'light': .15},  # measured: light .928 of the SVG's, .746 with GL's 20% fainter 'Marks layers alone': {'mean': .13, 'share24': .002},
           'Marks papers alone': {'mean': .005, 'block8': .003}, 'Marks disc alone': {'mean': .025, 'block8': .015},
           'Marks deep dashed layer': {'mean': .03, 'share24': .0002}, 'Marks deep solid layer': {'mean': .045, 'share24': .0007},
           'Marks deep figure': {'mean': .0025, 'block8': .0025}, 'Marks ratio 2 roadmap': {'mean': .07, 'share24': .0011, 'block8': .04},
@@ -213,8 +213,15 @@ def limits(name):
     return next((v for k, v in LIMITS.items() if name.startswith(k)), DUSTY)
 
 
+def measure(result, key):
+    # light: how far GL's light (the marks' own, mark_compare) is from the SVG's, as a share of it.
+    if key == 'light':
+        return abs(1 - result['light gl'] / result['light svg']) if result.get('light svg') else float('inf')
+    return max(result['mean']) if key == 'mean' else result[key]
+
+
 def passes(result, name):
-    return all((max(result['mean']) if key == 'mean' else result[key]) <= limit for key, limit in limits(name).items())
+    return all(measure(result, key) <= limit for key, limit in limits(name).items())
 
 
 def within(name):
