@@ -673,7 +673,7 @@
         routes: universe.routes.map(({ source, target, dependencies, witnesses, strong }) => ({ source, target, dependencies, witnesses, strong: !!strong })),
         labelBoxes: [],
         diskState: this.diskState || null,
-        gl: { frames: this.frames, draws: this.draws, frameMs: this.lastFrameMs, passMs: this.passMs === undefined ? null : this.passMs, lost: this.lost, failed: this.failed, buffer: [this.gl.drawingBufferWidth, this.gl.drawingBufferHeight], twinMs: this.twinMs === undefined ? null : this.twinMs, keepMs: this.keepMs === undefined ? null : this.keepMs }
+        gl: { frames: this.frames, draws: this.draws, frameMs: this.lastFrameMs, passMs: this.passMs === undefined ? null : this.passMs, lost: this.lost, failed: this.failed, buffer: [this.gl.drawingBufferWidth, this.gl.drawingBufferHeight], twinMs: this.twinMs === undefined ? null : this.twinMs, twinLabelsDue: this.twinLabelsDue === undefined ? null : this.twinLabelsDue, keepMs: this.keepMs === undefined ? null : this.keepMs }
       };
     }
     // What the last frame's pass drew, by id, in the scene's order: areas, roadmaps, resolved roadmaps, layers, papers (as
@@ -728,11 +728,17 @@
         graph.setUniverse(this.universe, { selectedId: state.selectedId, showReferences: state.showReferences, camera: state.camera });
         if (this.progressValues.size) graph.setProgress(this.progressValues);
         graph.restoreState(state);
-        // Names measured for the first time move others: drawn again until none is (graph.js does it in later frames).
-        for (let i = 0; i < 8 && graph.labelsDue; i++) graph.render();
+        this.settleTwin(graph);
       } catch (error) { try { if (graph) graph.destroy(); } finally { box.remove(); restore(); } throw error; }
       // Each step of the clean-up runs whatever the one before it did.
       return { graph, box, destroy: () => { try { graph.destroy(); } finally { try { box.remove(); } finally { restore(); } } } };
+    }
+    // Names measured for the first time move others: the hidden graph is drawn again until none is (graph.js does it in
+    // later frames, which a print does not wait for: it rasterises as soon as beforeprint returns), at most 16 times.
+    // twinLabelsDue (debugState): whether names were still to settle after that (never seen; the checks hold it false).
+    settleTwin(graph) {
+      for (let i = 0; i < 16 && graph.labelsDue; i++) graph.render();
+      this.twinLabelsDue = !!graph.labelsDue;
     }
     // The SVG renderer writes onto the universe's objects (graph.js, by grep for writes onto them: setProgress's progress,
     // progressLabel and unlocked on the objects given; collectScene's labelVisible on fields, headingVisible on
@@ -787,7 +793,7 @@
       if (!twin) return;
       let style = null;
       try {
-        twin.graph.beforePrint();
+        twin.graph.beforePrint(); this.settleTwin(twin.graph);
         style = document.createElement('style');
         style.className = 'tau-gl-print';
         style.textContent = '@media print { canvas.tau-graph-gl { display: none !important; } .tau-gl-twin { visibility: visible !important; } }';
