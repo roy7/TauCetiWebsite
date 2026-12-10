@@ -1118,16 +1118,104 @@ def same_file(name, a, b):
             differing.append({'tag': x.tag.split('}')[-1], 'class': x.get('class'), 'attributes': keys})
     declared = [d for d in differing if (d.get('class') == 'tau-link-hit' and d.get('attributes') == ['d']) or (d.get('class') == 'tau-label-hit' and d.get('attributes') in (['width'], ['width', 'x']))]
     numbers[name + ': element differences'] = {'elements': [len(ea), len(eb)], 'differing': len(differing), 'declared': declared, 'other': [d for d in differing if d not in declared][:10]}
+    ok = len(ea) == len(eb) and len(declared) == len(differing) and sum(d.get('class') == 'tau-label-hit' for d in declared) <= 3
     record(name + ": GL's file is the SVG renderer's for the same state, element by element, but for the declared differences (ids' graph number, stale link-hit cuts, up to 3 name hit boxes)",
-           len(ea) == len(eb) and len(declared) == len(differing) and sum(d.get('class') == 'tau-label-hit' for d in declared) <= 3, numbers[name + ': element differences'])
+           ok, numbers[name + ': element differences'])
+    return ok
 
 
 # The SVG page's names measured afresh at its camera, as the hidden SVG graph's are: graph.js keeps each name's width
 # from the first time it measured it (widthCache), which on the page may have been at another scale during a travel
 # (its text lengths move with the scale by up to a pixel), so its names' boxes, and sometimes their places, depended on
 # the timing of earlier frames (a flake: 5 name hit boxes against 3 allowed in the export; 76 levels in the printed
-# chart). Settled as graph.js settles names, in further frames.
-FRESH_NAMES = "() => { const g = TauExplorer.graph; g.widthCache.clear(); g.render(); for (let i = 0; i < 8 && g.labelsDue; i++) g.render(); }"
+# chart). Settled as the hidden graph is for print (graph.js beforePrint: settlePan(true)), and its names as graph.js
+# settles them, in further draws.
+FRESH_NAMES = "() => { const g = TauExplorer.graph; g.widthCache.clear(); g.settlePan(true); g.render(); for (let i = 0; i < 16 && g.labelsDue; i++) g.render(); return !!g.labelsDue; }"
+# Quiet: no names due, no frame asked for, no pan idle timer, no release draw due, on the page's graph and on the GL
+# page's hidden print graph if there is one. Waited for (frame by frame, at most ms); returns whether it came.
+QUIET = """ms => new Promise(done => { const t0 = performance.now(), check = () => {
+  const p = TauExplorer.graph, graphs = [p, p.printTwin && p.printTwin.graph].filter(Boolean);
+  if (graphs.every(g => !g.labelsDue && !g.renderScheduled && !g.idleTimer && !g.releaseDue)) return done(true);
+  if (performance.now() - t0 > ms) return done(false);
+  requestAnimationFrame(check); }; check(); })"""
+TWO_FRAMES = "() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))"
+# What a failure of the export or print comparisons is looked at with: each graph's own state.
+GRAPH_STATE = """() => { const p = TauExplorer.graph, out = {};
+  const of = g => { let d = null; try { d = g.debugState(); } catch (_) {}
+    return { labelBoxes: d && d.labelBoxes, transform: g.transform && { x: g.transform.x, y: g.transform.y, k: g.transform.k }, size: [g.width, g.height],
+      widthCache: g.widthCache ? g.widthCache.size : null, labelsDue: !!g.labelsDue, renderScheduled: !!g.renderScheduled, idleTimer: !!g.idleTimer, releaseDue: !!g.releaseDue }; };
+  out.page = of(p); if (p.printTwin) out.twin = of(p.printTwin.graph); return out; }"""
+FAILURES = Path(__import__('os').environ.get('GL_FAILURES') or (REPO / 'tmp' / 'gl-failures'))
+
+
+def failure_dir(name):
+    import time
+    folder = FAILURES / ('%s-%d' % (name.lower().replace(' ', '-').replace(',', '').replace("'", ''), int(time.time() * 1000)))
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def diff_boxes(over, cell=8, most=20):
+    """The boxes (x0, y0, x1, y1 px) round the groups of 8 px cells holding a pixel over the limit, largest first."""
+    h, w = over.shape
+    cells = np.zeros(((h + cell - 1) // cell, (w + cell - 1) // cell), bool)
+    ys, xs = np.nonzero(over)
+    cells[ys // cell, xs // cell] = True
+    seen, boxes = np.zeros_like(cells), []
+    for cy, cx in zip(*np.nonzero(cells)):
+        if seen[cy, cx]:
+            continue
+        stack, box, n = [(cy, cx)], [cx, cy, cx, cy], 0
+        seen[cy, cx] = True
+        while stack:
+            y, x = stack.pop(); n += 1
+            box = [min(box[0], x), min(box[1], y), max(box[2], x), max(box[3], y)]
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    yy, xx = y + dy, x + dx
+                    if 0 <= yy < cells.shape[0] and 0 <= xx < cells.shape[1] and cells[yy, xx] and not seen[yy, xx]:
+                        seen[yy, xx] = True; stack.append((yy, xx))
+        boxes.append({'box': [box[0] * cell, box[1] * cell, (box[2] + 1) * cell, (box[3] + 1) * cell], 'cells': n})
+    return sorted(boxes, key=lambda b: -b['cells'])[:most]
+
+
+def diagnose_pictures(name, svg, gl, a, b):
+    """A failed picture comparison kept: both pictures and their difference (x4), where it lies, what is under its worst
+    pixels on each page, each graph's state, and the pictures taken again after another second, with their difference."""
+    folder = failure_dir(name)
+    d = np.abs(a - b).max(axis=2)
+    Image.fromarray(a.astype(np.uint8)).save(folder / 'svg.png'); Image.fromarray(b.astype(np.uint8)).save(folder / 'gl.png')
+    Image.fromarray(np.clip(np.abs(a - b) * 4, 0, 255).astype(np.uint8)).save(folder / 'diff.png')
+    box = svg.evaluate("() => TauExplorer.graph.chartBox()")
+    ratio = a.shape[1] / box['width']
+    worst = []
+    for index in np.argsort(d, axis=None)[::-1][:400]:
+        y, x = divmod(int(index), d.shape[1])
+        if all(abs(x - u) + abs(y - v) > 6 for u, v, _ in worst):
+            worst.append((x, y, int(d[y, x])))
+        if len(worst) == 5:
+            break
+    under = "([x, y]) => document.elementsFromPoint(x, y).slice(0, 6).map(e => e.tagName.toLowerCase() + (e.getAttribute('class') ? '.' + e.getAttribute('class').split(' ').join('.') : '') + (e.textContent && e.children.length === 0 ? ' ' + JSON.stringify(e.textContent.slice(0, 40)) : ''))"
+    report = {'over 24': int((d > 24).sum()), 'boxes': diff_boxes(d > 24),
+              'worst': [{'px': [x, y], 'diff': v, 'svg': svg.evaluate(under, [box['left'] + x / ratio, box['top'] + y / ratio]), 'gl': gl.evaluate(under, [box['left'] + x / ratio, box['top'] + y / ratio])} for x, y, v in worst],
+              'state': {'svg': svg.evaluate(GRAPH_STATE), 'gl': gl.evaluate(GRAPH_STATE)}}
+    settle(svg, 1000); settle(gl, 1000)
+    a2, b2 = shot(svg, 180000), shot(gl, 180000)
+    Image.fromarray(np.clip(np.abs(a2 - b2) * 4, 0, 255).astype(np.uint8)).save(folder / 'diff-again.png')
+    d2 = np.abs(a2 - b2).max(axis=2)
+    report['again after 1 s'] = {'max': int(d2.max()), 'over 24': int((d2 > 24).sum()), 'boxes': diff_boxes(d2 > 24), 'svg moved': int(np.abs(a2 - a).max()), 'gl moved': int(np.abs(b2 - b).max())}
+    (folder / 'report.json').write_text(json.dumps(report, indent=1, default=str))
+    numbers[name + ': failure kept'] = {'folder': str(folder), **{k: report[k] for k in ('over 24', 'again after 1 s')}, 'boxes': report['boxes'][:5]}
+    print('failure kept', folder, json.dumps(numbers[name + ': failure kept'], default=str), flush=True)
+
+
+def diagnose_files(name, svg, gl, a, b):
+    """A failed file comparison kept: both files and each graph's state."""
+    folder = failure_dir(name)
+    (folder / 'svg.svg').write_text(a or '', encoding='utf-8'); (folder / 'gl.svg').write_text(b or '', encoding='utf-8')
+    (folder / 'state.json').write_text(json.dumps({'svg': svg.evaluate(GRAPH_STATE), 'gl': gl.evaluate(GRAPH_STATE), 'differences': numbers.get(name + ': element differences')}, indent=1, default=str))
+    numbers[name + ': failure kept'] = str(folder)
+    print('failure kept', folder, flush=True)
 
 
 def export_and_print(browser):
@@ -1147,11 +1235,12 @@ def export_and_print(browser):
     left_before, heard_before = gl.evaluate(LEFT), listener_counts(cdp, gl)
     print_before, view_before = gl.evaluate(FINGERPRINT), gl.evaluate(GL_VIEW)
     files = {}
+    svg.evaluate(FRESH_NAMES)
+    numbers['export: pages quiet before the files (svg, gl)'] = [svg.evaluate(QUIET, 5000), gl.evaluate(QUIET, 5000)]
     for label, page in (('svg', svg), ('gl', gl)):
-        if label == 'svg':
-            page.evaluate(FRESH_NAMES)
         files[label] = page.evaluate("() => TauExplorer.graph.exportSVG()")
     cost = gl.evaluate("() => TauExplorer.graph.debugState().gl.twinMs")
+    record("Export: the hidden SVG graph's names settled before its file was written (twinLabelsDue false)", gl.evaluate("() => TauExplorer.graph.debugState().gl.twinLabelsDue") is False)
     costs = [cost] + [gl.evaluate("() => { TauExplorer.graph.exportSVG(); return TauExplorer.graph.debugState().gl.twinMs; }") for _ in range(2)]
     numbers['export: hidden SVG graph built, drawn, exported and destroyed (ms, software)'] = [round(c, 1) for c in costs]
     left_after, heard_after = gl.evaluate(LEFT), listener_counts(cdp, gl)
@@ -1174,7 +1263,8 @@ def export_and_print(browser):
         na, nb = normalise(a), normalise(b)
         at = next((i for i in range(min(len(na), len(nb))) if na[i] != nb[i]), min(len(na), len(nb)))
         numbers['export first difference'] = {'at': at, 'svg': na[max(0, at - 200):at + 200], 'gl': nb[max(0, at - 200):at + 200]}
-    same_file('Export', a, b)
+    if not same_file('Export', a, b):
+        diagnose_files('Export', svg, gl, a, b)
     numbers['export: keeping and putting back the universe\'s fields (ms, software)'] = gl.evaluate("() => TauExplorer.graph.debugState().gl.keepMs")
     record('Export: the universe and the GL renderer\'s state are as before (D1)', gl.evaluate(FINGERPRINT) == print_before and gl.evaluate(GL_VIEW) == view_before, [print_before, gl.evaluate(FINGERPRINT)])
     record('Export: nothing left behind (no hidden graph, no nodes, no listeners)', left_before == left_after and heard_before == heard_after and left_after['twins'] == 0 and left_after['graphs'] == 0,
@@ -1189,9 +1279,10 @@ def export_and_print(browser):
         page.evaluate("id => TauExplorer.graph.setProgress({ [id]: 37 })", roadmap)
         settle(page, 600)
     view_before = gl.evaluate(GL_VIEW)
-    svg.evaluate(FRESH_NAMES)
+    svg.evaluate(FRESH_NAMES); svg.evaluate(QUIET, 5000); gl.evaluate(QUIET, 5000)
     a, b = svg.evaluate("() => TauExplorer.graph.exportSVG()"), gl.evaluate("() => TauExplorer.graph.exportSVG()")
-    same_file('Export after setProgress', a, b)
+    if not same_file('Export after setProgress', a, b):
+        diagnose_files('Export after setProgress', svg, gl, a, b)
     record('Export after setProgress: the universe and the GL renderer\'s state (its progress 37) are as before', gl.evaluate(FINGERPRINT) == print_before and gl.evaluate(GL_VIEW) == view_before
            and gl.evaluate("id => TauExplorer.graph.debugState().constellations.find(c => c.id === id).progress", roadmap) == 37)
     # With the context lost, and during a drag: the same file, nothing left behind.
@@ -1212,6 +1303,7 @@ def export_and_print(browser):
     gl.evaluate("() => window.dispatchEvent(new Event('beforeprint'))")
     during = gl.evaluate(LEFT)
     numbers['print: hidden SVG graph built and drawn (ms, software)'] = round(gl.evaluate("() => TauExplorer.graph.debugState().gl.twinMs"), 1)
+    record("Print: the hidden SVG graph's names settled within beforeprint (twinLabelsDue false)", gl.evaluate("() => TauExplorer.graph.debugState().gl.twinLabelsDue") is False)
     look = "() => { const c = document.querySelector('#graph canvas.tau-graph-gl'), t = document.querySelector('.tau-gl-twin'); return { canvas: c && getComputedStyle(c).display, twin: t && getComputedStyle(t).visibility, twinBox: t && t.getBoundingClientRect().toJSON(), box: document.getElementById('graph').getBoundingClientRect().toJSON() }; }"
     screen_look = gl.evaluate(look)
     for page in (svg, gl):
@@ -1220,13 +1312,20 @@ def export_and_print(browser):
     print_look = gl.evaluate(look)
     for page in (svg, gl):
         page.emulate_media(media='screen')
+    for page in (svg, gl):
+        page.evaluate(TWO_FRAMES)
+    numbers['print: pages quiet back on screen (svg, gl)'] = [svg.evaluate(QUIET, 5000), gl.evaluate(QUIET, 5000)]
     # The printed picture: headless Chromium does not take screenshots in print media (they time out), so the print rule
     # is applied on screen for the picture, and compared with the SVG page's chart.
     shown = gl.add_style_tag(content='canvas.tau-graph-gl { display: none !important; } .tau-gl-twin { visibility: visible !important; }'); settle(gl, 300)
     svg.evaluate(FRESH_NAMES); settle(svg, 300)
+    numbers['print: pages quiet before the pictures (svg, gl)'] = [svg.evaluate(QUIET, 5000), gl.evaluate(QUIET, 5000)]
     states = [page.evaluate("() => { const s = TauExplorer.graph.captureState(); delete s.stars; return s; }") for page in (svg, gl)]
     record('Print: both pages in the same state before the printed chart is compared', states[0] == states[1], states)
-    result = compare('Print GL page against the SVG page', shot(svg, 180000), shot(gl, 180000))
+    pictures = shot(svg, 180000), shot(gl, 180000)
+    result = compare('Print GL page against the SVG page', *pictures)
+    if result['max'] > 2:
+        diagnose_pictures('Print', svg, gl, *pictures)
     shown.evaluate("e => e.remove()")
     gl.evaluate("() => window.dispatchEvent(new Event('afterprint'))")
     settle(gl, 300)
