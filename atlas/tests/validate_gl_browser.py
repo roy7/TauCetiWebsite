@@ -237,6 +237,10 @@ def open_page(browser, renderer, record_errors=True, init=None, **context):
     page.goto(url + ('#renderer=' + renderer if renderer else ''), wait_until='load')
     page.wait_for_function('!!window.TauExplorer', timeout=15000)
     page.evaluate('() => TauExplorer.lazy.all()')
+    # GL draws names from step G2b on: the parts before it compare other layers, with the SVG's names hidden (HIDE_SVG):
+    # there GL draws none either (graph-gl.js, testNames). The names' own parts set it as they need.
+    if renderer == 'gl' and PROFILE['part'] not in ('names', 'namepix'):
+        page.evaluate("() => { const g = TauExplorer.graph; if (g && g.render) { g.testNames = false; g.scheduleRender(); } }")
     settle(page, 800)
     return ctx, page
 
@@ -1259,6 +1263,105 @@ def names(browser):
     ctx_svg.close(); ctx_gl.close()
 
 
+# ----- names' pixels (step G2b, DESIGN-V2-G2B.md 7.2) -------------------------------------------------------------------
+# Each page shot with its names and without (SVG: its names' SVG hidden, or the ring labels; GL: testNames). The names'
+# own part is the difference; it is compared over the SVG names' own pixels (those it changes by more than 2 levels).
+# Metrics: the mean absolute difference over own pixels; the light (the sum of each own part) GL/SVG; per name, the
+# offset of GL's ink centroid from the SVG's in device pixels (median and largest); the sharpness, the mean gradient over
+# the names' ink, GL/SVG. Thresholds from the first software run at about 1.7 to 2 times the measured values.
+NAME_LIMITS = {'offset median': .5, 'offset max': 1.5, 'sharpness': .95, 'light': .08}
+
+
+def name_shots(svg, gl, svg_hide, gl_mode, svg_extra=None):
+    """(own part SVG, own part GL, picture SVG, picture GL). svg_hide: what is hidden on the SVG side for the base picture;
+    gl_mode: GL's testNames while its names are drawn ('names' or 'rings'). svg_extra: a style for the first SVG picture
+    (a control)."""
+    style = svg.add_style_tag(content=svg_extra) if svg_extra else None
+    gl.evaluate("m => { const g = TauExplorer.graph; g.testNames = m; g.render(); }", gl_mode)
+    settle(svg, 300); settle(gl, 300)
+    a, b = shot(svg), shot(gl)
+    if style:
+        style.evaluate("e => e.remove()")
+    style = svg.add_style_tag(content=svg_hide + ' { display: none !important; }')
+    gl.evaluate("() => { const g = TauExplorer.graph; g.testNames = false; g.render(); }")
+    settle(svg, 300); settle(gl, 300)
+    base_svg, base_gl = shot(svg), shot(gl)
+    style.evaluate("e => e.remove()")
+    gl.evaluate("m => { const g = TauExplorer.graph; g.testNames = m; g.render(); }", gl_mode)
+    return a - base_svg, b - base_gl, a, b
+
+
+def ink_metrics(da, db, boxes, ratio):
+    """The metrics of 7.2 for own parts da (SVG) and db (GL); boxes: the names' boxes in CSS px (x, y, w, h)."""
+    own = np.abs(da).max(axis=2) > 2
+    light_svg, light_gl = float(np.abs(da).sum()) / 3, float(np.abs(db).sum()) / 3
+    mean = float(np.abs(da - db)[own].mean()) if own.any() else 0.
+    gray = lambda d: np.abs(d).astype(float).mean(axis=2)
+    def gradient(g):
+        gy, gx = np.gradient(g)
+        return np.hypot(gx, gy)
+    ga, gb = gray(da), gray(db)
+    sharp_svg, sharp_gl = float(gradient(ga)[own].mean()) if own.any() else 0., float(gradient(gb)[own].mean()) if own.any() else 0.
+    offsets = []
+    H, W = ga.shape
+    for x, y, w, h in boxes:
+        x0, y0 = max(0, int((x - 2) * ratio)), max(0, int((y - 2) * ratio))
+        x1, y1 = min(W, int(np.ceil((x + w + 2) * ratio))), min(H, int(np.ceil((y + h + 2) * ratio)))
+        pa, pb = ga[y0:y1, x0:x1], gb[y0:y1, x0:x1]
+        if pa.sum() < 50 or pb.sum() < 50:
+            continue
+        yy, xx = np.mgrid[y0:y1, x0:x1]
+        ca = np.array([(xx * pa).sum(), (yy * pa).sum()]) / pa.sum()
+        cb = np.array([(xx * pb).sum(), (yy * pb).sum()]) / pb.sum()
+        offsets.append(float(np.hypot(*(cb - ca))))
+    return {'mean': round(mean, 3), 'light svg': round(light_svg, 1), 'light gl': round(light_gl, 1), 'light': round(light_gl / light_svg, 4) if light_svg else None,
+            'sharpness': round(sharp_gl / sharp_svg, 4) if sharp_svg else None, 'offset median': round(float(np.median(offsets)), 3) if offsets else None,
+            'offset max': round(float(max(offsets)), 3) if offsets else None, 'names': len(offsets), 'own pixels': int(own.sum())}
+
+
+def ink_failures(m, limits):
+    """The metrics of m outside limits (a dict as NAME_LIMITS, with 'mean' when set)."""
+    out = []
+    for key, limit in limits.items():
+        value = m.get(key)
+        if value is None:
+            out.append(key + ' missing')
+        elif key == 'light' and abs(value - 1) > limit:
+            out.append(key)
+        elif key == 'sharpness' and value < limit:
+            out.append(key)
+        elif key not in ('light', 'sharpness') and value > limit:
+            out.append(key)
+    return out
+
+
+RING_BOXES = """() => { const box = TauExplorer.graph.chartBox(); return [...document.querySelectorAll('svg.tau-graph text.tau-ring-label')].map(e => e.getBoundingClientRect())
+  .filter(r => r.width > 0 && r.right > box.left && r.left < box.left + box.width && r.bottom > box.top && r.top < box.top + box.height).map(r => [r.left - box.left, r.top - box.top, r.width, r.height]); }"""
+# The ring labels are compared at the overview only (k <= 1: at larger k the SVG's own halo, k px of background, shows).
+RING_LIMITS = dict(NAME_LIMITS)
+
+
+def namepix(browser):
+    (ctx_svg, svg), (ctx_gl, gl) = marks_page(browser, {'width': 1440, 'height': 900})
+    # Ring labels: the SVG's shown (marks_page hides them with the other layers), every other name hidden on both.
+    svg.add_style_tag(content='svg.tau-graph text.tau-ring-label { display: inline !important; } svg.tau-above { display: none !important; }')
+    ratio = gl.evaluate("() => window.devicePixelRatio")
+    boxes = svg.evaluate(RING_BOXES)
+    da, db, a, b = name_shots(svg, gl, 'svg.tau-graph text.tau-ring-label', 'rings')
+    rings = ink_metrics(da, db, boxes, ratio)
+    numbers['Names: ring labels at the overview'] = rings
+    record('Names: ring labels at the overview within the thresholds %s' % json.dumps(RING_LIMITS), not ink_failures(rings, RING_LIMITS) and rings['names'] >= 3, rings)
+    gl.evaluate("() => { const g = TauExplorer.graph; g.testNameLooks = { shift: 1 }; }")
+    da, db, a, b = name_shots(svg, gl, 'svg.tau-graph text.tau-ring-label', 'rings')
+    gl.evaluate("() => { const g = TauExplorer.graph; g.testNameLooks = null; g.render(); }")
+    control = ink_metrics(da, db, boxes, ratio)
+    record('Names: control, GL ring labels 1 device px right fail the offset', 'offset median' in ink_failures(control, RING_LIMITS), control)
+    da, db, a, b = name_shots(svg, gl, 'svg.tau-graph text.tau-ring-label', 'rings', svg_extra='svg.tau-graph text.tau-ring-label { display: none !important; }')
+    control = ink_metrics(da, db, boxes, ratio)
+    record('Names: control, the SVG ring labels hidden fail the light', bool(ink_failures(control, RING_LIMITS)), control)
+    ctx_svg.close(); ctx_gl.close()
+
+
 # ----- export and print through the SVG renderer (D11) ----------------------------------------------------------------------
 # The same state on both pages: a roadmap with landed pull requests opened (selected, framed), references shown, the disk
 # peeking. GL's file must be the SVG renderer's but for the gradients' ids (tau-graph-N, each SVG graph's own number).
@@ -1874,7 +1977,7 @@ with sync_playwright() as p:
     probe.close()
     numbers['context'] = info
     record('A WebGL2 context is available', bool(info), info)
-    for part, run in (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks), ('names', names), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors)):
+    for part, run in (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks), ('names', names), ('namepix', namepix), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors)):
         if only in (None, part):
             profile_mark(part)
             run(browser)

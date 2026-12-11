@@ -25,6 +25,15 @@
   const SCENE_KEYS = ['labelVisible', 'headingVisible', 'resolved', 'nameVisible', 'systemVisible', 'kindVisible', 'cardVisible', 'moonsVisible', 'moonNamesVisible', 'progress', 'progressLabel', 'unlocked'];
   const MOON_KEYS = ['x', 'y', 'r', 'planetId', 'id'], PROGRESS_KEYS = ['progress', 'progressLabel', 'unlocked'];
   const KEPT = new WeakMap();
+  // A colour premultiplied by an opacity, as RGBA bytes (the names' instances, program-names.js); kept per colour.
+  const PREMULTIPLIED = new Map();
+  const premultiplied = (hex, alpha) => {
+    const key = hex + alpha;
+    let rgba = PREMULTIPLIED.get(key);
+    if (!rgba) { rgba = [1, 3, 5].map(i => Math.round(parseInt(hex.slice(i, i + 2), 16) * alpha)).concat(Math.round(255 * alpha)); PREMULTIPLIED.set(key, rgba); }
+    return rgba;
+  };
+  const NO_HALO = [0, 0, 0, 0];
   // The marks' looks as drawn: the beacons' radius, the strokes' width, the routes' and roadmap discs' opacity, the
   // figure lines' opacity, the layers' stars' size and the papers' size, each times 1. The checks set graph.testLooks to
   // other factors (any left out are 1) to prove that a small change of look is caught (validate_gl_browser.py, marks).
@@ -35,6 +44,9 @@
       if (!window.d3) throw new Error('The local graph library did not load. Keep the vendor folder beside the explorer.');
       if (typeof container === 'string') container = document.querySelector(container);
       if (!container) throw new Error('Graph container is missing.');
+      // Names are measured and rasterised with Canvas 2D, letter-spaced and kerned as SVG text is (DESIGN-V2-G2B.md 2.1):
+      // a browser whose canvas cannot gets the SVG renderer, as one without WebGL2 does.
+      if (!TauGLTextAtlas.Measure.supported()) throw new Error('TauGraphGL: canvas text lacks letterSpacing or fontKerning');
       // The context first: without one nothing is attached to the page, and the page builds the SVG renderer instead.
       const canvas = document.createElement('canvas'), gl = TauGL.createContext(canvas);
       if (!gl) throw new Error('TauGraphGL: no WebGL2 context');
@@ -47,6 +59,8 @@
       this.liveItems = []; this.liveClocks = new Map(); this.landedCounts = new Map(); this.progressValues = new Map();
       this.frames = 0; this.draws = 0; this.lastFrameMs = 0; this.lost = false; this.failed = null;
       this.loop = new TauGL.FrameLoop(() => this.render());
+      // The names' lines and widths (text-atlas.js, Measure): Canvas 2D only, kept across a lost context.
+      this.measure = new TauGLTextAtlas.Measure(); this.fontsVersion = 0;
       // Whatever fails from here on, the box is left as it was and the context let go, for the SVG renderer.
       try { this.build(container, canvas); } catch (error) { this.destroy(); throw error; }
     }
@@ -100,7 +114,11 @@
       // The texture the speck passes draw into (context.js), made with the context's other resources.
       this.scratch = TauGL.scratch(gl);
       this.programs = { field: TauGLField.create(gl), polar: TauGLPolar.create(gl), sun: TauGLSun.create(gl), dust: TauGLDust.create(gl, this.scratch), landed: TauGLLanded.create(gl, this.scratch),
-        strokes: TauGLStrokes.create(gl), roadmaps: TauGLRoadmaps.create(gl), stars: TauGLStars.create(gl), artefacts: TauGLArtefacts.create(gl) };
+        strokes: TauGLStrokes.create(gl), roadmaps: TauGLRoadmaps.create(gl), stars: TauGLStars.create(gl), artefacts: TauGLArtefacts.create(gl), names: TauGLNames.program.create(gl) };
+      // The names' text atlas (text-atlas.js): its pages are the context's, made again with it (2.3: a context restored
+      // resets the atlas). testAtlasSize (checks only): its pages' size in texels.
+      if (this.textAtlas) this.textAtlas.destroy();
+      this.textAtlas = TauGLTextAtlas.create(gl, this.measure, this.testAtlasSize); this.atlasGeneration = (this.atlasGeneration || 0) + 1; this.namesDrawn = null;
       this.table = null; this.tableKey = null; this.state = null;
       if (this.scene) this.upload();
     }
@@ -199,6 +217,9 @@
       this.onTouchStart = event => { this.gestureTouches = Math.max(this.gestureTouches, event.touches.length); if (event.touches.length >= 2) this.suppressClicksUntil = Infinity; };
       this.onTouchEnd = event => { if (event.touches && event.touches.length) return; if (this.gestureTouches >= 2) this.suppressClicksUntil = Date.now() + 700; this.gestureTouches = 0; };
       this.onBeforePrint = () => this.printStart(); this.onAfterPrint = () => this.printEnd();
+      // Fonts loaded (2.1): every width measured again, every cell rasterised again, the names placed again.
+      this.onFonts = () => { if (this.destroyed) return; this.measure.clear(); this.fontsVersion++; if (this.textAtlas) this.textAtlas.reset(); this.atlasGeneration++; this.scheduleRender(); };
+      if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', this.onFonts);
       window.addEventListener('beforeprint', this.onBeforePrint); window.addEventListener('afterprint', this.onAfterPrint);
       // A touch is no hover (the SVG's mouseenter does not follow a finger's drag); a pen's is, as a mouse's.
       this.onPointerMove = event => {
@@ -232,6 +253,7 @@
         box.removeEventListener('touchstart', this.onTouchStart, { capture: true }); box.removeEventListener('touchend', this.onTouchEnd, { capture: true });
         box.removeEventListener('touchcancel', this.onTouchEnd, { capture: true }); box.removeEventListener('pointermove', this.onPointerMove); box.removeEventListener('pointerleave', this.onPointerLeave);
         window.removeEventListener('beforeprint', this.onBeforePrint); window.removeEventListener('afterprint', this.onAfterPrint);
+        if (document.fonts && document.fonts.removeEventListener) document.fonts.removeEventListener('loadingdone', this.onFonts);
         listen(this.forcedColours, this.forcedChanged, false); if (this.unwatchRatio) this.unwatchRatio();
       };
     }
@@ -403,9 +425,13 @@
       gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       const table = this.galaxyTable();
       this.markColours();
-      const marks = this.markPass(frame), activeNode = this.universe.byId.get(this.activeId()), area = activeNode && activeNode.level === 'galaxy' ? this.scene.strokes.galaxyIndex.get(activeNode.id) : undefined;
+      const marks = this.markPass(frame);
+      this.namesPass(frame);
+      const activeNode = this.universe.byId.get(this.activeId()), area = activeNode && activeNode.level === 'galaxy' ? this.scene.strokes.galaxyIndex.get(activeNode.id) : undefined;
       let draws = p.field.draw(frame);
       draws += p.polar.draw(frame, 'guides', table);
+      // The distance rings' names, with the guides (graph.js, drawField: after the rules, under everything else).
+      draws += p.names.draw(frame, 'rings', this.textAtlas.textures);
       draws += p.sun.draw(frame);
       draws += p.polar.draw(frame, 'tints', table);
       draws += p.dust.draw(frame, 'far', table);
@@ -431,6 +457,54 @@
       // The sector rules' inner end follows the disk while it opens or closes (setDisk): a frame each until it is there.
       if (this.ruleTween && started < this.ruleTween.start + this.ruleTween.duration) this.loop.request();
       else this.ruleTween = null;
+    }
+
+    // ----- names (DESIGN-V2-G2B.md) -------------------------------------------------------------------------
+    // The atlas's scale: device pixels per chart CSS pixel (the box's fit under 160 px included, 2.2).
+    atlasScale(frame) { return .5 * (frame.px[0] + frame.px[1]) * this.boxFit().fit; }
+    // The frame's names: the lines wanted (ring labels; the names placed, step 6) touched or rasterised in the atlas
+    // (2.3), then the ring labels' quads, which follow the camera, every frame. testNames (checks only): false draws no
+    // names and no ring labels, 'rings' the ring labels only, 'names' the names only.
+    namesPass(frame) {
+      const atlas = this.textAtlas, programs = this.programs, rings = this.ringEntries(frame);
+      if (atlas.setScale(this.atlasScale(frame))) this.atlasGeneration++;
+      const want = this.nameWant || (this.nameWant = []);
+      want.length = 0;
+      rings.forEach(e => want.push(e.rface, e.line));
+      const cells = atlas.frame(want, this.nameCells || (this.nameCells = []));
+      programs.names.fill('rings', this.nameQuads(frame, rings, cells, 0, this.ringQuads || (this.ringQuads = [])));
+    }
+    // The ring labels (graph.js, drawField): 'zone N' on each even ring, on the major rule nearest the top, its pen .4em
+    // right of and .35em above the ring's point (10 px font: 4 and 3.5 px), anchored at its start, at .75 opacity.
+    ringEntries(frame) {
+      const out = this.ringList || (this.ringList = []), guides = this.universe.guides;
+      out.length = 0;
+      if (this.testNames === false || this.testNames === 'names' || !guides) return out;
+      const S = TauGLNameStyles, row = S.ROW.ring, style = S.ROWS[row], face = this.measure.faceOf(row, 10), t = this.transform;
+      const offTop = angle => Math.abs(Math.atan2(Math.sin(angle + Math.PI / 2), Math.cos(angle + Math.PI / 2)));
+      const along = guides.rules.filter(rule => rule.major).reduce((best, rule) => offTop(rule.angle) < offTop(best.angle) ? rule : best, { angle: -Math.PI / 2 }).angle;
+      guides.rings.forEach(ring => {
+        if (ring.distance % 2 !== 0) return;
+        const x = Math.cos(along) * ring.radius * t.k + t.x + 4, y = Math.sin(along) * ring.radius * t.k + t.y - 3.5;
+        out.push({ rface: this.textAtlas.rfaceOf(face, style.fill), line: this.measure.lineId('zone ' + ring.distance), face, x, y, a: 0, dy: 0, fill: premultiplied(style.fill, style.opacity), halo: NO_HALO });
+      });
+      return out;
+    }
+    // Quads for entries (each a line: rface, line, face, its pen x, y in chart CSS px, anchor share a, baseline offset dy
+    // in CSS px, fill and halo colours) whose cells are cells[from + i]: snapped to whole device pixels (2.6). The pen is
+    // rounded once per name, each line derived from it (the entries of one name share x, y).
+    nameQuads(frame, entries, cells, from, out) {
+      const fit = this.boxFit(), box = this.canvasBox || { x: 0, y: 0 }, px = frame.px, sx = px[0] * fit.fit, sy = px[1] * fit.fit;
+      const slide = this.testNameLooks && this.testNameLooks.shift || 0;
+      out.length = 0;
+      entries.forEach((e, i) => {
+        const cell = cells[from + i];
+        if (!cell) return;
+        const LX = Math.round((fit.x + e.x * fit.fit - box.x) * px[0]), LY = Math.round((fit.y + e.y * fit.fit - box.y) * px[1]);
+        const x = LX - Math.round(e.a * this.measure.rawWidth(e.face, e.line) * sx) + slide, y = LY + Math.round(e.dy * sy);
+        out.push({ page: cell.page, x: x - cell.raster.penX, y: y - cell.raster.penY, w: cell.w, h: cell.h, u: cell.x, v: cell.y, fill: e.fill, halo: e.halo });
+      });
+      return out;
     }
 
     // ----- data ------------------------------------------------------------------
@@ -822,6 +896,7 @@
       if (!gl.isContextLost()) {
         if (this.programs) Object.values(this.programs).forEach(p => p.destroy());
         if (this.scratch) this.scratch.release();
+        if (this.textAtlas) this.textAtlas.destroy();
         if (this.table) gl.deleteTexture(this.table);
         if (this.state) this.state.release();
         // The browser keeps only so many contexts: this one is given back now rather than when it is collected. Its
