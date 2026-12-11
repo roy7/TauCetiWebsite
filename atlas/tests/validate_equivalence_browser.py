@@ -64,6 +64,25 @@ request did not make it fail. A check that cannot do its work never passes.
 to keep covered: coarse-focus-selected, disk-active-items, same-frame). --report FILE writes the
 outcome of every sequence, with its first difference, as JSON. --fail-fast stops at the first sequence that differs.
 
+--renderers A,B --site SITE [--scope g2c] [--gpu [--chrome PATH]] (DESIGN-V2-G2C.md 9.1; A and B each svg or gl) runs the
+sequences on one site with #renderer=A as the base and #renderer=B as the head. Neither page's DOM is read for the
+record (the SVG page's elementFromPoint gives the cursor at the pointer, the reference); each step records instead,
+through the query API both renderers offer (NEUTRAL):
+  - state:    as above, the focus as { id, kind } (an object's stop or mark, else { id: null, kind: <tag> });
+  - query:    debugState()'s selection, hover, focus, camera, visible counts, disk state, names' and resolved flags
+              and labelBoxes (boxes' x and w within 1.1 px, y and h within 0.01 px: G2b's limits);
+  - stops:    tabStops() as (id, kind, label), in order (as a set, noted "join order", where the SVG's DOM order is not
+              its own scene order);
+  - reach:    pick() on the 48 px grid, (id, tier) per point;
+  - pointer:  at the checker's last mouse position, the cursor and tooltipOf(pick().id) (and on `tip` steps the GL
+              tooltip element's text after a rest);
+  - tooltips: tooltipOf() of every object in reach.
+The probes (PICK, POINT, NAMES, BARE, EMPTY, SUN) run on the base page only; the head's pick() at every point they
+give must equal the base's ("probe disagrees" otherwise). The SVG page's names are brought to fully measured before
+each record, and the GL page's keyboard stops to rest (debugState().gl.stops.pending false). --scope g2c leaves out
+links (the SVG page's edgeIndex emptied), disk items (grid points and stops) and the sequences that need them.
+--renderers svg,svg proves the mode itself: the same page on both sides must be equal at every step.
+
 Determinism: the page asks GitHub for open pull requests (the live stars) and loads a web font; every request off the
 local server is refused, on both pages alike, so the live stars are off. Pointer moves wait until the page has no
 frame pending, so a move never depends on how fast a page draws. Sequences in which a step makes the camera travel
@@ -84,10 +103,14 @@ from playwright.sync_api import sync_playwright
 
 DESKTOP, PHONE = (1500, 950), (390, 844)
 VERBOSE = False
+# --renderers A,B (the GL mode, DESIGN-V2-G2C.md 9.1): (base, head), else None; --scope (g2c), else None.
+RENDERERS = None
+SCOPE = None
 # The pointer hit grid's spacing, in CSS pixels: about 600 points on the desktop chart. Each point is a hit test over
 # thousands of elements; a 24 px grid took 1.5 s a step, 48 px takes a quarter of that.
 HIT_GRID = 48
 MIN_DOM = 100_000
+CHROME = None  # --chrome: the browser for GL pages with --gpu
 
 # ----- in-page probes --------------------------------------------------------------------------------------------
 
@@ -319,6 +342,8 @@ EMPTY = """() => { const svg = TauExplorer.graph.svg.node(), r = svg.getBounding
   return null; }"""
 
 SUN = """() => { const el = document.querySelector('#graph .tau-core-hit'); if (!el) return null; const b = el.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; }"""
+# The probes that read the page's DOM: in GL mode they run on the base page only (Run.ev).
+PROBES = {PICK, POINT, NAMES, BARE, EMPTY, SUN}
 FOCUS_ID = """(id) => { const el = document.querySelector('#graph [data-node-id="' + CSS.escape(id) + '"][tabindex]'); if (el) el.focus(); return !!el; }"""
 BLUR = "() => document.activeElement && document.activeElement.blur()"
 # The roadmap with the most links among those with at least four layers (ties by id).
@@ -552,14 +577,132 @@ KEPT = "(only) => { const out = {}; for (const k of only) out[k] = window.__eqFi
 LAUNCH_ARGS = ['--hide-scrollbars', '--disable-dev-shm-usage',
                # Each page runs in its own browser, side by side; neither may be slowed as if in the background.
                '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows']
+# A GL page's context: SwiftShader in software runs, the machine's GPU with --gpu (validate_gl_browser.py's flags).
+GL_SOFTWARE = ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist']
+GL_GPU = ['--use-gl=angle', '--use-angle=gl-egl', '--ignore-gpu-blocklist', '--enable-gpu']
+
+# ----- the GL mode (--renderers; DESIGN-V2-G2C.md 9.1) ------------------------------------------------------------------
+
+# --scope g2c: the SVG page draws no links. Its graph's edge index is emptied at every setUniverse (a wrap of
+# TauGraph.prototype.indexEdges installed before the page's scripts run; graph.js is not changed). An init script.
+NO_LINKS = """(() => { let kept;
+  const empty = () => ({ star: new Map(), constellation: new Map(), related: new Map(), artefact: new Map() });
+  Object.defineProperty(window, 'TauGraph', { configurable: true, get: () => kept, set: cls => { kept = cls; if (cls && cls.prototype && cls.prototype.indexEdges) cls.prototype.indexEdges = empty; } }); })();"""
+# The SVG page with every shown name measured (G2b's helper: placed again until none is due), so that its width
+# estimates move no name, hit or hover; the GL page's stops at rest. Then both settle (SETTLE). true when done.
+REST = """async () => { const g = TauExplorer.graph, frame = () => new Promise(r => requestAnimationFrame(r));
+  if (typeof g.settlePan === 'function') { g.settlePan(true); for (let i = 0; i < 16; i++) { g.settleNames = true; g.render(); if (!g.labelsDue) break; } if (g.labelsDue) return false; }
+  else for (let i = 0; i < 120; i++) { const s = g.debugState().gl.stops; if (!s || !s.pending) break; await new Promise(r => setTimeout(r, 50)); if (i === 119) return false; }
+  return true; }"""
+# One step's record, read through the query API only (no DOM of the chart but the focused element's attributes and,
+# for the cursor, the element at the pointer). [grid, mouse [x, y] or null, tip, scope].
+NEUTRAL = """async ([grid, mouse, tip, scope]) => { const g = TauExplorer.graph, box = g.chartBox(), a = document.activeElement;
+  let focus = { id: null, kind: a ? a.localName : null };
+  if (a && a !== g.container && g.container.contains(a)) {
+    const hit = typeof g.pickOf === 'function' ? g.pickOf(a) : (a.hasAttribute('data-node-id') ? { id: a.getAttribute('data-node-id'), kind: a.getAttribute('data-kind') } : null);
+    focus = hit ? { id: hit.id, kind: hit.kind } : { id: null, kind: a.localName }; }
+  const state = { hoveredId: g.hoveredId, selectedId: g.selectedId, hoveredLinkId: g.hoveredLinkId, selectedLinkId: g.selectedLinkId,
+    transform: [g.transform.x, g.transform.y, g.transform.k], size: [g.width, g.height], disk: g.diskState || null, focus, app: TauExplorer.getState() };
+  const d = g.debugState();
+  const query = { selectedId: d.selectedId, hoveredId: d.hoveredId, focus: d.focus, lastFocus: d.lastFocus, busy: d.busy, clicksSuppressed: d.clicksSuppressed, transform: d.transform,
+    visible: d.visible, diskState: d.diskState, labelVisible: d.fields.map(f => f.labelVisible), headingVisible: d.galaxies.map(x => x.headingVisible),
+    nameVisible: d.constellations.map(c => c.nameVisible), resolved: d.constellations.map(c => c.resolved), labelBoxes: d.labelBoxes };
+  const drawn = !!g.universe && (d.gl ? d.gl.frames > 0 : g.container.querySelectorAll('*').length > 500);
+  let stops = g.tabStops().map(s => [s.id, s.kind, s.label]);
+  // The SVG page's DOM order against its own scene order (graph.visible): equal on a fresh scene (inventory 9, 7.14).
+  let joinOrder = false;
+  if (g.visible) { const v = g.visible, kinds = new Set(['core', 'constellation', 'star', 'artefact']);
+    const scene = [].concat(g.universe.disk && g.universe.core && g.screenOf(g.universe.core.id) ? [g.universe.core.id] : [], (v.constellations || []).map(n => n.id), (v.stars || []).map(n => n.id), (v.artefacts || []).map(n => n.id));
+    const dom = stops.filter(s => kinds.has(s[1])).map(s => s[0]); joinOrder = dom.join('\\n') !== scene.filter(id => dom.includes(id)).join('\\n'); }
+  if (scope === 'g2c') stops = stops.filter(s => s[1] !== 'mathlib');
+  const reach = [];
+  for (let y = grid / 2; y < box.height; y += grid) for (let x = grid / 2; x < box.width; x += grid) { const p = g.pick(x, y); reach.push([Math.round(box.left + x) + ',' + Math.round(box.top + y), p ? p.id : null, p ? p.tier : null]); }
+  let pointer = null;
+  if (mouse) { const e = document.elementFromPoint(mouse[0], mouse[1]), p = g.pick(mouse[0] - box.left, mouse[1] - box.top), tipEl = document.querySelector('.tau-gl-tooltip');
+    pointer = { cursor: e ? getComputedStyle(e).cursor : null, pick: p ? [p.id, p.tier] : null, tooltip: p ? g.tooltipOf(p.id) : null,
+      shown: tip && tipEl && tipEl.style.display !== 'none' ? tipEl.textContent : null }; }
+  const tooltips = {}; reach.forEach(([, id]) => { if (id !== null && !(id in tooltips)) tooltips[id] = g.tooltipOf(id); });
+  return { state, query, stops, joinOrder, reach, pointer, tooltips, drawn, renderer: TauExplorer.renderer.drawing }; }"""
+# The head's pick() at each point a probe gave on the base: [[id, tier] or null].
+PICKS_AT = """(points) => { const g = TauExplorer.graph, b = g.chartBox(); return points.map(([x, y]) => { const p = g.pick(x - b.left, y - b.top); return p ? [p.id, p.tier] : null; }); }"""
+
+
+def points_of(answer):
+    """The points [x, y] (client px) a probe's answer gives: an object with x, y; a list of them; a point [x, y]."""
+    if answer is None: return []
+    if isinstance(answer, dict): return [[answer['x'], answer['y']]] if 'x' in answer else []
+    if isinstance(answer, list) and len(answer) == 2 and all(isinstance(v, (int, float)) for v in answer): return [answer]
+    if isinstance(answer, list): return [p for a in answer for p in points_of(a)]
+    return []
+
+
+def near(a, b, tol):
+    return abs(a - b) <= tol
+
+
+def neutral_diff(a, b, tip=False, focus_head=None):
+    """What differs between two neutral records of the same step (GL mode), most telling first: [text]. focus_head:
+    the head's own expected focus at a step where it may differ from the base's (DESIGN-V2-G2C.md 9.1)."""
+    out = []
+    sa, sb = dict(a['state']), dict(b['state'])
+    if focus_head is not None:
+        if sb['focus'] != focus_head: out.append(f'state.focus: head {sb["focus"]}, expected {focus_head}')
+        sa.pop('focus'); sb.pop('focus')
+    if sa != sb:
+        p, x, y = json_diff(sa, sb)
+        out.append(f'state{p}: {both_at(x, y)}')
+    qa, qb = dict(a['query']), dict(b['query'])
+    la, lb = qa.pop('labelBoxes'), qb.pop('labelBoxes')
+    if qa != qb:
+        p, x, y = json_diff(qa, qb)
+        out.append(f'debugState(){p}: {both_at(x, y)}')
+    if len(la) != len(lb):
+        out.append(f'labelBoxes: {len(la)} names / {len(lb)}: base {clip([x["id"] for x in la])} / head {clip([x["id"] for x in lb])}')
+    else:
+        for i, (x, y) in enumerate(zip(la, lb)):
+            same = {k: x[k] for k in x if k not in 'xywh'} == {k: y[k] for k in y if k not in 'xywh'}
+            if not same or not (near(x['x'], y['x'], 1.1) and near(x['w'], y['w'], 1.1) and near(x['y'], y['y'], .01) and near(x['h'], y['h'], .01)):
+                out.append(f'labelBoxes[{i}]: base {clip(x)} / head {clip(y)}'); break
+    st_a, st_b = a['stops'], b['stops']
+    if a['joinOrder'] or b['joinOrder']:
+        if sorted(map(tuple, st_a)) != sorted(map(tuple, st_b)):
+            out.append(f'tab stops (as a set, join order): {len(st_a)}/{len(st_b)}; only base {clip(sorted(set(map(tuple, st_a)) - set(map(tuple, st_b)))[:3])} / only head {clip(sorted(set(map(tuple, st_b)) - set(map(tuple, st_a)))[:3])}')
+    elif st_a != st_b:
+        i = next((i for i, (x, y) in enumerate(zip(st_a, st_b)) if x != y), min(len(st_a), len(st_b)))
+        out.append(f'tab stops at {i + 1} of {len(st_a)}/{len(st_b)}: base {clip(st_a[i] if i < len(st_a) else "(end)")} / head {clip(st_b[i] if i < len(st_b) else "(end)")}')
+    ra, rb = a['reach'], b['reach']
+    if SCOPE == 'g2c':  # disk items left out on both sides: points where either page reaches one
+        keep = [i for i in range(min(len(ra), len(rb))) if ra[i][2] != 'disk' and rb[i][2] != 'disk']
+        ra, rb = [ra[i] for i in keep] + ra[len(rb):], [rb[i] for i in keep] + rb[len(ra):]
+    if ra != rb:
+        diffs = [(x, y) for x, y in zip(ra, rb) if x != y]
+        out.append(f'pick() on the grid: {len(diffs) or "length"} points differ; first: base {clip(diffs[0][0]) if diffs else len(ra)} / head {clip(diffs[0][1]) if diffs else len(rb)}')
+    pa, pb = a['pointer'], b['pointer']
+    if pa and pb:
+        for k in ('cursor', 'pick', 'tooltip'):
+            if pa[k] != pb[k]: out.append(f'at the pointer, {k}: base {clip(pa[k])} / head {clip(pb[k])}')
+        # On a `tip` step each GL page's tooltip element shows the SVG page's tooltipOf (native tooltips are not read).
+        if tip and 'svg' in RENDERERS:
+            want = (pa if RENDERERS[0] == 'svg' else pb)['tooltip']
+            for side, rec, renderer in (('base', pa, RENDERERS[0]), ('head', pb, RENDERERS[1])):
+                if renderer == 'gl' and rec['shown'] != want:
+                    out.append(f'the {side} page\'s tooltip shows {clip(rec["shown"])}, the SVG page\'s tooltipOf gives {clip(want)}')
+    ta = {k: v for k, v in a['tooltips'].items() if k in b['tooltips']}
+    tb = {k: v for k, v in b['tooltips'].items() if k in a['tooltips']}
+    if ta != tb:
+        k = next(k for k in ta if ta[k] != tb.get(k))
+        out.append(f'tooltipOf({k}): base {clip(ta[k])} / head {clip(tb[k])}')
+    return out
 
 
 class Side:
     """One browser (Chromium) in a thread of its own, running what it is given on its page. The base and the head each
     have one, so that every action and probe runs on both pages at the same time."""
 
-    def __init__(self, label):
+    def __init__(self, label, args=None, renderer=None):
         self.label, self.jobs, self.errors = label, [], []
+        # GL mode: the renderer this side's page asks for (#renderer=), and its browser's flags.
+        self.args, self.renderer = list(args or LAUNCH_ARGS), renderer
         self.browser = self.ctx = self.page = self.failed = None
         self.lock, self.ready = threading.Condition(), threading.Event()
         self.thread = threading.Thread(target=self.loop, daemon=True)
@@ -571,7 +714,7 @@ class Side:
     def loop(self):
         try:
             with sync_playwright() as p:
-                self.browser = p.chromium.launch(args=LAUNCH_ARGS)
+                self.browser = p.chromium.launch(args=self.args, **({'executable_path': CHROME} if CHROME and self.renderer == 'gl' else {}))
                 self.ready.set()
                 while True:
                     with self.lock:
@@ -603,9 +746,11 @@ class Side:
         # files are not routed through Python.
         self.ctx.route(re.compile(r'^(?!' + re.escape(origin) + r'/)'), lambda route: route.abort())
         self.ctx.add_init_script(INFLIGHT)
+        if SCOPE == 'g2c' and self.renderer == 'svg':
+            self.ctx.add_init_script(NO_LINKS)
         self.page = self.ctx.new_page()
         self.page.on('pageerror', lambda e: self.errors.append(str(e)))
-        self.page.goto(origin + path)
+        self.page.goto(origin + path + (f'#renderer={self.renderer}' if self.renderer else ''))
         self.page.wait_for_function('window.TauExplorer && TauExplorer.graph && TauExplorer.lazy && (!TauExplorer.lazy.enabled || TauExplorer.lazy.complete())', timeout=180000)
         if self.page.evaluate(IDLE) == -1:
             raise Precondition('the page did not come to rest after loading')
@@ -630,6 +775,9 @@ class Proxy:
             for name in self.path: target = getattr(target, name)
             return target(*args, **kwargs)
         self.run.both(call)
+        # The checker's own last mouse position (GL mode's pointer record): every move, click and tap it makes.
+        if self.path in (('mouse', 'move'), ('mouse', 'click'), ('mouse', 'dblclick'), ('touchscreen', 'tap')):
+            self.run.mouse = [args[0], args[1]]
 
 
 class Run:
@@ -640,6 +788,7 @@ class Run:
     def __init__(self, base, head, still, past=False):
         self.base, self.head, self.still, self.past = base, head, still, past
         self.page, self.count, self.where = Proxy(self), 0, 'at the start'
+        self.mouse = None  # the last mouse position the sequence gave (GL mode)
         self.notes = []  # parts of a sequence the page did not offer, said in the output (see seq_phone)
         # Steps whose records are all equal, and (--past-structure) those where only the structure differs (STRUCTURE).
         self.equal, self.structure = 0, []
@@ -660,6 +809,18 @@ class Run:
         return a.get('value'), b.get('value')
 
     def ev(self, js, arg=None):
+        if RENDERERS and js in PROBES:
+            # GL mode: a probe reads the base page's DOM; the head's pick() must find there what the base's finds.
+            a = self.base.submit(lambda side: side.page.evaluate(js, arg))
+            if not a['done'].wait(600): raise CheckError('a browser did not answer within 600 s')
+            if 'error' in a: raise CheckError(f'base page: {type(a["error"]).__name__}: {str(a["error"])[:600]}')
+            answer, points = a.get('value'), points_of(a.get('value'))
+            if points:
+                x, y = self.both(lambda side: side.page.evaluate(PICKS_AT, points))
+                if x != y:
+                    i = next(i for i in range(len(x)) if x[i] != y[i])
+                    raise Differs([f'probe disagrees: at {points[i]} the base picks {x[i]}, the head {y[i]}'])
+            return answer
         a, b = self.both(lambda side: side.page.evaluate(js, arg))
         if a != b:
             raise Differs([f'a probe of the page gives different answers: base {clip(a)} / head {clip(b)}'] + self.details())
@@ -700,7 +861,7 @@ class Run:
         except (Differs, CheckError, Precondition) as e:
             return [f'(the pages could not be compared further: {e})']
 
-    def snap(self, name, wait=150, export=False):
+    def snap(self, name, wait=150, export=False, tip=False, pointer=True, focus_head=None):
         # Under reduced motion, wait until both pages are idle (IDLE); with motion, for the time given. Then at least
         # 150 ms more: the chart's focus timer (scheduleFocus, 90 ms after the camera or the pointer settles) sets
         # graph.lastFocus and the app's view. Recorded before it fires, the same build differs from itself between two
@@ -716,6 +877,8 @@ class Run:
                 raise Precondition('the page did not settle: a frame was still pending after 120 frames')
         self.where = f'at step {self.count + 1}, "{name}"'
         self.both(rest)
+        if RENDERERS:
+            return self.snap_neutral(name, tip, pointer, focus_head)
         a, b = self.both(lambda side: side.page.evaluate(DIGESTS, [HIT_GRID, export, self.past]))
         self.count += 1
         differs = [k for k in a['digests'] if a['digests'][k] != b['digests'][k]] + (['state'] if a['state'] != b['state'] else [])
@@ -738,6 +901,30 @@ class Run:
             self.equal += 1
         self.where = f'after step {self.count}, "{name}"'
 
+    def snap_neutral(self, name, tip, pointer, focus_head):
+        """GL mode's record of a step (NEUTRAL), after the SVG page's names are measured and the GL page's stops are at
+        rest (REST), compared with its tolerances (neutral_diff). pointer False: no pointer record at a step whose events
+        were dispatched by script (the checker's mouse is elsewhere). tip: the GL tooltip is read too (after a rest)."""
+        def record(side):
+            if not side.page.evaluate(REST):
+                raise Precondition('the page did not come to rest (names still due, or stops still pending)')
+            if side.page.evaluate(SETTLE) == -1:
+                raise Precondition('the page did not settle: a frame was still pending after 120 frames')
+            return side.page.evaluate(NEUTRAL, [HIT_GRID, self.mouse if pointer else None, tip, SCOPE])
+        a, b = self.both(record)
+        self.count += 1
+        problems = neutral_diff(a, b, tip, focus_head)
+        if VERBOSE:
+            st = a['state']
+            print(f'     {self.count:3d} {name}  [hovered {st["hoveredId"]}, selected {st["selectedId"]}, focus {st["focus"]}, stops {len(a["stops"])}]'
+                  + (f'  differs: {len(problems)}' if problems else ''), flush=True)
+        if problems:
+            raise Differs(problems)
+        need(a['drawn'] and b['drawn'], 'a page did not draw the chart')
+        self.equal += 1
+        self.last = (a, b)
+        self.where = f'after step {self.count}, "{name}"'
+
     def empty(self):
         return self.ev(EMPTY)
 
@@ -753,7 +940,10 @@ class Run:
         return picks
 
     def onto_link(self, o, tag, click=False):
-        """From the hovered object o onto one of its links, along it, then (optionally) click it and click it again."""
+        """From the hovered object o onto one of its links, along it, then (optionally) click it and click it again.
+        Not with --scope g2c (no links)."""
+        if SCOPE == 'g2c':
+            return None
         self.move(o['x'], o['y'])
         link = self.ev(LINK, [o['id'], [.3, .5, .4, .2, .6, .12, .7], 0])
         need(link, f'{tag}: {o["id"]} has no link the pointer can reach')
@@ -857,10 +1047,11 @@ def seq_focus(r):
     r.key('Shift+Tab', 'Shift+Tab')
     r.do(BLUR); r.snap('blur')
     r.move(picks[0]['x'], picks[0]['y']); r.snap(f'hover {picks[0]["id"]}')
-    r.do("id => { const h = [...document.querySelectorAll('#graph path.tau-link-hit')].find(h => h.getAttribute('data-source') === id || h.getAttribute('data-target') === id); if (h) h.focus(); }", picks[0]['id'])
-    r.snap('focus() on its first link')
-    r.key('Enter', 'Enter on the link (its card)')
-    r.key('Tab', 'Tab from the link')
+    if SCOPE != 'g2c':  # no links in G2c's scope
+        r.do("id => { const h = [...document.querySelectorAll('#graph path.tau-link-hit')].find(h => h.getAttribute('data-source') === id || h.getAttribute('data-target') === id); if (h) h.focus(); }", picks[0]['id'])
+        r.snap('focus() on its first link')
+        r.key('Enter', 'Enter on the link (its card)')
+        r.key('Tab', 'Tab from the link')
     # The pointer onto another roadmap while one has the focus.
     if len(picks) > 1: r.move(picks[1]['x'], picks[1]['y']); r.snap(f'pointer onto {picks[1]["id"]} while another has the focus')
     r.do(BLUR); r.snap('blur')
@@ -906,7 +1097,7 @@ def seq_camera(r):
     for _ in range(3): r.page.mouse.wheel(0, -120); r.settle(60)
     r.snap('wheel zoom in over a hovered roadmap', 400)
     r.hover_objects('constellation', 2, 'after the zoom', linked=True)
-    box = r.ev("() => { const b = TauExplorer.graph.svg.node().getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; }")
+    box = r.ev("() => { const b = TauExplorer.graph.chartBox(); return [b.left, b.top, b.width, b.height]; }")
     for i in range(80):
         t = i / 79; r.page.mouse.move(box[0] + box[2] * (.1 + .8 * t), box[1] + box[3] * (.3 + .4 * ((i % 10) / 9)))
     r.snap('a fast sweep (no waits between moves)', 500)
@@ -1021,7 +1212,7 @@ def disk_camera(r, selected):
     the zoom allows, where a landmark the pointer reaches at its centre is hovered."""
     at = r.ev(DISK_POINT, selected)
     need(at, f'the selected item {selected} is not drawn on the framed disk')
-    box = r.ev("() => { const b = TauExplorer.graph.svg.node().getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; }")
+    box = r.ev("() => { const b = TauExplorer.graph.chartBox(); return [b.left, b.top, b.width, b.height]; }")
     # Towards the edge the item is nearer, until it is 60 px past it: at most half the chart's width and 60 px. The drag
     # starts in the third of the chart away from that edge, and the drag back in the third on the other side, so both
     # stay in the chart whatever the item's place (on a chart at least 430 px wide).
@@ -1058,10 +1249,19 @@ def disk_camera(r, selected):
 def seq_same_frame(r):
     """A full render and a highlight paint requested in the same frame: a layer's progress set by hand (which
     recolours the map) and the pointer entering or leaving an area's name, in one task, in either order. The full
-    render must win."""
+    render must win. (GL mode: the GL page gets a mousemove on its canvas at the name's middle for an enter and at a
+    bare point for a leave, DESIGN-V2-G2C.md 9.1; the names are two that take the pointer at their middle.)"""
     r.off('loaded')
     stages = r.ev("""(rid) => { const u = TauExplorer.getUniverse(); return u.byId.get(rid).starIds.map(id => (""" + STAGE_OF + """)(id)).filter(Boolean).slice(0, 2); }""", r.ev(BIG_ROADMAP))
-    areas = r.ev("() => [...document.querySelectorAll('#graph g.tau-label-galaxy')].map(el => el.getAttribute('data-label-for')).slice(0, 2)")
+    places = {}
+    if RENDERERS:
+        names = r.ev(NAMES, 'galaxy')[:2]
+        areas = [n['id'] for n in names]
+        places = {n['id']: [n['x'], n['y']] for n in names}
+        places[''] = r.ev(BARE, [.03, .97])
+        need(places[''], 'no bare point')
+    else:
+        areas = r.ev("() => [...document.querySelectorAll('#graph g.tau-label-galaxy')].map(el => el.getAttribute('data-label-for')).slice(0, 2)")
     picks = r.ev(PICK, ['constellation', 1, True])
     need(len(stages) == 2, 'fewer than two layers with progress records'); need(len(areas) == 2, 'fewer than two area names')
     (sa, sb), (n1, n2) = stages, areas
@@ -1071,13 +1271,17 @@ def seq_same_frame(r):
     # A progress change takes every roadmap's element out and asks for a full render; an area's name stays. The
     # pointer entering and leaving it is dispatched from the page's script, since a real pointer move cannot be put in
     # the same frame as a script's call for certain.
-    pointer = "(area, type) => document.querySelector('#graph g.tau-label[data-label-for=\"' + CSS.escape(area) + '\"]').dispatchEvent(new MouseEvent(type))"
+    pointer = ("(area, type) => { const g = TauExplorer.graph, places = window.__eqPlaces || {};"
+               " if (g.canvas) { const p = type === 'mouseenter' ? places[area] : places['']; g.canvas.dispatchEvent(new MouseEvent('mousemove', { clientX: p[0], clientY: p[1], bubbles: true, cancelable: true })); return; }"
+               " document.querySelector('#graph g.tau-label[data-label-for=\"' + CSS.escape(area) + '\"]').dispatchEvent(new MouseEvent(type)); }")
+    if RENDERERS:
+        r.do("places => { window.__eqPlaces = places; }", places)
     r.do("([stage, area]) => { const pointer = " + pointer + "; TauExplorer.progress.setStage(stage, 'complete'); pointer(area, 'mouseenter'); }", [sa, n1])
-    r.snap(f'same frame: progress of {sa} set, then the pointer enters the name of {n1}', 700)
+    r.snap(f'same frame: progress of {sa} set, then the pointer enters the name of {n1}', 700, pointer=False)
     r.do("([stage, a, b]) => { const pointer = " + pointer + "; pointer(a, 'mouseleave'); pointer(b, 'mouseenter'); TauExplorer.progress.setStage(stage, 'in_progress'); }", [sb, n1, n2])
-    r.snap(f'same frame: the pointer from the name of {n1} to that of {n2}, then progress of {sb} set', 700)
+    r.snap(f'same frame: the pointer from the name of {n1} to that of {n2}, then progress of {sb} set', 700, pointer=False)
     r.do("([s1, s2, area]) => { const pointer = " + pointer + "; TauExplorer.progress.resetStage(s1); pointer(area, 'mouseleave'); TauExplorer.progress.resetStage(s2); }", [sa, sb, n2])
-    r.snap('same frame: both reset around the pointer leaving the name', 700)
+    r.snap('same frame: both reset around the pointer leaving the name', 700, pointer=False)
     r.off()
 
 
@@ -1105,6 +1309,9 @@ SEQUENCES = [
     ('phone', '/atlas/', PHONE, True, True, False, 4, seq_phone),
     ('tauceti', '/atlas/tauceti/', DESKTOP, False, False, False, 8, seq_tauceti),
 ]
+# --scope g2c (DESIGN-V2-G2C.md 9.1): the sequences run, with their least step counts once the link steps are left out.
+# Not run: disk and disk-active-items (G4), phone (its link taps are required; G3).
+G2C_LEAST = {'overview': 10, 'names': 13, 'stars': 4, 'focus': 9, 'selected': 9, 'tauceti': 3, 'camera': 8, 'coarse-focus-selected': 13, 'same-frame': 7}
 
 
 # ----- serving, running, reporting -------------------------------------------------------------------------------
@@ -1156,9 +1363,24 @@ def main():
                     'does not end its sequence; behaviour, with the chart as drawn, is still compared at every step (exit status 5 when only the structure differs)')
     ap.add_argument('--list', action='store_true', help='list the sequences and exit')
     ap.add_argument('--verbose', action='store_true', help='print every step as it is recorded')
+    ap.add_argument('--renderers', help='GL mode: BASE,HEAD renderers (svg or gl) on the one --site (DESIGN-V2-G2C.md 9.1); the base must be svg')
+    ap.add_argument('--site', type=Path, help='GL mode: the site both pages load')
+    ap.add_argument('--scope', choices=['g2c'], help='GL mode: leave out what the GL renderer does not draw yet (g2c: links, disk items)')
+    ap.add_argument('--gpu', action='store_true', help='GL mode: GL pages on the machine\'s GPU (else SwiftShader)')
+    ap.add_argument('--chrome', help='GL mode with --gpu: the browser to run GL pages in')
     args = ap.parse_args()
-    global VERBOSE
+    global VERBOSE, RENDERERS, SCOPE, CHROME
     VERBOSE = args.verbose
+    if args.renderers:
+        RENDERERS = tuple(args.renderers.split(','))
+        if len(RENDERERS) != 2 or not set(RENDERERS) <= {'svg', 'gl'} or RENDERERS[0] != 'svg':
+            ap.error('--renderers takes svg,svg or svg,gl')
+        if not args.site or args.base or args.head or args.past_structure:
+            ap.error('--renderers takes --site, not --base, --head or --past-structure')
+        args.base = args.head = args.site
+        SCOPE, CHROME = args.scope, args.chrome
+    elif args.scope or args.site or args.gpu:
+        ap.error('--scope, --site and --gpu go with --renderers')
     if args.list:
         for name, path, vp, coarse, still, quick, least, fn in SEQUENCES:
             print(f'{name:24s} {path:16s} {vp[0]}x{vp[1]}{" touch" if coarse else ""}{" reduced-motion" if still else ""}{" (quick)" if quick else ""}  {fn.__doc__.split(".")[0].strip()}')
@@ -1173,11 +1395,17 @@ def main():
     if unknown:
         ap.error(f'unknown sequence(s): {", ".join(sorted(unknown))}')
     chosen = [s for s in SEQUENCES if (s[0] in only if only else (s[5] or not args.quick))]
+    if SCOPE == 'g2c':
+        chosen = [s[:6] + (G2C_LEAST[s[0]],) + s[7:] for s in chosen if s[0] in G2C_LEAST]
 
     report, failed, structural, error, t0 = [], 0, 0, None, time.time()
     servers, sides = [serve(args.base), serve(args.head)], []
     try:
-        sides = [Side('base'), Side('head')]
+        if RENDERERS:
+            flags = lambda renderer: LAUNCH_ARGS + ((GL_GPU if args.gpu else GL_SOFTWARE) if renderer == 'gl' else [])
+            sides = [Side('base', flags(RENDERERS[0]), RENDERERS[0]), Side('head', flags(RENDERERS[1]), RENDERERS[1])]
+        else:
+            sides = [Side('base'), Side('head')]
         for name, path, viewport, coarse, still, quick, least, fn in chosen:
             t = time.time()
             try:
