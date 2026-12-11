@@ -1188,6 +1188,77 @@ def marks(browser):
         ctx_svg.close(); ctx_gl.close()
 
 
+# ----- names (step G2b, DESIGN-V2-G2B.md 7.1) --------------------------------------------------------------------------
+# Each row of GL's style table (name-styles.js) against the computed style of the same class combination in the SVG
+# graph's names (a scratch group in its name layer, active too where the row has an active colour), and the ring labels'
+# against theirs. Read from the SVG page; compared in Python, so that the control (a row changed) runs the same test.
+NAME_CLASSES = {'core': 'tau-label-core', 'field': 'tau-label-field', 'galaxyField': 'tau-label-galaxy is-field', 'galaxy': 'tau-label-galaxy',
+                'emptysector': 'tau-label-emptysector', 'disksector': 'tau-label-disksector', 'constellation': 'tau-label-constellation',
+                'star': 'tau-label-star', 'artefact': 'tau-label-artefact', 'mathlib': 'tau-label-mathlib', 'mathlibLandmark': 'tau-label-mathlib is-landmark',
+                'planet': 'tau-label-planet', 'card': 'tau-label-card', 'cardHead': 'tau-label-card', 'moon': 'tau-label-moon'}
+SVG_NAME_STYLES = """classes => { const g = TauExplorer.graph, layer = g.layers.label.node(), out = {}, NS = 'http://www.w3.org/2000/svg';
+  const read = (el, extra) => { const s = getComputedStyle(el); return { weight: s.fontWeight, italic: s.fontStyle, spacing: s.letterSpacing, upper: s.textTransform,
+    fill: s.fill, stroke: s.stroke, halo: s.strokeWidth, join: s.strokeLinejoin, order: s.paintOrder, family: s.fontFamily, size: s.fontSize, ...extra }; };
+  for (const [row, cls] of Object.entries(classes)) for (const active of [false, true]) {
+    const group = document.createElementNS(NS, 'g'); group.setAttribute('class', 'tau-label ' + cls + (active ? ' is-active' : ''));
+    const text = document.createElementNS(NS, 'text'); text.setAttribute('font-size', 11);
+    const head = document.createElementNS(NS, 'tspan'), body = document.createElementNS(NS, 'tspan'); head.textContent = 'a'; body.textContent = 'b';
+    text.append(head, body); group.append(text); layer.append(group);
+    out[row + (active ? ':active' : '')] = read(row === 'cardHead' ? head : row === 'card' ? body : text);
+    group.remove(); }
+  const ring = g.layers.field.node().querySelector('text.tau-ring-label');
+  out.ring = ring ? read(ring, { fillAttr: ring.getAttribute('fill'), opacity: ring.getAttribute('opacity'), dx: ring.getAttribute('dx'), dy: ring.getAttribute('dy') }) : null;
+  return out; }"""
+
+
+def rgb(hex_colour):
+    return 'rgb(%d, %d, %d)' % tuple(int(hex_colour[i:i + 2], 16) for i in (1, 3, 5))
+
+
+def name_style_differences(rows, family, svg_styles):
+    """Where GL's table (rows: TauGLNameStyles.ROWS) and the SVG's computed styles differ: [(row, what, gl, svg)]."""
+    norm = lambda f: f.replace('"', '').replace("'", '')
+    out = []
+    for row in rows:
+        name = row['name']
+        if name == 'ring':
+            s = svg_styles['ring']
+            if s is None:
+                out.append((name, 'present', 'yes', 'no ring label')); continue
+            want = {'weight': str(row['weight']), 'italic': 'normal', 'fill': rgb(row['fill']), 'opacity': row['opacity'], 'family': norm(family), 'dx': '.4em', 'dy': '-.35em'}
+            got = {'weight': s['weight'], 'italic': s['italic'], 'fill': s['fill'], 'opacity': float(s['opacity']), 'family': norm(s['family']), 'dx': s['dx'], 'dy': s['dy']}
+        else:
+            s = svg_styles[name]
+            want = {'weight': str(row['weight']), 'italic': 'italic' if row['italic'] else 'normal', 'spacing': '%gpx' % row['spacing'] if row['spacing'] else 'normal',
+                    'upper': 'uppercase' if row['upper'] else 'none', 'fill': rgb(row['fill']), 'halo': '%gpx' % row['halo'], 'stroke': rgb('#0b1016'),
+                    'join': 'round', 'order': 'stroke fill', 'family': norm(family)}
+            got = {key: (norm(s[key]) if key == 'family' else s[key]) for key in want}
+            if row.get('size'):
+                want['size'], got['size'] = '%gpx' % row['size'], s['size']
+            active = svg_styles[name + ':active']['fill']
+            want['active fill'], got['active fill'] = rgb(row['active']) if row['active'] else s['fill'], active
+        out += [(name, key, want[key], got[key]) for key in want if want[key] != got[key]]
+    return out
+
+
+def name_styles(svg, gl):
+    styles = svg.evaluate(SVG_NAME_STYLES, NAME_CLASSES)
+    table = gl.evaluate("() => ({ rows: TauGLNameStyles.ROWS, family: TauGLNameStyles.FAMILY })")
+    numbers['names: SVG computed styles'] = styles
+    differ = name_style_differences(table['rows'], table['family'], styles)
+    record('Names: GL\'s style table is the SVG\'s computed style for every kind and flag, active included (%d rows)' % len(table['rows']), not differ, differ)
+    # Control: a row's weight changed (field 600 -> 500) must be caught.
+    changed = [dict(row, weight=500) if row['name'] == 'field' else row for row in table['rows']]
+    record('Names: control, the field row\'s weight 600 -> 500 fails the style comparison', bool(name_style_differences(changed, table['family'], styles)))
+
+
+def names(browser):
+    (ctx_svg, svg), (ctx_gl, gl) = marks_page(browser, {'width': 1440, 'height': 900})
+    record('Names: the GL page draws with GL', drawing(gl) == 'gl', gl.evaluate("() => TauExplorer.renderer"))
+    name_styles(svg, gl)
+    ctx_svg.close(); ctx_gl.close()
+
+
 # ----- export and print through the SVG renderer (D11) ----------------------------------------------------------------------
 # The same state on both pages: a roadmap with landed pull requests opened (selected, framed), references shown, the disk
 # peeking. GL's file must be the SVG renderer's but for the gradients' ids (tau-graph-N, each SVG graph's own number).
@@ -1803,7 +1874,7 @@ with sync_playwright() as p:
     probe.close()
     numbers['context'] = info
     record('A WebGL2 context is available', bool(info), info)
-    for part, run in (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors)):
+    for part, run in (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks), ('names', names), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors)):
         if only in (None, part):
             profile_mark(part)
             run(browser)

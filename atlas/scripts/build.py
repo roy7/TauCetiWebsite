@@ -401,6 +401,7 @@ def build(output: Path, blueprints: Path | None = None, variant: str | None = No
         "GL_ROADMAP": "src/gl/program-roadmap.js",
         "GL_STAR": "src/gl/program-star.js",
         "GL_ARTEFACT": "src/gl/program-artefact.js",
+        "GL_NAME_STYLES": "src/gl/name-styles.js",
         "GL_GRAPH": "src/gl/graph-gl.js",
         "CAMERA": "src/camera.js",
         "PROGRESS": "src/progress.js",
