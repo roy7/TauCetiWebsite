@@ -1722,16 +1722,22 @@ def name_shots(svg, gl, svg_hide, gl_mode, svg_extra=None):
 def ink_metrics(da, db, boxes, ratio):
     """The metrics of 7.2 for own parts da (SVG) and db (GL); boxes: the names' boxes in CSS px (x, y, w, h)."""
     own = np.abs(da).max(axis=2) > 2
-    light_svg, light_gl = float(np.abs(da).sum()) / 3, float(np.abs(db).sum()) / 3
+    # Light and dark over the names' boxes (2 px round each): elsewhere the pictures differ by a level here and there
+    # (compositing), which summed over the whole chart outweighed two ring labels (light .76 with a mean of .4).
+    H, W = own.shape
+    near = np.zeros((H, W), bool)
+    for x, y, w, h in boxes:
+        near[max(0, int((y - 2) * ratio)):min(H, int(np.ceil((y + h + 2) * ratio))), max(0, int((x - 2) * ratio)):min(W, int(np.ceil((x + w + 2) * ratio)))] = True
+    light_svg, light_gl = float(np.abs(da[near]).sum()) / 3, float(np.abs(db[near]).sum()) / 3
     mean = float(np.abs(da - db)[own].mean()) if own.any() else 0.
     gray = lambda d: np.abs(d).astype(float).mean(axis=2)
+
     def gradient(g):
         gy, gx = np.gradient(g)
         return np.hypot(gx, gy)
     ga, gb = gray(da), gray(db)
     sharp_svg, sharp_gl = float(gradient(ga)[own].mean()) if own.any() else 0., float(gradient(gb)[own].mean()) if own.any() else 0.
     offsets = []
-    H, W = ga.shape
     for x, y, w, h in boxes:
         x0, y0 = max(0, int((x - 2) * ratio)), max(0, int((y - 2) * ratio))
         x1, y1 = min(W, int(np.ceil((x + w + 2) * ratio))), min(H, int(np.ceil((y + h + 2) * ratio)))
@@ -1742,7 +1748,7 @@ def ink_metrics(da, db, boxes, ratio):
         ca = np.array([(xx * pa).sum(), (yy * pa).sum()]) / pa.sum()
         cb = np.array([(xx * pb).sum(), (yy * pb).sum()]) / pb.sum()
         offsets.append(float(np.hypot(*(cb - ca))))
-    dark_svg, dark_gl = float(np.clip(-da, 0, None).sum()) / 3, float(np.clip(-db, 0, None).sum()) / 3
+    dark_svg, dark_gl = float(np.clip(-da[near], 0, None).sum()) / 3, float(np.clip(-db[near], 0, None).sum()) / 3
     return {'mean': round(mean, 3), 'light svg': round(light_svg, 1), 'light gl': round(light_gl, 1), 'light': round(light_gl / light_svg, 4) if light_svg else None,
             'dark': round(dark_gl / dark_svg, 4) if dark_svg else None,
             'sharpness': round(sharp_gl / sharp_svg, 4) if sharp_svg else None, 'offset median': round(float(np.median(offsets)), 3) if offsets else None,
