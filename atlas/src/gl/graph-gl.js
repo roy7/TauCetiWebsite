@@ -473,23 +473,35 @@
       // The rows rasterised in their own colour (1.2: name-styles.js inColour; checks: testInColour, a list of row names).
       const inColour = this.testInColour || TauGLNameStyles.IN_COLOUR;
       if (this.inColourOf !== inColour || this.inColourAtlas !== atlas) { this.inColourOf = inColour; this.inColourAtlas = atlas; atlas.setInColour(new Set(inColour)); }
-      const rings = this.ringEntries(frame);
+      // The ring labels' lines again only when the camera or what they are drawn with changed.
+      const t = this.transform, ringKey = [this.universe.guides, t.x, t.y, t.k, this.width, this.height, this.testNames, atlas, atlas.faces];
+      const ringsAgain = !this.ringKey || ringKey.some((v, i) => v !== this.ringKey[i]);
+      if (ringsAgain) this.ringKey = ringKey;
+      const rings = ringsAgain ? this.ringEntries(frame) : this.ringList;
       if (atlas.setScale(this.atlasScale(frame))) this.atlasGeneration++;
       const started = performance.now(), measured = this.measure.ms;
       const solved = this.solveNames();
       const entries = this.nameEntries || (this.nameEntries = []);
       // The lines' raster faces are the atlas's ids: taken again for a new atlas (context restored) or new faces.
-      if (solved || this.entriesOf !== atlas || this.entriesFaces !== atlas.faces) { this.lineEntries(entries); this.entriesOf = atlas; this.entriesFaces = atlas.faces; }
+      const looks = this.testNameLooks, haloLook = looks && looks.halo;
+      if (solved || this.entriesOf !== atlas || this.entriesFaces !== atlas.faces || this.entriesHalo !== haloLook) { this.lineEntries(entries); this.entriesOf = atlas; this.entriesFaces = atlas.faces; this.entriesHalo = haloLook; }
       const want = this.nameWant || (this.nameWant = []);
       want.length = 0;
       rings.forEach(e => want.push(e.rface, e.line));
       entries.forEach(e => want.push(e.rface, e.line));
       const raster = atlas.stats.rasterMs, upload = atlas.stats.uploadMs, rastered = atlas.stats.rastered;
       const cells = atlas.frame(want, this.nameCells || (this.nameCells = []));
-      programs.names.fill('rings', this.nameQuads(frame, rings, cells, 0, this.ringQuads || (this.ringQuads = [])));
-      // The names' quads again when the solve, the atlas's scale or its cells' places changed (quadsKey, 3.5).
-      const quadsKey = [this.solveVersion, atlas.scale, atlas.alloc.generation, this.atlasGeneration, this.canvasBox && this.canvasBox.x, this.canvasBox && this.canvasBox.y, frame.px[0], frame.px[1], this.testNameLooks && this.testNameLooks.shift];
-      if (!this.quadsKey || quadsKey.some((v, i) => v !== this.quadsKey[i])) {
+      // The quads again when the lines, the atlas's scale or its cells' places changed (quadsKey, 3.5); a line dropped by
+      // the atlas (dropped counts) is tried again the next frame.
+      const shared = [atlas.scale, atlas.alloc.generation, this.atlasGeneration, atlas.alloc.dropped, this.canvasBox && this.canvasBox.x, this.canvasBox && this.canvasBox.y, frame.px[0], frame.px[1], looks && looks.shift];
+      const same = (key, old) => !!old && key.length === old.length && key.every((v, i) => v === old[i]);
+      const ringQuadsKey = [ringKey, ...shared];
+      if (ringsAgain || !same(ringQuadsKey.slice(1), this.ringQuadsKey && this.ringQuadsKey.slice(1))) {
+        this.ringQuadsKey = ringQuadsKey;
+        programs.names.fill('rings', this.nameQuads(frame, rings, cells, 0, this.ringQuads || (this.ringQuads = [])));
+      }
+      const quadsKey = [this.solveVersion, entries.length, haloLook, ...shared];
+      if (!same(quadsKey, this.quadsKey)) {
         this.quadsKey = quadsKey;
         programs.names.fill('names', this.nameQuads(frame, entries, cells, rings.length, this.nameQuadList || (this.nameQuadList = [])));
       }
@@ -517,12 +529,15 @@
       if (this.holding) this.heldUsed = true;
       this.nameMemory = out.memory; this.solveKey[12] = out.memory;
       this.solveVersion = (this.solveVersion || 0) + 1;
-      this.nameHits = this.hitsOf(st, out);
       return true;
     }
     // For G2c's picking (5): each name shown, in drawing order, its hit box in the box's px (graph.js's tau-label-hit: at
     // the name's point, w × h, from -h + 3 above it or -font below), node id, kind, and whether it takes the pointer (an
     // area's or a field's name that is not a fallback).
+    get nameHits() {
+      if (this.hitsVersion !== this.solveVersion) { this.hitsVersion = this.solveVersion; this.hitsList = this.nameState && this.namePlacement ? this.hitsOf(this.nameState, this.namePlacement) : []; }
+      return this.hitsList;
+    }
     hitsOf(st, p) {
       const out = [], t = this.transform, fit = this.boxFit();
       p.order.forEach(i => {
@@ -536,16 +551,20 @@
     // Each line of each name shown, in placement order (the drawing order): its raster face, line, pen in chart px, anchor
     // share, baseline offset (2.5: line i of n at -(n-1-i)(font+3) above, i(font+3) below) and colours.
     lineEntries(out) {
-      out.length = 0;
+      let n0 = 0;
+      const put = () => { const o = out[n0] || (out[n0] = {}); n0++; return o; };
       const st = this.nameState, p = this.namePlacement, t = this.transform, S = TauGLNameStyles, atlas = this.textAtlas, looks = this.testNameLooks;
-      if (!st || !p) return out;
+      if (!st || !p) { out.length = 0; return out; }
       p.order.forEach(i => {
         if (!p.shown[i]) return;
         const r = st.records[i], row = S.ROWS[r.row], n = r.lines.length, fill = r.active && row.active ? row.active : row.fill;
         const x = p.x[i] * t.k + t.x, y = p.y[i] * t.k + t.y, a = p.anchor[i] / 2, above = !!p.above[i];
         const rface = atlas.rfaceOf(r.face, fill), rgba = premultiplied(fill, row.opacity === undefined ? 1 : row.opacity), halo = row.halo && !(looks && looks.halo === 0) ? HALO_RGBA : NO_HALO;
-        for (let l = 0; l < n; l++) out.push({ rface, line: r.lines[l], face: r.face, x, y, a, dy: above ? -(n - 1 - l) * (r.font + 3) : l * (r.font + 3), fill: rgba, halo });
+        for (let l = 0; l < n; l++) {
+          const e = put(); e.rface = rface; e.line = r.lines[l]; e.face = r.face; e.x = x; e.y = y; e.a = a; e.dy = above ? -(n - 1 - l) * (r.font + 3) : l * (r.font + 3); e.fill = rgba; e.halo = halo;
+        }
       });
+      out.length = n0;
       return out;
     }
     // Whether the names shown are those of the present state (debugState, labelBoxes read them then; else a frame is
@@ -590,7 +609,7 @@
     // heading 'u'), for its candidates in placement order (3.3): an SVG graph handed these places the same names as this
     // renderer at once (the hidden twin of export and print, the fallback's, app.js).
     nameWidths() {
-      if (!this.namesFresh() && this.universe && !this.destroyed) this.render();
+      if (!this.namesFresh() && this.universe && !this.destroyed && !this.lost) this.render();
       const st = this.nameState, p = this.namePlacement, m = this.measure, out = [];
       if (!st || !p || !this.solveKey) return out;
       p.order.forEach(i => { const r = st.records[i]; r.lines.forEach((line, l) => out.push([r.font + (r.kind === 'card' && l === 0 ? 'u' : 'n') + '|' + m.texts[line], m.rawWidth(r.face, line)])); });
@@ -637,14 +656,16 @@
     nameQuads(frame, entries, cells, from, out) {
       const fit = this.boxFit(), box = this.canvasBox || { x: 0, y: 0 }, px = frame.px, sx = px[0] * fit.fit, sy = px[1] * fit.fit;
       const slide = this.testNameLooks && this.testNameLooks.shift || 0;
-      out.length = 0;
+      let n = 0;
       entries.forEach((e, i) => {
         const cell = cells[from + i];
         if (!cell) return;
         const LX = Math.round((fit.x + e.x * fit.fit - box.x) * px[0]), LY = Math.round((fit.y + e.y * fit.fit - box.y) * px[1]);
         const x = LX - Math.round(e.a * this.measure.rawWidth(e.face, e.line) * sx) + slide, y = LY + Math.round(e.dy * sy);
-        out.push({ page: cell.page, x: x - cell.raster.penX, y: y - cell.raster.penY, w: cell.w, h: cell.h, u: cell.x, v: cell.y, fill: e.fill, halo: e.halo });
+        const q = out[n] || (out[n] = {}); n++;
+        q.page = cell.page; q.x = x - cell.raster.penX; q.y = y - cell.raster.penY; q.w = cell.w; q.h = cell.h; q.u = cell.x; q.v = cell.y; q.fill = e.fill; q.halo = e.halo;
       });
+      out.length = n;
       return out;
     }
 

@@ -37,7 +37,7 @@ CAPTURE = """() => { const g = TauExplorer.graph, original = g.renderLabels, cop
   return { ...got, widths: w, width: g.width, height: g.height, transform: { x: t.x, y: t.y, k: t.k }, T: g.thresholds(), active: g.activeId(), overlays: g.overlayBoxes(),
     rect: g.cullRect(), framed: (u.fields || []).map(f => g.framingScale(f)),
     visible: { galaxies: v.galaxies.map(x => x.id), constellations: v.constellations.map(x => [x.id, !!x.resolved]), stars: v.stars.map(x => x.id) },
-    flags: { labelVisible: (u.fields || []).map(f => !!f.labelVisible), headingVisible: u.galaxies.map(x => !!x.headingVisible), nameVisible: u.constellations.map(x => !!x.nameVisible), starNameVisible: u.stars.map(x => !!x.nameVisible) },
+    flags: { labelVisible: (u.fields || []).map(f => !!f.labelVisible), headingVisible: u.galaxies.map(x => !!x.headingVisible), nameVisible: u.constellations.map(x => !!x.nameVisible), starNameVisible: [], starNamed: u.stars.filter(x => x.nameVisible).map(x => x.id) },
     memory: g.fallbackSpots ? { k: g.fallbackSpots.k, width: g.fallbackSpots.width, height: g.fallbackSpots.height, spots: [...g.fallbackSpots.spots] } : null }; }"""
 CAMERAS = """() => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), W = g.width, H = g.height, o = g.overviewTransform();
   const cam = t => ({ x: t.x, y: t.y, k: t.k, width: W, height: H });
@@ -46,7 +46,10 @@ CAMERAS = """() => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(),
   const member = u.galaxies.filter(x => x.fieldId).sort((a, b) => b.count - a.count || (a.id < b.id ? -1 : 1))[0];
   const roadmap = u.constellations.filter(c => !c.unmapped).sort((a, b) => b.starIds.length - a.starIds.length || (a.id < b.id ? -1 : 1))[0];
   const core = u.core, k = o.k * 2.5;
-  return { overview: cam(o), sector: frame(sectors[0].id, 44), area: frame(member.id, 44), roadmap: frame(roadmap.id, 36), roadmapId: roadmap.id, memberId: member.id,
+  // The roadmap with most papers, close enough that they are named (r·k at 1.25 times graph.js's artefactName).
+  const papers = u.constellations.filter(c => !c.unmapped && (c.artefactIds || []).length).sort((a, b) => b.artefactIds.length - a.artefactIds.length || (a.id < b.id ? -1 : 1))[0];
+  const pk = papers ? 1.25 * g.thresholds().artefactName / papers.r : 1;
+  return { papers: papers ? { x: W / 2 - papers.x * pk, y: H / 2 - papers.y * pk, k: pk, width: W, height: H } : null, overview: cam(o), sector: frame(sectors[0].id, 44), area: frame(member.id, 44), roadmap: frame(roadmap.id, 36), roadmapId: roadmap.id, memberId: member.id,
     edges: { x: W / 2 - core.x * k, y: H / 2 - core.y * k, k, width: W, height: H } }; }"""
 UNIVERSE = """keep => { const u = TauExplorer.getUniverse(), wanted = new Set(keep), pick = (o, keys) => { const out = {}; keys.forEach(key => { if (o[key] !== undefined) out[key] = o[key]; }); return out; };
   const stars = [], artefacts = [];
@@ -84,8 +87,10 @@ with sync_playwright() as p:
     cameras, resolved = [], set()
     page = open_page(browser, 1440, 900)
     cams = page.evaluate(CAMERAS)
-    for name in ('overview', 'edges', 'sector', 'area', 'roadmap'):
-        cameras.append({'name': name, **at(page, cams[name])})
+    # papers: none when the data homes no paper on a roadmap (so far: neither renderer names one).
+    for name in ('overview', 'edges', 'sector', 'area', 'roadmap', 'papers'):
+        if cams[name]:
+            cameras.append({'name': name, **at(page, cams[name])})
     cameras.append({'name': 'roadmap selected', **at(page, cams['area'], cams['roadmapId'])})
     cameras.append({'name': 'area selected', **at(page, cams['overview'], cams['memberId'])})
     page.evaluate("() => TauExplorer.graph.select(null)")
@@ -118,9 +123,11 @@ with sync_playwright() as p:
     universe = page.evaluate(UNIVERSE, sorted(resolved))
     page.close()
     browser.close()
-# Kept small: the visible lists were for choosing the universe's parts; the flags as 0/1, the layers' left out.
+# Kept small: the visible lists were for choosing the universe's parts; the flags as 0/1, the layers' as the ids of
+# those named.
 for c in cameras + (drag['frames'] if drag else []):
     c.pop('visible', None)
+    c['starNamed'] = c['flags'].pop('starNamed')
     c['flags'] = {key: [int(v) for v in values] for key, values in c['flags'].items() if key != 'starNameVisible'}
 out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text(json.dumps({'source': 'record_gl_names_fixture.py: the SVG renderer\'s names at each camera, fully measured', 'universe': universe,

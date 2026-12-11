@@ -318,7 +318,8 @@
     const onScreen = box => box[0] >= 2 && box[0] + box[2] <= W - 2 && box[1] >= 2 && box[1] + box[3] <= H - 2;
     // A spot: (record, j) for its j-th spot (0 its own; screen spots of a follower: j < 0, -1 to -6). Its box on screen
     // and the point the name is drawn from there (at: [box x, y, w, h, sx, sy, anchor, shift]).
-    const follow = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    const follow = out.follow || (out.follow = new Float64Array(12));
+    const setBox = (i, x, y, w, h) => { const b = out.box, q = i * 4; b[q] = x; b[q + 1] = y; b[q + 2] = w; b[q + 3] = h; };
     const spotBox = (label, i, j, w, h, at) => {
       const font = label.font;
       let anchor, sx, sy, above;
@@ -333,18 +334,18 @@
       return at;
     };
     const show = (i, label, j, at) => {
-      out.shown[i] = 1; out.boxed[i] = 1; out.box.set(at.subarray ? at.subarray(0, 4) : at.slice(0, 4), i * 4);
+      out.shown[i] = 1; out.boxed[i] = 1; setBox(i, at[0], at[1], at[2], at[3]);
       const o = (label.spot + Math.max(0, j)) * 5;
       out.x[i] = j < 0 || at[7] ? (at[4] - tx) / k : spots[o]; out.y[i] = j < 0 ? (at[5] - ty) / k : spots[o + 1];
       out.above[i] = at[8]; out.anchor[i] = at[6];
       placed.push(at[0], at[1], at[2], at[3]);
     };
-    const firstBox = (i, at) => { if (!out.boxed[i]) { out.boxed[i] = 1; out.box[i * 4] = at[0]; out.box[i * 4 + 1] = at[1]; out.box[i * 4 + 2] = at[2]; out.box[i * 4 + 3] = at[3]; } };
+    const firstBox = (i, at) => { if (!out.boxed[i]) { out.boxed[i] = 1; setBox(i, at[0], at[1], at[2], at[3]); } };
     // The fallback names of the frames before, only while the reader drags the map.
     out.heldUsed = !!inputs.holding;
     const last = inputs.holding && memory && memory.k === k && memory.width === W && memory.height === H ? memory.spots : null;
     const missed = out.missed, searching = out.searching;
-    const at = new Float64Array(9), alt = new Float64Array(9);
+    const at = out.at || (out.at = new Float64Array(9)), alt = out.alt || (out.alt = new Float64Array(9));
     // The spots of a candidate in the order tried: its own, then its alternatives (last first, with reversed).
     const spotIndex = (label, m) => m === 0 || !inputs.reversed ? m : label.spots - m;
     const placeNames = () => order.forEach(i => {
@@ -354,13 +355,14 @@
       out.w[i] = w; out.h[i] = h; out.shown[i] = 0; out.fallback[i] = 0; out.boxed[i] = 0;
       // A name held during a drag is placed after every other name, so that it never takes another's place.
       const held = last && label.sector ? last.get(label.id) : undefined;
-      if (held) { missed.push(i, 1); out.boxed[i] = 1; out.box.set([label.x * k + tx - w / 2, label.y * k + ty - h + 3, w, h], i * 4); return; }
+      if (held) { missed.push(i, 1); out.boxed[i] = 1; setBox(i, label.x * k + tx - w / 2, label.y * k + ty - h + 3, w, h); return; }
       let count = label.spots, screen = false;
       if (label.follows >= 0) {
         // A follower hangs under the label it follows, flush with its left or right edge, and disappears with it.
-        if (!out.shown[label.follows]) { out.boxed[i] = 1; out.box.fill(0, i * 4, i * 4 + 4); return; }
+        if (!out.shown[label.follows]) { out.boxed[i] = 1; setBox(i, 0, 0, 0, 0); return; }
         const b = out.box, q = label.follows * 4, bx = b[q], by = b[q + 1], bw = b[q + 2], bh = b[q + 3];
-        [bx, by + bh + 2, bx + bw - w, by + bh + 2, bx + bw + 6, by, bx - w - 6, by, bx, by - h - 2, bx + bw - w, by - h - 2].forEach((v, f) => { follow[f] = v; });
+        follow[0] = bx; follow[1] = by + bh + 2; follow[2] = bx + bw - w; follow[3] = by + bh + 2; follow[4] = bx + bw + 6; follow[5] = by;
+        follow[6] = bx - w - 6; follow[7] = by; follow[8] = bx; follow[9] = by - h - 2; follow[10] = bx + bw - w; follow[11] = by - h - 2;
         count = 6; screen = true;
       }
       for (let m = 0; m < count; m++) {
@@ -371,7 +373,7 @@
         break;
       }
       if (!out.shown[i] && label.sector) missed.push(i, 0);
-      if (!out.boxed[i]) { out.boxed[i] = 1; out.box.set([label.x * k + tx - w / 2, label.y * k + ty - h + 3, w, h], i * 4); }
+      if (!out.boxed[i]) { out.boxed[i] = 1; setBox(i, label.x * k + tx - w / 2, label.y * k + ty - h + 3, w, h); }
     });
     // A sector's name that found no free spot lies over roadmap points rather than vanish: at the spot in view under the
     // fewest points, the first such in its order, still clear of every other name, of the other sectors, of Mathlib and of

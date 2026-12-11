@@ -273,7 +273,7 @@ function fallBack(reason){
  if(!window.TauGraphGL||!(graph instanceof TauGraphGL))return;
  const old=graph;
  if(reason!=='context lost'&&old.gesturing()){old.zoom.on('end.swap',()=>{old.zoom.on('end.swap',null);setTimeout(()=>{if(graph===old)fallBack(reason);});});return;}
- const state=old.captureState(),focus=old.lastFocus,progressValues=old.progressValues,widths=old.nameWidths&&!old.lost?old.nameWidths():null;
+ const state=old.captureState(),focus=old.lastFocus,progressValues=old.progressValues,widths=(()=>{try{return old.nameWidths&&!old.lost?old.nameWidths():null;}catch(e){return null;}})();
  rendererNote=reason;old.destroy();
  graph=new TauGraph($('graph'),graphOptions);graph.lastFocus=focus;
  // The GL renderer's widths of its names (DESIGN-V2-G2B.md 3.3): the SVG renderer then places the names it showed.

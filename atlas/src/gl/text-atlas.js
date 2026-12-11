@@ -21,6 +21,7 @@
       this.width = options.width || 2048; this.height = options.height || 2048; this.maxPages = options.maxPages || 2;
       this.pages = []; this.cells = new Map(); this.frame = 0; this.fresh = [];
       this.evicted = 0; this.pageResets = 0; this.dropped = 0; this.generation = 0;
+      this.texels = 0;  // the live cells' w × h summed, kept as cells come and go
     }
     // A new frame: its stamp, and an empty list of the cells it must rasterise.
     begin() { this.frame++; this.fresh.length = 0; return this.frame; }
@@ -37,7 +38,7 @@
       if (!(w <= this.width && h <= this.height)) { this.dropped++; return null; }
       const cell = { key, page: -1, x: 0, y: 0, w, h, stamp: this.frame, shelf: null, freshAt: 0 };
       if (!this.place(cell)) { this.dropped++; return null; }
-      this.cells.set(key, cell);
+      this.cells.set(key, cell); this.texels += w * h;
       return cell;
     }
     // Rules 1-3 of 2.3 on each page in turn; then a new page, while every shelf of the pages there are is this frame's.
@@ -67,7 +68,7 @@
         if (shelf.h >= cls && (!oldest || shelf.stamp < oldest.stamp)) oldest = shelf;
       }
       if (oldest) {
-        oldest.cells.forEach(old => { this.cells.delete(old.key); old.page = -1; this.evicted++; });
+        oldest.cells.forEach(old => { this.forget(old); this.evicted++; });
         oldest.cells = []; oldest.x = 0; oldest.cls = cls;
         return this.put(p, oldest, cell);
       }
@@ -75,13 +76,19 @@
       // drawn into their new places), on it by rule 1 where they fit, else as any new cell; then this cell, the same way.
       if (!stale) return false;
       const kept = [];
-      page.shelves.forEach(shelf => shelf.cells.forEach(old => { if (old.stamp === this.frame) kept.push(old); else { this.cells.delete(old.key); old.page = -1; this.evicted++; } }));
+      page.shelves.forEach(shelf => shelf.cells.forEach(old => { if (old.stamp === this.frame) kept.push(old); else { this.forget(old); this.evicted++; } }));
       page.shelves = []; page.bottom = 0;
       this.pageResets++; this.generation++;
       const again = old => this.placeOn(p, old, Math.ceil(old.h / CLASS) * CLASS, true) || this.place(old);
-      kept.forEach(old => { if (!again(old)) { this.cells.delete(old.key); this.dropped++; old.page = -1; } });
+      // A cell of this frame that finds no place again is dropped, and taken out of fresh (it may be listed there).
+      kept.forEach(old => {
+        if (again(old)) return;
+        this.forget(old); this.dropped++;
+        if (old.freshAt === this.frame) { const i = this.fresh.indexOf(old); if (i >= 0) this.fresh.splice(i, 1); old.freshAt = 0; }
+      });
       return again(cell);
     }
+    forget(cell) { if (this.cells.delete(cell.key)) this.texels -= cell.w * cell.h; cell.page = -1; }
     put(p, shelf, cell) {
       cell.page = p; cell.x = shelf.x; cell.y = shelf.y; cell.shelf = shelf; cell.stamp = this.frame;
       shelf.x += cell.w; shelf.stamp = this.frame; shelf.cells.push(cell);
@@ -90,7 +97,7 @@
     }
     // Every cell dropped, the pages kept (a new atlas scale, fonts loaded, a context made again).
     reset() {
-      this.cells.forEach(cell => { cell.page = -1; }); this.cells.clear(); this.pages.forEach(page => { page.shelves = []; page.bottom = 0; }); this.fresh.length = 0;
+      this.cells.forEach(cell => { cell.page = -1; }); this.cells.clear(); this.texels = 0; this.pages.forEach(page => { page.shelves = []; page.bottom = 0; }); this.fresh.length = 0;
       this.generation++;
     }
     // Texel rows the cells of this frame take (their shelves), the most over the pages.
@@ -182,6 +189,7 @@
     // The fresh cells of this frame drawn (fill, then halo) side by side on the scratch canvas, read back, interleaved
     // into RG and sent to their places.
     function raster(cells) {
+      if (cells.some(cell => cell.page < 0)) cells = cells.filter(cell => cell.page >= 0);  // a guard: never textures[-1]
       if (!cells.length) return;
       const started = performance.now(), across = 4096;
       let x = 0, y = 0, rowH = 0, maxW = 0;
@@ -204,7 +212,7 @@
       const fill = pass(false), halo = pass(true);
       stats.rasterMs += performance.now() - started;
       const sent = performance.now();
-      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.activeTexture(gl.TEXTURE0);
       cells.forEach((cell, i) => {
         const [ox, oy] = at[i], bytes = new Uint8Array(cell.w * cell.h * 2);
         for (let row = 0; row < cell.h; row++) for (let col = 0, o = ((oy + row) * W + ox) * 4 + 3, b = row * cell.w * 2; col < cell.w; col++, o += 4, b += 2) { bytes[b] = fill[o]; bytes[b + 1] = halo[o]; }
@@ -250,7 +258,7 @@
         // cells themselves when the quads are built, after this.
         for (let i = 0; i < out.length; i++) if (out[i] && out[i].page < 0) out[i] = null;
         raster(alloc.fresh);
-        stats.cells = alloc.cells.size; stats.texels = 0; alloc.cells.forEach(c => { stats.texels += c.w * c.h; });
+        stats.cells = alloc.cells.size; stats.texels = alloc.texels;
         return out;
       },
       reset() { alloc.reset(); },

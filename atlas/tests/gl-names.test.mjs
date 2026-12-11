@@ -106,10 +106,29 @@ if (fixture) {
         lists.areas.forEach(g => assert.equal(!!st.headingVisible[g], !!f.headingVisible[g], 'headingVisible ' + fixture.universe.galaxies[g].id));
         const roadmapAt = new Map(fixture.universe.constellations.map((c, i) => [c.id, i]));
         lists.roadmaps.forEach(c => assert.equal(!!st.nameVisible[c], !!f.nameVisible[roadmapAt.get(w.marks.roadmaps[c].id)], 'nameVisible ' + w.marks.roadmaps[c].id));
+        // The layers named this frame (the SVG's nameVisible on its stars, recorded as the ids of those named).
+        const named = new Set(camera.starNamed);
+        lists.stars.forEach(s => assert.equal(!!st.starNameVisible[s], named.has(w.marks.stars[s].id), 'starNameVisible ' + w.marks.stars[s].id));
         assert.ok(area.size > 0);
+        // Each record's own solid (the recorded cameras never put a name over its own mark, so placing does not tell).
+        const nStars = w.marks.pass.stars.x.length;
+        for (let i = 0; i < st.count; i++) { const r = st.records[i]; assert.equal(r.own, r.kind === 'core' ? 0 : r.kind === 'star' ? 1 + r.node : r.kind === 'constellation' ? 1 + nStars + r.node : -1, 'own ' + r.id); }
+        // collect's own records placed (own, area and members as collect sets them) give the SVG's placement.
+        const widths = camera.widths, texts = w.texts;
+        const widthOf = r => Math.max(...r.lines.map(line => widths[r.font + 'n|' + texts[line]] ?? texts[line].length * r.font * .62));
+        const t = camera.transform, out = G.TauGLNames.place(st, {k: t.k, x: t.x, y: t.y, width: camera.width, height: camera.height, names: w.names, pass: w.marks.pass, overlays: camera.overlays, widthOf, holding: false}, null, G.TauGLNames.placer());
+        samePlacement(camera, st, out);
       });
     }
   }
+  // Papers: the recorder frames the roadmap with most papers when there is one; the data so far homes none (neither
+  // renderer names a paper), so their path is covered only once papers appear.
+  test('the cameras name layers (their path is covered), and papers where the data has any', () => {
+    const kinds = new Set(fixture.cameras.flatMap(c => c.labels.map(l => l.kind)));
+    assert.ok(kinds.has('star'), [...kinds].join());
+    assert.equal(kinds.has('artefact'), (fixture.universe.artefacts || []).length > 0 && fixture.cameras.some(c => c.name === 'papers'), [...kinds].join());
+    assert.ok(fixture.cameras.some(c => c.starNamed.length > 0));
+  });
 }
 
 // ----- the solver (names.js, place) on the SVG's own candidates and widths -------------------------------------------
@@ -187,4 +206,80 @@ test('hitAt: the last box taking the pointer that holds the point', () => {
   assert.equal(G.TauGLNames.hitAt(hits, 13, 13), null, 'b takes no pointer');
   assert.equal(G.TauGLNames.hitAt(hits, 20, 20), null);
   assert.equal(G.TauGLNames.hitAt([], 0, 0), null);
+});
+
+// ----- the hold rules on hand-made candidates (names.js, place: placeNames, holdFallbacks, searchFallbacks) -----------
+// A 300 × 300 chart at scale 1, no areas, no layers: sector names (kind galaxy) 40 px wide (48 with padding), one line
+// of 10 px (16 high), anchored at the middle below their point; roadmap points (solids, 3.9 px) where asked.
+function handMade(labels, points = []) {
+  const n = points.length, names = {areas: [], stars: {r: new Float64Array(0)}, core: null};
+  const pass = {kept: {lists: {areas: [], stars: [], roadmaps: points.map((p, i) => i)}}, seen: new Uint8Array(n + 1), offsets: {roadmaps: 0},
+    stars: {x: new Float64Array(0), y: new Float64Array(0)}, roadmaps: {x: Float64Array.from(points, p => p[0]), y: Float64Array.from(points, p => p[1]), r: new Float64Array(n).fill(1)}};
+  const st = {records: [], spots: new Float64Array(5 * 64), count: 0, spotCount: 0};
+  labels.forEach((l, i) => {
+    st.records.push({order: i, kind: 'galaxy', id: l.id, nodeId: l.id, font: 10, priority: l.priority ?? 10 - i, active: false, field: false, sector: l.sector ?? true, lines: [0],
+      x: l.spots[0][0], y: l.spots[0][1], anchor: 1, above: false, spot: st.spotCount, spots: l.spots.length, follows: -1, chosen: 0, landmark: false, own: -1, area: -1, members: null});
+    l.spots.forEach(([x, y]) => { const o = st.spotCount++ * 5; st.spots.set([x, y, 0, 1, -1], o); });
+    st.count++;
+  });
+  return {st, names, pass};
+}
+const keyOf = (x, y) => `${x},${y},middle,false`;
+function placeMade(labels, points, {rooms = 3, memory = null, width} = {}) {
+  const {st, names, pass} = handMade(labels, points);
+  const out = G.TauGLNames.place(st, {k: 1, x: 0, y: 0, width: 300, height: 300, names, pass, overlays: [], widthOf: r => width ?? 40, holding: !!memory, rooms},
+    memory && {k: 1, width: 300, height: 300, spots: new Map(memory)}, G.TauGLNames.placer());
+  const by = id => st.records.findIndex(r => r.id === id);
+  return {out, shown: id => !!out.shown[by(id)], fallback: id => !!out.fallback[by(id)], at: id => [out.x[by(id)], out.y[by(id)]], held: id => out.memory.spots.get(id)};
+}
+
+test('nearName: names 2 px apart in x or 1 px in y both show; closer, the second does not', () => {
+  // a's box: x 76-124, y 90-106 (point 100, 100). b's 48 px box starts 2 px (1.5 px) to the right of a's.
+  assert.ok(placeMade([{id: 'a', spots: [[100, 100]]}, {id: 'b', spots: [[150, 100]], sector: false}]).shown('b'), '2 px in x');
+  assert.ok(!placeMade([{id: 'a', spots: [[100, 100]]}, {id: 'b', spots: [[149.5, 100]], sector: false}]).shown('b'), '1.5 px in x');
+  // b's box starts 1 px (0.5 px) below a's.
+  assert.ok(placeMade([{id: 'a', spots: [[100, 100]]}, {id: 'b', spots: [[100, 117]], sector: false}]).shown('b'), '1 px in y');
+  assert.ok(!placeMade([{id: 'a', spots: [[100, 100]]}, {id: 'b', spots: [[100, 116.5]], sector: false}]).shown('b'), '0.5 px in y');
+});
+
+test('hold: a held spot with points under it is kept only while there is room', () => {
+  // s's own spot under two points; its alternative clear. Held at the own spot with 2 points (memory), room left: kept.
+  const spots = [[100, 100], [200, 200]], points = [[95, 98], [105, 98]];
+  const kept = placeMade([{id: 's', spots}], points, {rooms: 1, memory: [['s', {key: keyOf(100, 100), points: 2}]]});
+  assert.deepEqual(kept.at('s'), [100, 100]); assert.ok(kept.fallback('s')); assert.equal(kept.held('s').points, 2, 'the points when first held');
+  // No room: the held spot over points is let go; the name searches again and takes the clear spot.
+  const moved = placeMade([{id: 's', spots}], points, {rooms: 0, memory: [['s', {key: keyOf(100, 100), points: 2}]]});
+  assert.deepEqual(moved.at('s'), [200, 200]); assert.ok(!moved.fallback('s'));
+  // Held clear (0 points) and still clear, no room: kept, though another clear spot comes first.
+  const first = [[100, 100], [200, 200], [150, 250]];
+  const still = placeMade([{id: 's', spots: first}], [[95, 98]], {rooms: 0, memory: [['s', {key: keyOf(200, 200), points: 0}]]});
+  assert.deepEqual(still.at('s'), [200, 200]);
+  // Held clear at 2 points before (room 0): not taken even with no points under it now; the search takes the first clear spot.
+  const firstClear = placeMade([{id: 's', spots: [[100, 100], [150, 250], [200, 200]]}], [[95, 98]], {rooms: 0, memory: [['s', {key: keyOf(200, 200), points: 2}]]});
+  assert.deepEqual(firstClear.at('s'), [150, 250]);
+});
+
+test('hold: a held name whose spot was lost may take a clear spot with no room; an unheld one may not', () => {
+  const spots = [[100, 100], [200, 200]], points = [[95, 98]];
+  // Held at a spot it no longer has (the key matches none of its spots), its own spot under a point, no room.
+  const lost = placeMade([{id: 's', spots}], points, {rooms: 0, memory: [['s', {key: 'edge:left0', points: 1}]]});
+  assert.ok(lost.shown('s'), 'held and lost, no room: a clear spot'); assert.deepEqual(lost.at('s'), [200, 200]); assert.ok(!lost.fallback('s'));
+  // Not held, both spots blocked by a name of higher priority, no room: not shown.
+  const blocked = placeMade([{id: 'a', spots: [[100, 100]], sector: false}, {id: 's', spots: [[100, 100], [100, 104]]}], [], {rooms: 0});
+  assert.ok(!blocked.shown('s'));
+  // Not held, its own spot under a point, its alternative clear, no room: placeNames takes the clear alternative.
+  assert.deepEqual(placeMade([{id: 's', spots}], points, {rooms: 0}).at('s'), [200, 200]);
+  // Not held, every spot under points, no room: not shown (a fallback needs room).
+  assert.ok(!placeMade([{id: 's', spots}], [[95, 98], [195, 198]], {rooms: 0}).shown('s'));
+});
+
+test('hold: a held spot is let go when points under it reach twice its first count and five more', () => {
+  const spots = [[100, 100], [200, 200]];
+  // Held at 1 point; 7 points under it now (the limit, 1·2 + 5): let go, the search takes the spot under fewer (2).
+  const seven = Array.from({length: 7}, (_, i) => [80 + i * 6, 98]), two = [[195, 198], [205, 198]];
+  const over = placeMade([{id: 's', spots}], [...seven, ...two], {rooms: 1, memory: [['s', {key: keyOf(100, 100), points: 1}]]});
+  assert.deepEqual(over.at('s'), [200, 200]); assert.equal(over.held('s').points, 2);
+  // 6 points: under the limit, kept.
+  const six = placeMade([{id: 's', spots}], [...seven.slice(0, 6), ...two], {rooms: 1, memory: [['s', {key: keyOf(100, 100), points: 1}]]});
+  assert.deepEqual(six.at('s'), [100, 100]); assert.equal(six.held('s').points, 1);
 });

@@ -49,7 +49,8 @@ void main() {
       TauGL.addQuad(gl, prog, 'a_corner', buffers);
       gl.bindVertexArray(null);
       buffers.push(buffer);
-      return { vao, buffer, buffers, bytes: new ArrayBuffer(STRIDE * 64), count: 0, pages: [0, 0], sent: 0 };
+      const bytes = new ArrayBuffer(STRIDE * 64);
+      return { vao, buffer, buffers, bytes, f: new Float32Array(bytes), b: new Uint8Array(bytes), count: 0, pages: [0, 0], sent: 0 };
     }
     const groups = { rings: group(), names: group() };
     return {
@@ -58,10 +59,10 @@ void main() {
       // drawing order; written page by page (order kept within a page) and sent to its buffer.
       fill(name, quads) {
         const g = groups[name], n = quads.length;
-        if (g.bytes.byteLength < n * STRIDE) g.bytes = new ArrayBuffer(Math.max(n * STRIDE, g.bytes.byteLength * 2));
-        const f = new Float32Array(g.bytes), b = new Uint8Array(g.bytes);
+        if (g.bytes.byteLength < n * STRIDE) { g.bytes = new ArrayBuffer(Math.max(n * STRIDE, g.bytes.byteLength * 2)); g.f = new Float32Array(g.bytes); g.b = new Uint8Array(g.bytes); }
+        const f = g.f, b = g.b;
         let i = 0;
-        g.pages = [0, 0];
+        g.pages[0] = g.pages[1] = 0;
         for (let p = 0; p < 2; p++) for (const q of quads) {
           if (q.page !== p) continue;
           const o = i * 8;
@@ -71,7 +72,7 @@ void main() {
         }
         g.count = i;
         gl.bindBuffer(gl.ARRAY_BUFFER, g.buffer);
-        gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(g.bytes, 0, i * STRIDE), gl.DYNAMIC_DRAW);
+        gl.bufferData(gl.ARRAY_BUFFER, b, gl.DYNAMIC_DRAW, 0, i * STRIDE);
       },
       // Draws a group: textures, the pages.
       draw(frame, name, textures) {

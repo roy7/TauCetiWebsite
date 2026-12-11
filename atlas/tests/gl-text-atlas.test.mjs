@@ -77,6 +77,23 @@ test('only shorter stale shelves left: the page is reset and this frame\'s cells
   sound(a);
 });
 
+test('a cell of this frame dropped in a page reset leaves fresh; texels kept as cells come and go', () => {
+  // Hard to reach with a fixed page (cells placed again pack at least as tightly): the page is made shorter by hand
+  // between the cell and the reset, so this frame's fresh cell e finds no place again.
+  const a = new Allocator({width: 100, height: 24, maxPages: 1});
+  a.begin(); a.allocate('s1', 100, 4); a.allocate('s2', 100, 4);
+  assert.equal(a.texels, 800);
+  a.begin();
+  const e = a.allocate('e', 60, 12);  // rows 8-20, fresh
+  assert.ok(e && a.fresh.includes(e)); assert.equal(a.texels, 1520);
+  a.height = 10;
+  const big = a.allocate('big', 100, 8);  // no room, no stale shelf tall enough: reset; e (12 high) finds no place, big does
+  assert.ok(big); assert.equal(a.pageResets, 1); assert.equal(a.cells.has('e'), false); assert.equal(e.page, -1); assert.equal(a.dropped, 1);
+  assert.ok(!a.fresh.includes(e), 'a dropped cell is not rasterised (it would go to textures[-1])');
+  assert.ok(a.fresh.every(c => c.page >= 0));
+  assert.equal(a.texels, 800);
+});
+
 test('a second page only when the frame\'s own cells fill the first', () => {
   const a = new Allocator({width: 100, height: 8, maxPages: 2});
   a.begin(); a.allocate('a', 100, 4); a.allocate('b', 100, 4);
@@ -112,6 +129,8 @@ test('many frames of random lines: never overlapping, this frame\'s cells always
     want.forEach(key => { const c = a.touch(key); if (c) got.set(key, c); });
     want.forEach(key => { if (!got.has(key)) { const c = a.allocate(key, 20 + key * 3, 8 + (key % 5) * 5); if (c) got.set(key, c); } });
     for (const [key, c] of got) assert.ok(a.cells.get(key) === c && c.page >= 0, 'frame ' + frame + ' key ' + key);
+    assert.ok(a.fresh.every(c => c.page >= 0 && a.cells.get(c.key) === c), 'frame ' + frame + ': fresh cells live');
+    assert.equal(a.texels, live(a).reduce((s, c) => s + c.w * c.h, 0), 'frame ' + frame + ': texels');
     sound(a);
   }
   assert.ok(a.evicted > 0);

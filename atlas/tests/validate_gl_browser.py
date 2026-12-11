@@ -1468,16 +1468,37 @@ def names_drag(browser):
         c = gl.evaluate("() => TauExplorer.graph.captureCamera()")
         same_names('after a %s drag, against a fresh page at its camera' % label, a, names_at(fresh, c))
         fresh_ctx.close()
-    # A blur and a visibilitychange mid-drag let go on both pages (graph.js letGo; camera.js).
+    # A blur and a visibilitychange mid-drag let go on both pages (graph.js letGo; camera.js): read before the button is
+    # released (mouse.up's own letGo would hide a listener that does nothing), then released. The control: GL's listeners
+    # taken off, the same event leaves it holding.
+    HELD = "() => !!TauExplorer.graph.holding"
+    UNLISTEN = "() => { const g = TauExplorer.graph; window.removeEventListener('blur', g.letGo); document.removeEventListener('visibilitychange', g.letGo); }"
+    RELISTEN = "() => { const g = TauExplorer.graph; window.addEventListener('blur', g.letGo); document.addEventListener('visibilitychange', g.letGo); }"
     for how, js in (('blur', "() => window.dispatchEvent(new Event('blur'))"), ('visibilitychange', "() => document.dispatchEvent(new Event('visibilitychange'))")):
+        state = {}
         for page in (svg, gl):
             names_at(page, camera)
-        for page in (svg, gl):
-            drag(page, 10, 20, end=lambda p: p.evaluate(js))
-        held = gl.evaluate("() => TauExplorer.graph.holding")
+        for name, page in (('svg', svg), ('gl', gl)):
+            def end(p, name=name):
+                state[name + ' before'] = p.evaluate(HELD)
+                p.evaluate(js)
+                state[name + ' after'] = p.evaluate(HELD)
+            drag(page, 10, 20, end=end, release=False)
+            page.mouse.up(); settle(page, 300)
         a, b = names_at(svg, svg.evaluate("() => TauExplorer.graph.captureCamera()")), names_at(gl, gl.evaluate("() => TauExplorer.graph.captureCamera()"))
-        record('Names: a window %s mid-drag lets go on GL as a release does' % how, not held, {'holding': held})
+        record('Names: a window %s mid-drag lets go on both pages before the release' % how,
+               state['svg before'] and state['gl before'] and not state['svg after'] and not state['gl after'], state)
         same_names('after a %s mid-drag' % how, a, b)
+        # The control: no listener on GL, still holding after the event (it must fail the check above).
+        names_at(gl, camera)
+        gl.evaluate(UNLISTEN)
+        control = {}
+        def off(p):
+            p.evaluate(js); control['after'] = p.evaluate(HELD)
+        drag(gl, 10, 20, end=off, release=False)
+        gl.mouse.up(); settle(gl, 300)
+        gl.evaluate(RELISTEN)
+        record('Names: control: with GL\'s %s listener off, the event mid-drag leaves it holding (the check above fails)' % how, control['after'] is True, control)
     ctx_svg.close(); ctx_gl.close()
 
 
@@ -1696,8 +1717,17 @@ def names_atlas(browser):
 # per kind (.044); mean 50 (29.4); dark (the light the names take from what is under them, their halo's: GL/SVG) +-.5
 # (new after the run, as the halo-off control moved neither light nor mean; .26 in the second run, the control 0). Sharpness .975 (.985): the design's .95 let
 # the canvas alignment control through (.966 measured; the trial's .84-.92 was on another page).
-NAME_LIMITS = {'offset median': .8, 'offset max': 2.5, 'sharpness': .975, 'light': .08, 'mean': 50, 'dark': .5}
-NAME_LIMITS_RATIO = {'offset median': 1.}
+# Tightened after the implementation review (2026-12-11) to what ripper (software) and vast-b (software and GPU) allow,
+# largest seen in brackets: offset median .6 at ratio 1 (.484; the 1 px shift control .87) and .85 at other ratios (.596;
+# the control is run at 1.25 too); offset max 2.0 (1.41; halo off 2.79); mean 40 (29.4; shift 55); dark +-.35 (1.26).
+NAME_LIMITS = {'offset median': .6, 'offset max': 2., 'sharpness': .975, 'light': .08, 'mean': 40, 'dark': .35}
+NAME_LIMITS_RATIO = {'offset median': .85}
+# A pair is judged only when its own pixels are those of the names: at least this many, and at most STRAY_LIMIT of them
+# outside the names' boxes; else it is taken again once, and failed as not judged if still so. (On vast-b's software run
+# the ring labels' first pair had 1040 own pixels against 254, most outside the labels: the page had not settled, and
+# the sharpness, .919, was of that.)
+OWN_FLOOR = {'rings': 100, 'names': 1000}
+STRAY_LIMIT = .25
 
 
 def name_shots(svg, gl, svg_hide, gl_mode, svg_extra=None):
@@ -1749,15 +1779,39 @@ def ink_metrics(da, db, boxes, ratio):
         cb = np.array([(xx * pb).sum(), (yy * pb).sum()]) / pb.sum()
         offsets.append(float(np.hypot(*(cb - ca))))
     dark_svg, dark_gl = float(np.clip(-da[near], 0, None).sum()) / 3, float(np.clip(-db[near], 0, None).sum()) / 3
-    return {'mean': round(mean, 3), 'light svg': round(light_svg, 1), 'light gl': round(light_gl, 1), 'light': round(light_gl / light_svg, 4) if light_svg else None,
+    stray = float((own & ~near).sum()) / max(1, int(own.sum()))
+    return {'stray': round(stray, 4), 'mean': round(mean, 3), 'light svg': round(light_svg, 1), 'light gl': round(light_gl, 1), 'light': round(light_gl / light_svg, 4) if light_svg else None,
             'dark': round(dark_gl / dark_svg, 4) if dark_svg else None,
             'sharpness': round(sharp_gl / sharp_svg, 4) if sharp_svg else None, 'offset median': round(float(np.median(offsets)), 3) if offsets else None,
             'offset max': round(float(max(offsets)), 3) if offsets else None, 'names': len(offsets), 'own pixels': int(own.sum())}
 
 
+def unjudged(m, kind):
+    """Why a pair's own pixels are not the names' (OWN_FLOOR, STRAY_LIMIT), or None."""
+    if m['own pixels'] < OWN_FLOOR[kind]:
+        return 'own pixels %d under %d' % (m['own pixels'], OWN_FLOOR[kind])
+    if m['stray'] > STRAY_LIMIT:
+        return 'own pixels %.0f%% outside the names' % (100 * m['stray'])
+    return None
+
+
+def judged(take, kind):
+    """The metrics of take(), taken again once when not judgeable; 'not judged' set (and failing) if still not."""
+    m = take()
+    why = unjudged(m, kind)
+    if why:
+        first = why
+        m = take()
+        why = unjudged(m, kind)
+        m['retaken'] = first
+        if why:
+            m['not judged'] = why
+    return m
+
+
 def ink_failures(m, limits):
     """The metrics of m outside limits (a dict as NAME_LIMITS, with 'mean' when set)."""
-    out = []
+    out = ['not judged'] if m.get('not judged') else []
     for key, limit in limits.items():
         value = m.get(key)
         if value is None:
@@ -1785,8 +1839,11 @@ def namepix_rings(browser):
     svg.add_style_tag(content='svg.tau-graph text.tau-ring-label { display: inline !important; } svg.tau-above { display: none !important; }')
     ratio = gl.evaluate("() => window.devicePixelRatio")
     boxes = svg.evaluate(RING_BOXES)
-    da, db, a, b = name_shots(svg, gl, 'svg.tau-graph text.tau-ring-label', 'rings')
-    rings = ink_metrics(da, db, boxes, ratio)
+    # The first pair of pictures after the page opens is taken twice: on vast-b under a 16-job run the SVG page's first
+    # pair once differed beyond the ring labels (1040 own pixels against 254; the next pair in the same run 254, its SVG
+    # light as on ripper), which looks like a page still settling, not another font.
+    name_shots(svg, gl, 'svg.tau-graph text.tau-ring-label', 'rings')
+    rings = judged(lambda: ink_metrics(*name_shots(svg, gl, 'svg.tau-graph text.tau-ring-label', 'rings')[:2], boxes, ratio), 'rings')
     numbers['Names: ring labels at the overview'] = rings
     record('Names: ring labels at the overview within the thresholds %s' % json.dumps(RING_LIMITS), not ink_failures(rings, RING_LIMITS) and rings['names'] >= 2, rings)
     # Measured only: the ring labels rasterised in white (as before rasterInColour).
@@ -1851,8 +1908,14 @@ def name_pix(name, svg, gl, selected=None, svg_extra=None, limits=None, record_i
     if selected:
         for b in boxes:
             b['active'] = b['nodeId'] == selected
-    da, db, a, b = name_shots(svg, gl, SVG_NAMES, 'names', svg_extra)
-    m = ink_metrics(da, db, [(x['x'], x['y'], x['w'], x['h']) for x in boxes], ratio)
+    got = {}
+
+    def take():
+        got['shots'] = name_shots(svg, gl, SVG_NAMES, 'names', svg_extra)
+        return ink_metrics(*got['shots'][:2], [(x['x'], x['y'], x['w'], x['h']) for x in boxes], ratio)
+    # A control with the SVG names hidden has no own pixels by design: judged as it is.
+    m = take() if svg_extra else judged(take, 'names')
+    da, db, a, b = got['shots']
     m['kinds'] = kind_light(da, db, boxes, ratio)
     fails = ink_failures(m, limits) + ['light ' + k for k, v in m['kinds'].items() if v is not None and abs(v - 1) > limits['light']]
     if record_it:
@@ -1894,6 +1957,11 @@ def namepix(browser):
                 gl.evaluate("() => { const g = TauExplorer.graph, row = TauGLNameStyles.ROWS[TauGLNameStyles.ROW.constellation]; row.weight = g.__weight; g.textAtlas.reset(); g.measure.clear(); g.fontsVersion++; g.render(); }")
                 record('Namepix: control, the roadmaps\' name weight 400 -> 700 in GL\'s table fails (light)', any(f.startswith('light') for f in fails), {**m, 'fails': fails})
             if ratio == 1.25 and label == 'overview':
+                gl.evaluate("() => { const g = TauExplorer.graph; g.testNameLooks = { shift: 1 }; g.quadsKey = null; g.textAtlas.reset(); g.render(); }")
+                m, fails = name_pix('control', svg, gl, record_it=False)
+                gl.evaluate("() => { const g = TauExplorer.graph; g.testNameLooks = null; g.quadsKey = null; g.textAtlas.reset(); g.render(); }")
+                numbers['namepix control {"shift": 1} ratio 1.25'] = m
+                record('Namepix: control, at 1.25 GL testNameLooks {"shift": 1} fails (offset median)', any(f.startswith('offset median') for f in fails), {**m, 'fails': fails})
                 gl.evaluate("() => { const g = TauExplorer.graph; g.alignCanvas = false; g.resize(); }"); settle(gl, 300)
                 m, fails = name_pix('control align', svg, gl, record_it=False)
                 gl.evaluate("() => { const g = TauExplorer.graph; g.alignCanvas = true; g.resize(); }"); settle(gl, 300)
