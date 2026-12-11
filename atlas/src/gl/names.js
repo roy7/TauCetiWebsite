@@ -274,7 +274,7 @@
     const start = out.cellStart;
     start.fill(0, 0, cells + 1);
     const range = (x0, x1, y0, y1, into) => { into[0] = Math.max(0, Math.floor(x0 / CELL)); into[1] = Math.min(columns - 1, Math.floor(x1 / CELL)); into[2] = Math.max(0, Math.floor(y0 / CELL)); into[3] = Math.min(rows - 1, Math.floor(y1 / CELL)); return into; };
-    const span = out.span || (out.span = new Int32Array(4));
+    const span = out.span || (out.span = new Float64Array(4));  // doubles: a solid at NaN is filed nowhere, as in graph.js
     for (let i = 0; i < so.n; i++) { range(so.x[i] - so.r[i], so.x[i] + so.r[i], so.y[i] - so.r[i], so.y[i] + so.r[i], span); for (let row = span[2]; row <= span[3]; row++) for (let col = span[0]; col <= span[1]; col++) start[row * columns + col + 1]++; }
     for (let c = 0; c < cells; c++) start[c + 1] += start[c];
     out.cellList = grow(out.cellList, start[cells]);
@@ -305,7 +305,8 @@
     const placed = out.placed;
     const nearName = box => { for (let i = 0; i < placed.length; i += 4) if (Math.min(box[0] + box[2], placed[i] + placed[i + 2]) - Math.max(box[0], placed[i]) > -2 && Math.min(box[1] + box[3], placed[i + 1] + placed[i + 3]) - Math.max(box[1], placed[i + 1]) > -1) return true; return false; };
     const onOtherDisc = (box, label) => (label.kind === 'galaxy' && onDisc(box, label.area, null)) || (label.kind === 'field' && onDisc(box, -1, label.members));
-    const collides = (box, label) => nearName(box) || onOtherDisc(box, label) || onSolid(box, label.own, label);
+    // The tests in another order than graph.js's (the cheaper first): pure, so the same answer.
+    const collides = (box, label) => nearName(box) || onSolid(box, label.own, label) || onOtherDisc(box, label);
     // The roadmap points under a box, or -1 when anything else solid is there, or `limit` points or more.
     const pointsUnder = (box, own, label, limit) => {
       if (onOverlay(box)) return -1;
