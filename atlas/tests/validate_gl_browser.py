@@ -184,7 +184,9 @@ LIMITS = {'Sector zoom highlighted': {'mean': .2, 'share24': .0012}, 'Deep zoom'
           'Marks just over the resolve size': {'mean': .12, 'share24': .0005},
           # Step G2c, the active mark's own pixels (highlight): PROVISIONAL until the first software run sets them at
           # about 1.8 times what it measures; light: GL's light against the SVG's, as a share of it.
-          'Highlight': {'light': .2, 'mean': 12},
+          # (First software run, ripper: roadmap ring at the overview light 1.02 of the SVG's, mean 17.6 over its own 103
+          # pixels: a ring 1.4 px wide, antialiased differently pixel by pixel; its light is what is held.)
+          'Highlight': {'light': .1, 'mean': 32},
           }
 
 # Every layer of the SVG renderer that the GL renderer does not draw in this step, and the page's own controls over the
@@ -3021,6 +3023,7 @@ def picking_compare(name, svg, gl, test=None, record_it=True):
         compared += 1
         if a != b: problems.append(['grid', x, y, a, b])
     discs = gl.evaluate(GL_DISCS, 40)
+    W, H = gl.evaluate("() => { const b = TauExplorer.graph.chartBox(); return [b.width, b.height]; }")
     edge_points, edge_skipped = [], 0
     for tier, items in discs['tiers'].items():
         for id_, cx, cy, R in items:
@@ -3028,6 +3031,8 @@ def picking_compare(name, svg, gl, test=None, record_it=True):
                 ang = d * math.pi / 4 + .1
                 for delta in (-.3, .3):
                     px, py = cx + math.cos(ang) * (R + delta), cy + math.sin(ang) * (R + delta)
+                    if not (0 <= px < W and 0 <= py < H):  # off the chart: no pick on either page
+                        continue
                     if any(o[0] != id_ and abs(math.hypot(px - o[1], py - o[2]) - o[3]) < .3 for o in discs['all']) or near_edge(px, py, rects, .3):
                         edge_skipped += 1; continue
                     edge_points.append([px, py, tier, id_, delta])
@@ -3153,7 +3158,12 @@ def picking(browser):
     picking_at(svg, gl, cams['roadmap'])
     record('Picking control, testPick radius 1.05 fails', bool(picking_compare('control radius', svg, gl, {'radius': 1.05}, False)))
     if band > 0:
-        picking_at(svg, gl, cams['solid'])
+        # At scale 900 with the layer's hit boundary (hitR + the band) through the middle of the view: the band is the
+        # 450 px between hitR and hitR + 1/2 there.
+        edge = gl.evaluate("""id => { const g = TauExplorer.graph, n = g.universe.byId.get(id), k = 900, R = TauGLPick.starHitR(n.r, n.nearest || 0, k, g.isCoarse) + TauGLPick.BAND / 2;
+          const x = n.x + R * Math.cos(.3), y = n.y + R * Math.sin(.3); return { x: g.width / 2 - x * k, y: g.height / 2 - y * k, k, width: g.width, height: g.height }; }""", setup['star'])
+        picking_at(svg, gl, edge)
+        picking_compare('band boundary at scale 900', svg, gl)
         record('Picking control, testPick band 0 at scale 900 fails', bool(picking_compare('control band', svg, gl, {'band': 0}, False)))
     picking_at(svg, gl, cams['over'])
     overlap = gl.evaluate("""() => { const I = TauExplorer.graph.pickInput, a = I.artefacts, L = I.lists.artefacts, f = I.fit.fit, t = I.camera, R = ((I.coarse ? 14 : 10) + TauGLPick.BAND) * f;
