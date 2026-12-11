@@ -217,21 +217,28 @@
       // what it returns is applied (applyHover, clicked). Mouse events only: a tap's compatibility events hover and click
       // as in SVG, a finger's drag gives none (1.4.4).
       this.hover = TauGLHover.create(this.testHover);
+      // The tooltip (tooltip.js, 6), fed what is under the mouse after each move and frame.
+      this.tooltip = TauGLTooltip.create();
       // On the window, in the capture phase, from the constructor: before d3-zoom's own per-gesture listener, which stops
       // the event during a drag (1.4.3).
       this.onMouseMove = event => {
         if (this.destroyed) return;
         const m = this.hover;
         m.lastMouse = [event.clientX, event.clientY];
-        if (event.target === canvas) { const started = performance.now(); this.applyHover(TauGLHover.move(m, this.hoverView(), this.pickClient(event.clientX, event.clientY), event.clientX, event.clientY, this.presentNow)); this.moveMs = performance.now() - started; }
-        else if (m.under) this.applyHover(TauGLHover.out(m, this.hoverView(), false));
+        if (event.target === canvas) {
+          const started = performance.now();
+          this.applyHover(TauGLHover.move(m, this.hoverView(), this.pickClient(event.clientX, event.clientY), event.clientX, event.clientY, this.presentNow));
+          this.moveMs = performance.now() - started;
+          this.tooltipUpdate(true, event.clientX, event.clientY);
+        } else if (m.under) { this.applyHover(TauGLHover.out(m, this.hoverView(), false)); this.tooltip.out(); }
       };
-      this.onMouseLeave = () => { if (!this.destroyed) this.applyHover(TauGLHover.out(this.hover, this.hoverView(), true)); };
+      this.onMouseLeave = () => { if (!this.destroyed) { this.applyHover(TauGLHover.out(this.hover, this.hoverView(), true)); this.tooltip.out(); } };
       this.presentNow = pick => TauGLPick.present(this.pickInput, pick);
       // A press: its pick kept for the click (3.2); the press focus (5.4) comes with the stops.
       this.onMouseDown = event => {
         if (this.destroyed || event.button) return;
         clearTimeout(this.pressTimer);
+        this.tooltip.press();
         const pick = this.pickClient(event.clientX, event.clientY);
         TauGLHover.press(this.hover, pick);
         // A press focuses what it lands on if that has a stop (1.4.6, 5.4); elsewhere the browser's default focuses the body.
@@ -257,9 +264,10 @@
         clearTimeout(this.pressTimer);
         this.clicked(TauGLHover.click(this.hover, this.pickClient(event.clientX, event.clientY), Date.now() < this.suppressClicksUntil));
       };
-      this.onCancel = () => { clearTimeout(this.pressTimer); TauGLHover.cancel(this.hover); };
+      this.onCancel = () => { clearTimeout(this.pressTimer); TauGLHover.cancel(this.hover); this.tooltip.hide(); };
+      this.onTooltipHide = () => this.tooltip.hide();
       // Tab flushes a due refresh of the stops before the browser moves focus (5.2), as graph.js's tabKey settles a drag.
-      this.onTabKey = event => { if (event.key === 'Tab' && this.stopsPending && !this.gesturing()) this.refreshStops(); };
+      this.onTabKey = event => { this.tooltip.hide(); if (event.key === 'Tab' && this.stopsPending && !this.gesturing()) this.refreshStops(); };
       document.addEventListener('keydown', this.onTabKey, true);
       window.addEventListener('mousemove', this.onMouseMove, true);
       window.addEventListener('mouseup', this.onMouseUp, true);
@@ -288,6 +296,7 @@
       box.addEventListener('touchcancel', this.onTouchEnd, { passive: true, capture: true });
       box.addEventListener('pointermove', this.onPointerMove, { passive: true });
       box.addEventListener('mouseleave', this.onMouseLeave);
+      box.addEventListener('wheel', this.onTooltipHide, { passive: true });
       box.addEventListener('pointercancel', this.onCancel);
       // A scroll of the page or of any box round the chart, or of the visual viewport (a pinch-zoomed page), can move the
       // box off whole device pixels without a resize: a frame then places the canvas again (render). Only a scroll that
@@ -309,7 +318,7 @@
         canvas.removeEventListener('click', this.onClick); canvas.removeEventListener('mousedown', this.onMouseDown);
         document.removeEventListener('keydown', this.onTabKey, true);
         window.removeEventListener('mousemove', this.onMouseMove, true); window.removeEventListener('mouseup', this.onMouseUp, true); window.removeEventListener('blur', this.onCancel);
-        box.removeEventListener('mouseleave', this.onMouseLeave); box.removeEventListener('pointercancel', this.onCancel);
+        box.removeEventListener('mouseleave', this.onMouseLeave); box.removeEventListener('pointercancel', this.onCancel); box.removeEventListener('wheel', this.onTooltipHide);
         box.removeEventListener('touchstart', this.onTouchStart, { capture: true }); box.removeEventListener('touchend', this.onTouchEnd, { capture: true });
         box.removeEventListener('touchcancel', this.onTouchEnd, { capture: true }); box.removeEventListener('pointermove', this.onPointerMove);
         window.removeEventListener('beforeprint', this.onBeforePrint); window.removeEventListener('afterprint', this.onAfterPrint);
@@ -364,6 +373,13 @@
       const geo = TauGLPick.at(input, x, y);
       if (TauGLHover.key(geo) === TauGLHover.key(m.under) && TauGLPick.present(input, m.under)) return;
       this.applyHover(TauGLHover.frame(m, this.hoverView(), geo ? this.pickAt(x, y) : null, this.presentNow));
+      this.tooltipUpdate(false);
+    }
+    // The tooltip's owner (6): what is under the mouse, if it has a title (roadmaps, layers, papers drawn, the sun with a
+    // disk; not names).
+    tooltipUpdate(moved, x, y) {
+      const under = this.hover.under, titled = under && (under.tier === 'roadmap' || under.tier === 'star' || under.tier === 'artefact' || under.tier === 'core');
+      this.tooltip.update(TauGLHover.key(under), titled ? this.tooltipOf(under.id) : null, moved, x, y, this.isCoarse);
     }
 
     // A camera gesture under way (d3-zoom keeps it on the box until its end event): a drag, a wheel's run, a pinch, a travel.
@@ -1175,7 +1191,7 @@
         routes: universe.routes.map(({ source, target, dependencies, witnesses, strong }) => ({ source, target, dependencies, witnesses, strong: !!strong })),
         labelBoxes,
         diskState: this.diskState || null,
-        gl: { frames: this.frames, draws: this.draws, frameMs: this.lastFrameMs, passMs: this.passMs === undefined ? null : this.passMs, lost: this.lost, failed: this.failed, buffer: [this.gl.drawingBufferWidth, this.gl.drawingBufferHeight], twinMs: this.twinMs === undefined ? null : this.twinMs, twinLabelsDue: this.twinLabelsDue === undefined ? null : this.twinLabelsDue, routeMs: this.programs && this.programs.strokes ? this.programs.strokes.buildMs : null, keepMs: this.keepMs === undefined ? null : this.keepMs, names: this.nameStats || null, stops: { count: this.stopsStats.count, pending: !!this.stopsPending, refreshes: this.stopsStats.refreshes, ms: this.stopsStats.ms }, pick: { ms: this.moveMs === undefined ? null : this.moveMs, pickMs: this.pickMs === undefined ? null : this.pickMs, version: this.pickVersion || 0 } }
+        gl: { frames: this.frames, draws: this.draws, frameMs: this.lastFrameMs, passMs: this.passMs === undefined ? null : this.passMs, lost: this.lost, failed: this.failed, buffer: [this.gl.drawingBufferWidth, this.gl.drawingBufferHeight], twinMs: this.twinMs === undefined ? null : this.twinMs, twinLabelsDue: this.twinLabelsDue === undefined ? null : this.twinLabelsDue, routeMs: this.programs && this.programs.strokes ? this.programs.strokes.buildMs : null, keepMs: this.keepMs === undefined ? null : this.keepMs, names: this.nameStats || null, tooltip: this.tooltip ? this.tooltip.state() : null, stops: { count: this.stopsStats.count, pending: !!this.stopsPending, refreshes: this.stopsStats.refreshes, ms: this.stopsStats.ms }, pick: { ms: this.moveMs === undefined ? null : this.moveMs, pickMs: this.pickMs === undefined ? null : this.pickMs, version: this.pickVersion || 0 } }
       };
     }
     // What the last frame's pass drew, by id, in the scene's order: areas, roadmaps, resolved roadmaps, layers, papers (as
@@ -1338,7 +1354,7 @@
         if (lose) lose.loseContext();
       }
       this.table = null; this.state = null; this.scene = null;
-      this.canvas.remove(); if (this.scale) this.scale.remove(); if (this.stops) this.stops.destroy();
+      this.canvas.remove(); if (this.scale) this.scale.remove(); if (this.stops) this.stops.destroy(); if (this.tooltip) this.tooltip.destroy();
       if (this.containerPosition !== undefined) this.container.style.position = this.containerPosition;
       if (this.containerOverflow !== undefined) this.container.style.overflow = this.containerOverflow;
     }
