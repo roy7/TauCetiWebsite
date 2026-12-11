@@ -1655,20 +1655,21 @@ def names_atlas(browser):
     after = names_picture(fresh)
     record('Names: the fonts\' loadingdone resets the atlas and widths, with the same boxes and picture', g1[0] > g0[0] and g1[1] > g0[1] and g1[2] == g0[2] and np.array_equal(before, after),
            {'generation': [g0[0], g1[0]], 'fonts': [g0[1], g1[1]], 'boxes same': g1[2] == g0[2]})
-    # The pixel ratio changed at run time: the atlas reset, the picture byte-equal to a fresh page at that ratio.
-    cdp = fresh.context.new_cdp_session(fresh)
+    # The pixel ratio changed at run time: the atlas reset, the picture byte-equal to a fresh page at that ratio. Both
+    # pages' contexts are at 1.5 (Playwright captures at the context's ratio); the changed one is put at 1 by CDP first.
+    ctx.close()
+    metrics = lambda page, ratio: page.context.new_cdp_session(page).send('Emulation.setDeviceMetricsOverride', {'width': 1440, 'height': 900, 'deviceScaleFactor': ratio, 'mobile': False})
+    ctx, fresh = names_page(browser, 'gl', view, 1.5)
+    metrics(fresh, 1); fresh.evaluate("() => TauExplorer.graph.resize()"); settle(fresh, 600)
+    names_at(fresh, setup['cameras']['roadmap']); names_picture(fresh)
     gen = fresh.evaluate("() => TauExplorer.graph.debugState().gl.names.atlasGeneration")
-    cdp.send('Emulation.setDeviceMetricsOverride', {'width': 1440, 'height': 900, 'deviceScaleFactor': 1.5, 'mobile': False})
-    fresh.evaluate("() => TauExplorer.graph.resize()"); settle(fresh, 600)
+    metrics(fresh, 1.5); fresh.evaluate("() => TauExplorer.graph.resize()"); settle(fresh, 600)
     names_at(fresh, setup['cameras']['roadmap'])
     changed = names_picture(fresh)
     gen2 = fresh.evaluate("() => TauExplorer.graph.debugState().gl.names.atlasGeneration")
     ctx.close()
-    # The fresh page opened at 1.5 and given the same device metrics, so that both pictures are taken alike (a page
-    # whose metrics CDP overrides is captured at the override's size).
     ctx, fresh = names_page(browser, 'gl', view, 1.5)
-    fresh.context.new_cdp_session(fresh).send('Emulation.setDeviceMetricsOverride', {'width': 1440, 'height': 900, 'deviceScaleFactor': 1.5, 'mobile': False})
-    fresh.evaluate("() => TauExplorer.graph.resize()"); settle(fresh, 600)
+    metrics(fresh, 1.5); fresh.evaluate("() => TauExplorer.graph.resize()"); settle(fresh, 600)
     names_at(fresh, setup['cameras']['roadmap'])
     other = names_picture(fresh)
     ctx.close()
@@ -1682,7 +1683,13 @@ def names_atlas(browser):
 # Metrics: the mean absolute difference over own pixels; the light (the sum of each own part) GL/SVG; per name, the
 # offset of GL's ink centroid from the SVG's in device pixels (median and largest); the sharpness, the mean gradient over
 # the names' ink, GL/SVG. Thresholds from the first software run at about 1.7 to 2 times the measured values.
-NAME_LIMITS = {'offset median': .5, 'offset max': 1.5, 'sharpness': .95, 'light': .08}
+# Set from the first software run (2026-12-10, ripper, 14 cameras; the largest seen in brackets), at about 1.7-2 times:
+# offset median .8 at ratio 1 (.46), 1.0 at other ratios (.594 at 1.25); offset max 2.5 (1.41); light +-.08 overall and
+# per kind (.044); mean 50 (29.4); dark (the light the names take from what is under them, their halo's: GL/SVG) +-.3
+# (new after the run: the halo-off control moved neither light nor mean). Sharpness .975 (.985): the design's .95 let
+# the canvas alignment control through (.966 measured; the trial's .84-.92 was on another page).
+NAME_LIMITS = {'offset median': .8, 'offset max': 2.5, 'sharpness': .975, 'light': .08, 'mean': 50, 'dark': .3}
+NAME_LIMITS_RATIO = {'offset median': 1.}
 
 
 def name_shots(svg, gl, svg_hide, gl_mode, svg_extra=None):
@@ -1727,7 +1734,9 @@ def ink_metrics(da, db, boxes, ratio):
         ca = np.array([(xx * pa).sum(), (yy * pa).sum()]) / pa.sum()
         cb = np.array([(xx * pb).sum(), (yy * pb).sum()]) / pb.sum()
         offsets.append(float(np.hypot(*(cb - ca))))
+    dark_svg, dark_gl = float(np.clip(-da, 0, None).sum()) / 3, float(np.clip(-db, 0, None).sum()) / 3
     return {'mean': round(mean, 3), 'light svg': round(light_svg, 1), 'light gl': round(light_gl, 1), 'light': round(light_gl / light_svg, 4) if light_svg else None,
+            'dark': round(dark_gl / dark_svg, 4) if dark_svg else None,
             'sharpness': round(sharp_gl / sharp_svg, 4) if sharp_svg else None, 'offset median': round(float(np.median(offsets)), 3) if offsets else None,
             'offset max': round(float(max(offsets)), 3) if offsets else None, 'names': len(offsets), 'own pixels': int(own.sum())}
 
@@ -1739,11 +1748,11 @@ def ink_failures(m, limits):
         value = m.get(key)
         if value is None:
             out.append(key + ' missing')
-        elif key == 'light' and abs(value - 1) > limit:
+        elif key in ('light', 'dark') and abs(value - 1) > limit:
             out.append(key)
         elif key == 'sharpness' and value < limit:
             out.append(key)
-        elif key not in ('light', 'sharpness') and value > limit:
+        elif key not in ('light', 'dark', 'sharpness') and value > limit:
             out.append(key)
     return out
 
@@ -1751,7 +1760,9 @@ def ink_failures(m, limits):
 RING_BOXES = """() => { const box = TauExplorer.graph.chartBox(); return [...document.querySelectorAll('svg.tau-graph text.tau-ring-label')].map(e => e.getBoundingClientRect())
   .filter(r => r.width > 0 && r.right > box.left && r.left < box.left + box.width && r.bottom > box.top && r.top < box.top + box.height).map(r => [r.left - box.left, r.top - box.top, r.width, r.height]); }"""
 # The ring labels are compared at the overview only (k <= 1: at larger k the SVG's own halo, k px of background, shows).
-RING_LIMITS = dict(NAME_LIMITS)
+# The ring labels: GL's light .80 of the SVG's in the first run (two labels): the SVG's ring label has the text's
+# background-coloured stroke, k px wide (inventory 7.4, declared), which GL leaves out; dark not compared.
+RING_LIMITS = {**{k: v for k, v in NAME_LIMITS.items() if k != 'dark'}, 'light': .35}
 
 
 def namepix_rings(browser):
@@ -1763,7 +1774,12 @@ def namepix_rings(browser):
     da, db, a, b = name_shots(svg, gl, 'svg.tau-graph text.tau-ring-label', 'rings')
     rings = ink_metrics(da, db, boxes, ratio)
     numbers['Names: ring labels at the overview'] = rings
-    record('Names: ring labels at the overview within the thresholds %s' % json.dumps(RING_LIMITS), not ink_failures(rings, RING_LIMITS) and rings['names'] >= 3, rings)
+    record('Names: ring labels at the overview within the thresholds %s' % json.dumps(RING_LIMITS), not ink_failures(rings, RING_LIMITS) and rings['names'] >= 2, rings)
+    # Measured only: the ring labels rasterised in their colour (rasterInColour, 1.2).
+    gl.evaluate("() => { const g = TauExplorer.graph; g.testInColour = ['ring']; g.render(); }")
+    da, db, a, b = name_shots(svg, gl, 'svg.tau-graph text.tau-ring-label', 'rings')
+    gl.evaluate("() => { const g = TauExplorer.graph; g.testInColour = null; g.render(); }")
+    numbers['Names: ring labels at the overview, rasterised in colour'] = ink_metrics(da, db, boxes, ratio)
     gl.evaluate("() => { const g = TauExplorer.graph; g.testNameLooks = { shift: 1 }; }")
     da, db, a, b = name_shots(svg, gl, 'svg.tau-graph text.tau-ring-label', 'rings')
     gl.evaluate("() => { const g = TauExplorer.graph; g.testNameLooks = null; g.render(); }")
@@ -1814,9 +1830,9 @@ def kind_light(da, db, boxes, ratio):
 
 def name_pix(name, svg, gl, selected=None, svg_extra=None, limits=None, record_it=True):
     """The names' own part on both pages at their present camera: the metrics of 7.2, per kind light too."""
-    limits = limits or NAME_LIMITS
-    svg.evaluate(SVG_SETTLE)
     ratio = gl.evaluate("() => window.devicePixelRatio")
+    limits = limits or (NAME_LIMITS if ratio == 1 else {**NAME_LIMITS, **NAME_LIMITS_RATIO})
+    svg.evaluate(SVG_SETTLE)
     boxes = svg.evaluate("() => TauExplorer.graph.debugState().labelBoxes")
     if selected:
         for b in boxes:
@@ -1851,17 +1867,18 @@ def namepix(browser):
             name_pix('%s ratio %g' % (label, ratio), svg, gl)
             if ratio == 1 and label == 'overview':
                 m, fails = name_pix('control svg hidden', svg, gl, svg_extra=SVG_NAMES + ' { display: none !important; }', record_it=False)
-                record('Namepix: control, the SVG names hidden fail (light)', 'light' in fails, m)
-                for looks, want in (({'shift': 1}, 'offset median'), ({'halo': 0}, 'light')):
+                record('Namepix: control, the SVG names hidden fail (light)', any(f.startswith('light') for f in fails), m)
+                for looks, want in (({'shift': 1}, 'offset median'), ({'halo': 0}, 'dark')):
                     gl.evaluate("l => { const g = TauExplorer.graph; g.testNameLooks = l; g.quadsKey = null; g.textAtlas.reset(); g.render(); }", looks)
                     m, fails = name_pix('control', svg, gl, record_it=False)
                     gl.evaluate("() => { const g = TauExplorer.graph; g.testNameLooks = null; g.quadsKey = null; g.textAtlas.reset(); g.render(); }")
+                    numbers['namepix control ' + json.dumps(looks)] = m
                     record('Namepix: control, GL testNameLooks %s fails (%s)' % (json.dumps(looks), want), any(f.startswith(want) for f in fails), {**m, 'fails': fails})
             if ratio == 1 and label == 'roadmap':
-                gl.evaluate("() => { const g = TauExplorer.graph, row = TauGLNameStyles.ROWS[TauGLNameStyles.ROW.star]; g.__weight = row.weight; row.weight = 400; g.textAtlas.reset(); g.measure.clear(); g.fontsVersion++; g.render(); }")
+                gl.evaluate("() => { const g = TauExplorer.graph, row = TauGLNameStyles.ROWS[TauGLNameStyles.ROW.constellation]; g.__weight = row.weight; row.weight = 700; g.textAtlas.reset(); g.measure.clear(); g.fontsVersion++; g.render(); }")
                 m, fails = name_pix('control weight', svg, gl, record_it=False)
-                gl.evaluate("() => { const g = TauExplorer.graph, row = TauGLNameStyles.ROWS[TauGLNameStyles.ROW.star]; row.weight = g.__weight; g.textAtlas.reset(); g.measure.clear(); g.fontsVersion++; g.render(); }")
-                record('Namepix: control, the layers\' name weight changed in GL\'s table fails (light)', any(f.startswith('light') for f in fails), {**m, 'fails': fails})
+                gl.evaluate("() => { const g = TauExplorer.graph, row = TauGLNameStyles.ROWS[TauGLNameStyles.ROW.constellation]; row.weight = g.__weight; g.textAtlas.reset(); g.measure.clear(); g.fontsVersion++; g.render(); }")
+                record('Namepix: control, the roadmaps\' name weight 400 -> 700 in GL\'s table fails (light)', any(f.startswith('light') for f in fails), {**m, 'fails': fails})
             if ratio == 1.25 and label == 'overview':
                 gl.evaluate("() => { const g = TauExplorer.graph; g.alignCanvas = false; g.resize(); }"); settle(gl, 300)
                 m, fails = name_pix('control align', svg, gl, record_it=False)
@@ -1869,8 +1886,10 @@ def namepix(browser):
                 record('Namepix: control, at 1.25 the canvas alignment off fails (sharpness)', 'sharpness' in fails, {**m, 'fails': fails})
         if ratio == 1:
             for page in (svg, gl):
-                names_at(page, cams['area'], setup['roadmapId'])
+                names_at(page, cams['roadmap'], setup['roadmapId'])
             name_pix('roadmap selected ratio 1', svg, gl, selected=setup['roadmapId'])
+            for page in (svg, gl):
+                page.evaluate("() => TauExplorer.graph.select(null)")
         ctx_svg.close(); ctx_gl.close()
     for size in ((390, 844), (568, 320)):
         (ctx_svg, svg), (ctx_gl, gl) = namepix_page(browser, {'width': size[0], 'height': size[1]})

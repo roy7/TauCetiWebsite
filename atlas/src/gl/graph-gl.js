@@ -469,7 +469,11 @@
     // (2.3), then the ring labels' quads, which follow the camera, every frame. testNames (checks only): false draws no
     // names and no ring labels, 'rings' the ring labels only, 'names' the names only.
     namesPass(frame) {
-      const atlas = this.textAtlas, programs = this.programs, rings = this.ringEntries(frame);
+      const atlas = this.textAtlas, programs = this.programs;
+      // The rows rasterised in their own colour (1.2: name-styles.js inColour; checks: testInColour, a list of row names).
+      const inColour = this.testInColour || TauGLNameStyles.IN_COLOUR;
+      if (this.inColourOf !== inColour || this.inColourAtlas !== atlas) { this.inColourOf = inColour; this.inColourAtlas = atlas; atlas.setInColour(new Set(inColour)); }
+      const rings = this.ringEntries(frame);
       if (atlas.setScale(this.atlasScale(frame))) this.atlasGeneration++;
       const started = performance.now(), measured = this.measure.ms;
       const solved = this.solveNames();

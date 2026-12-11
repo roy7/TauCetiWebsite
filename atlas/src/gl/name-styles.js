@@ -34,6 +34,9 @@
   ];
   const ROW = {};
   ROWS.forEach((row, index) => { ROW[row.name] = index; if (row.opacity === undefined) row.opacity = 1; });
+  // The rows whose cells are rasterised in their own fill colour rather than white (1.2: Skia's glyph contrast depends
+  // on the colour; for a kind whose light is off against the SVG's).
+  const IN_COLOUR = ROWS.filter(row => row.inColour).map(row => row.name);
 
   // The row of a name: its kind, and for a galaxy whether it is a field's (is-field), for a Mathlib item whether it is a
   // landmark (is-landmark), for a card's first line the heading's.
@@ -65,5 +68,5 @@
   // graph.js keeps the lines by text and width in a map, emptied at 20,000 (a cache only): the lines are the same.
   function wrapText(text, maxChars, maxLines) { return wrapLines(text, maxChars, maxLines); }
 
-  window.TauGLNameStyles = { FAMILY, HALO, ROWS, ROW, rowOf, font, shown, normalizeText, wrapText };
+  window.TauGLNameStyles = { IN_COLOUR, FAMILY, HALO, ROWS, ROW, rowOf, font, shown, normalizeText, wrapText };
 })();
