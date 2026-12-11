@@ -28,6 +28,10 @@ args = [a for a in sys.argv[1:]]
 url = (args[0] if args else (REPO / 'index.html').as_uri()).split('#')[0]
 out = Path(args[1]) if len(args) > 1 else REPO / 'tests' / 'fixtures' / 'gl' / 'pick.json'
 
+# The SVG page without links (G3's; the checker's scope g2c): graph.js's indexEdges gives none.
+NO_LINKS = """(() => { let kept;
+  const empty = () => ({ star: new Map(), constellation: new Map(), related: new Map(), artefact: new Map() });
+  Object.defineProperty(window, 'TauGraph', { configurable: true, get: () => kept, set: cls => { kept = cls; if (cls && cls.prototype && cls.prototype.indexEdges) cls.prototype.indexEdges = empty; } }); })();"""
 SVG_SETTLE = """() => { const g = TauExplorer.graph; g.settlePan(true); for (let i = 0; i < 16; i++) { g.settleNames = true; g.render(); if (!g.labelsDue) break; } return !g.labelsDue; }"""
 # The roadmap with the most layers (and a figure), and four test papers on it (validate_gl_browser.py's PAPERS).
 SETUP = """() => { const g = TauExplorer.graph, u = TauExplorer.getUniverse();
@@ -96,6 +100,7 @@ def main():
 
         def page_for(viewport, coarse=False, still=False):
             ctx = browser.new_context(viewport=viewport, device_scale_factor=1, reduced_motion='reduce' if still else 'no-preference', **({'is_mobile': True, 'has_touch': True} if coarse else {}))
+            ctx.add_init_script(NO_LINKS)
             page = ctx.new_page()
             if url.startswith('file:'):
                 page.route('http://**/*', lambda route: route.abort()); page.route('https://**/*', lambda route: route.abort())
@@ -148,6 +153,14 @@ def main():
 
         def move(x, y, action='move'):
             mouse[:] = [x, y]; page.mouse.move(x, y); log(action)
+
+        # Back to the overview with nothing selected, after a click that selected (and travelled).
+        def reset():
+            page.keyboard.press('Escape'); log('key Escape')
+            page.evaluate("() => TauExplorer.graph.fitAll(false)"); log('travel by script')
+
+        def pick_at(x, y):
+            return page.evaluate("([x, y]) => { const g = TauExplorer.graph, b = g.chartBox(), p = g.pick(x - b.left, y - b.top); return p ? [p.id, p.tier] : null; }", [x, y])
 
         pts = page.evaluate(POINTS)
         if len(pts['roadmaps']) < 4 or not pts['names'] or not pts['bare']:
@@ -203,18 +216,24 @@ def main():
         for a, b in pairs:
             e = page.evaluate(EDGE, [[a[0], a[1]], [b[0], b[1]], a[2]])
             if e and e[2] and e[2][0] == b[2]:
-                across = e; break
+                (px, py), (qx, qy) = e[0], e[1]
+                dx, dy = qx - px, qy - py; L = math.hypot(dx, dy) or 1
+                p0, q0 = pick_at(px - dx / L * 2, py - dy / L * 2), pick_at(qx + dx / L * 2, qy + dy / L * 2)
+                if p0 and q0 and p0[0] == a[2] and q0[0] == b[2]:
+                    across = e; break
         if across:
             (px, py), (qx, qy) = across[0], across[1]
             dx, dy = qx - px, qy - py; L = math.hypot(dx, dy) or 1
             move(px - dx / L * 2, py - dy / L * 2); page.mouse.down(); log('down')
             move(qx + dx / L * 2, qy + dy / L * 2, 'move pressed'); page.mouse.up(); log('up (across two roadmaps)')
+            reset()
         else:
             data['notes'].append('no two roadmaps within the click distance')
         e = page.evaluate(EDGE, [[r[1][0], r[1][1]], [r[1][0] + 60, r[1][1]], r[1][2]])
         if e and e[2] is None:
             (px, py), (qx, qy) = e[0], e[1]
             move(px - 2, py); page.mouse.down(); log('down'); move(qx + 2, qy, 'move pressed'); page.mouse.up(); log('up (roadmap to bare)')
+            reset()
         else:
             data['notes'].append('no bare point beside a roadmap')
         # A name and a mark, the bare map and a name: from a name's rect edge outwards.
@@ -228,13 +247,18 @@ def main():
                 (px, py), (qx, qy), beyond = e
                 if beyond and beyond[1] in ('roadmap', 'star', 'artefact', 'core') and not done_name_mark:
                     move(px, py); page.mouse.down(); log('down'); move(qx + (qx - px) * 2, qy + (qy - py) * 2, 'move pressed'); page.mouse.up(); log('up (name to mark)'); done_name_mark = True
+                    reset()
                 elif beyond is None and not done_bare_name:
                     move(qx + (qx - px) * 2, qy + (qy - py) * 2); page.mouse.down(); log('down'); move(px, py, 'move pressed'); page.mouse.up(); log('up (bare to name)'); done_bare_name = True
+                    reset()
             if done_name_mark and done_bare_name: break
         if not done_name_mark: data['notes'].append('no mark beside a name')
         if not done_bare_name: data['notes'].append('no bare point beside a name')
         # A held-button drag (past the click distance) across where two roadmaps, a name and the sun lie at the press.
+        reset()
         pts = page.evaluate(POINTS); r = pts['roadmaps']
+        if len(r) < 2 or not pts['names']:
+            raise SystemExit('the overview lacks roadmaps or names for the drag')
         route = [pts['bare'], r[0][:2], r[1][:2], pts['names'][0][:2]] + ([pts['sun']] if pts['sun'] else []) + [pts['bare']]
         move(*route[0]); page.mouse.down(); log('down (drag)')
         for (x0, y0), (x1, y1) in zip(route, route[1:]):
@@ -248,6 +272,11 @@ def main():
         page.evaluate("([x, y]) => TauExplorer.graph.svg.node().dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: x, clientY: y }))", pts['bare']); log('script click')
         ctx.close()
         browser.close()
+    # Each event's drawn roadmaps only as far as the path refers to them (its picks and hovers): the replay asks whether
+    # what was under the mouse is still drawn.
+    used = {e['pick'][0] for e in data['path'] if e['pick']} | {e['hoveredId'] for e in data['path'] if e['hoveredId']}
+    for e in data['path']:
+        e['visible'] = [i for i in e['visible'] if i in used]
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(data, separators=(',', ':')))
     print('wrote', out, len(data['cameras']), 'cameras,', sum(len(c['points']) for c in data['cameras']), 'points,', len(data['path']), 'path events; notes:', data['notes'])

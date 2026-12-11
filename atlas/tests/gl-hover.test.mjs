@@ -169,9 +169,11 @@ function replayFailures(mtest) {
     if (a.startsWith('move') || a === 'drag') { g.dragging = a === 'drag' || a === 'move pressed' ? g.dragging : false; apply(H.move(m, g, p, e.x, e.y, present)); }
     else if (a.startsWith('down')) { apply(H.move(m, g, p, e.x, e.y, present)); H.press(m, p); const to = H.pressFocus(p); focusTo(to, p && p.tier); if ((focus ? focus.id : null) !== e.focus) out.push(`#${n} ${a}: press focus ${focus && focus.id}, SVG ${e.focus}`); }
     else if (a.startsWith('up')) {
-      H.release(m, p, true);
+      // The release's pick: the record before it at the same point (this one is taken after the click's travel).
+      const before = path[n - 1], rel = before && before.x === e.x && before.y === e.y ? asPick(before.pick) : p;
+      H.release(m, rel, true);
       if (e.clicks > clicks) {
-        const act = H.click(m, p, false);
+        const act = H.click(m, rel, false);
         if (act && act.select !== undefined) { if (e.selectedId !== act.select) out.push(`#${n} ${a}: click selects ${act.select}, SVG selected ${e.selectedId}`); g.selectedId = e.selectedId; }
         else if (act && act.clear) { if (e.selectedId !== null) out.push(`#${n} ${a}: click clears, SVG selected ${e.selectedId}`); g.selectedId = null; }
         else if (act && act.toggleDisk) g.diskState = e.diskState;

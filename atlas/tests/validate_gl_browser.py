@@ -2979,7 +2979,8 @@ SVG_HIT = """id => { const g = TauExplorer.graph, u = g.universe, n = u.byId.get
 def picking_pages(browser, viewport, coarse=False, ratio=1):
     pages = []
     for renderer in ('svg', 'gl'):
-        ctx, page = open_page(browser, renderer, viewport=viewport, device_scale_factor=ratio, **({'is_mobile': True, 'has_touch': True} if coarse else {}))
+        # The SVG page without links (G3's), as the checker's scope g2c has it.
+        ctx, page = open_page(browser, renderer, init=NO_LINKS if renderer == 'svg' else None, viewport=viewport, device_scale_factor=ratio, **({'is_mobile': True, 'has_touch': True} if coarse else {}))
         page.evaluate("() => TauExplorer.graph.setLanded({})")
         home(page)
         page.mouse.move(1, 1)
