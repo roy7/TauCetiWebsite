@@ -23,6 +23,10 @@ float clamp01(float x) { return clamp(x, 0., 1.); }
 float grainOf(float k) { return 1. + .6 * clamp01((12. - 30. * k) / 8.); }
 float farFade(float k) { return clamp01((22. - 30. * k) / 8.); }
 float nearFade(float k) { float radius = 30. * k; return .34 * clamp01((radius - 2.5) / 2.) * clamp01((60. - radius) / 20.); }
+// The near dust's light, of what its specks would carry: Chrome's GPU rasteriser draws the SVG's .9 px near specks at
+// about a third of their light (SVG/GL .34 to .41 on a real GPU, 2026-12-10), so GL draws them so too; software Skia
+// (SwiftShader) draws them in full. May be tuned.
+const float NEAR_LIGHT = 1. / 3.;
 `;
   const clamp01 = x => Math.max(0, Math.min(1, x));
   const fades = k => ({ far: clamp01((22 - 30 * k) / 8), near: .34 * clamp01((30 * k - 2.5) / 2) * clamp01((60 - 30 * k) / 20) });
@@ -70,7 +74,8 @@ out vec4 colour;
 void main() {
   // The pixel's offset from the speck's centre, in device pixels (a point's fragments are measured from its centre).
   // A far speck's light is FAR_LIGHT of its area's: GPU-rasterised SVG gives the far dust about that much (GL/SVG
-  // 1.15 to 1.18 on a real GPU, step G1a). The near specks keep their area: the GPU's SVG leaves most of them out.
+  // 1.15 to 1.18 on a real GPU, step G1a). The near specks keep their area here; their light is cut in the
+  // composition (NEAR_LIGHT).
   float cover = discCover(length((gl_PointCoord - .5) * v_size), v_radius) * (v_near == 1 ? 1. : FAR_LIGHT);
   if (cover <= 0.) discard;
   colour = vec4(v_key.rgb * cover, v_key.a);
@@ -100,7 +105,7 @@ void main() {
   vec4 row = texelFetch(u_galaxies, ivec2(g, 0), 0);
   vec3 o = min(vec3(.95), row.a * vec3(.5, 1., 1.5));
   float union_ = 1. - (1. - t.r * o.x) * (1. - t.g * o.y) * (1. - t.b * o.z);
-  float alpha = union_ * (u_near == 1 ? nearFade(u_scale) : farFade(u_scale));
+  float alpha = union_ * (u_near == 1 ? NEAR_LIGHT * nearFade(u_scale) : farFade(u_scale));
   if (alpha <= 0.) discard;
   colour = vec4(row.rgb * alpha, alpha);
 }`;

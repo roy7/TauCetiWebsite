@@ -415,12 +415,17 @@ def screenshots(browser):
     control('Disk open, the rules at its rim, the SVG rules hidden', rim, None, '.tau-sector-rule')
     for page in (svg, gl):
         page.evaluate("() => TauExplorer.graph.setDisk('closed', false)")
-    # The near dust alone is a few faint specks among the rules: its light is compared where it is. The SVG chart with
-    # and without its near dust gives the pixels it covers and its light there; the GL chart's light over the same
-    # base (the SVG without near dust) must come to the same within a factor of 2. A near speck is .9 px wide: the
-    # shaders keep its area (.64 px² of light), while Skia draws so small a round cap with about a pixel's, so here the
-    # SVG's carry about 1.5 times the GL's (the far specks, 1.2 to 2 px, about 12% less). The control is the SVG's near
-    # dust hidden: its light is 0.
+    # The near dust alone is a few faint specks among the rules: its light is compared. Each chart is taken with and
+    # without its near dust (the GL one by skipping its near pass), and each's light is summed over the whole chart
+    # against its own base. (A shared base, the SVG's, counted the two bases' differences along the rules as light, and
+    # a mask of the pixels lifted by more than 2 leaves out most of the dimmed GL dust, which lifts a pixel by 1 or 2:
+    # SVG/GL 2.6 on the GPU and 3.4 in software that way, 2026-12-10.) GL draws the near dust at a third of its specks'
+    # light (NEAR_LIGHT, program-dust.js). Software and GPU agree: before that third SVG/GL was about .4 in both (the
+    # old software pass, 1.4, was the shared base's artefact); after it, 1.26 on the GPU (RTX 5060 Ti) and 1.24 to 1.79
+    # in software. The software sum varies from run to run because the SVG near dust also darkens a few thousand pixels
+    # by up to 1 level, mostly blue, next to its specks (cause unconfirmed, likely its order against the rules; GL
+    # darkens none). So the ratio SVG/GL must be 1 within a factor of 2, on the GPU and in software alike. The control
+    # is the SVG's near dust hidden: its light is 0.
     for page in (svg, gl):
         page.evaluate("() => TauExplorer.graph.select(null)")
         camera_to(page, cams['near'])
@@ -429,13 +434,22 @@ def screenshots(browser):
     style = svg.add_style_tag(content='.tau-dust-near { display: none !important; }'); settle(svg, 300)
     base = shot(svg)
     style.evaluate("e => e.remove()")
-    mask = (np.abs(with_dust - base).max(axis=2) > 2) | (np.abs(gl_image - base).max(axis=2) > 2)
-    light = lambda image: float((image - base)[mask].mean(axis=1).sum())
-    ratio = round(light(with_dust) / max(1., light(gl_image)), 3)
-    hidden = round(light(base) / max(1., light(gl_image)), 3)
-    numbers['near dust light, SVG over GL'] = {'pixels': int(mask.sum()), 'svg': round(light(with_dust), 1), 'gl': round(light(gl_image), 1), 'ratio': ratio, 'ratio with the SVG near dust hidden': hidden}
-    record('Near dust: the GL near dust carries the SVG\'s light within a factor of 2', .5 <= ratio <= 2, numbers['near dust light, SVG over GL'])
-    record('Control Near dust, the SVG near dust hidden fails the light ratio', not (.5 <= hidden <= 2), numbers['near dust light, SVG over GL'])
+    no_near = """on => { const d = TauExplorer.graph.programs.dust; if (!d.__draw) d.__draw = d.draw;
+      d.draw = on ? d.__draw : function (f, which, t) { return which === 'near' ? 0 : d.__draw.call(this, f, which, t); }; TauExplorer.graph.render(); }"""
+    gl.evaluate(no_near, False); settle(gl, 300)
+    gl_base = shot(gl)
+    gl.evaluate(no_near, True); settle(gl, 300)
+    light = lambda image, under: float((image - under).mean(axis=2).sum())
+    svg_light, gl_light = light(with_dust, base), light(gl_image, gl_base)
+    ratio = round(svg_light / max(1., gl_light), 3)
+    hidden = round(light(base, base) / max(1., gl_light), 3)
+    aim = 1.
+    lifted = lambda image, under: int((np.abs(image - under).max(axis=2) > 2).sum())
+    numbers['near dust light, SVG over GL'] = {'svg': round(svg_light, 1), 'gl': round(gl_light, 1), 'ratio': ratio, 'ratio with the SVG near dust hidden': hidden, 'aim': aim,
+                                                'pixels lifted over 2, svg and gl': [lifted(with_dust, base), lifted(gl_image, gl_base)],
+                                                'bases, mean difference': round(float(np.abs(base - gl_base).mean()), 3)}
+    record('Near dust: the GL near dust carries the SVG\'s light within a factor of 2', aim / 2 <= ratio <= aim * 2, numbers['near dust light, SVG over GL'])
+    record('Control Near dust, the SVG near dust hidden fails the light ratio', not (aim / 2 <= hidden <= aim * 2), numbers['near dust light, SVG over GL'])
     ctx_svg.close(); ctx_gl.close()
 
     # A phone held sideways with a roadmap open: the chart is under 160 px and the map is drawn at 160 and scaled into it.
