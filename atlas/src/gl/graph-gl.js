@@ -4,8 +4,9 @@
    disk on hover and click), the landed clouds, and export and print through the SVG renderer (D11). Step G2a: the
    roadmaps' marks (routes, roadmaps, figures, layers' stars, papers) in their unhighlighted looks, with the per-frame
    pass (pass.js) that decides which are drawn and which roadmaps are resolved. Everything else on the surface exists
-   and keeps its state, so that the page runs: names (G2b), picking and the highlight (G2c), links and open pull
-   requests (G3) and the disk (G4) come in later steps, and until then pick() finds only the sun and tabStops() is empty.
+   and keeps its state, so that the page runs. Step G2b: the names. Step G2c: picking (pick.js), hover, clicks and the
+   cursor (hover.js), the highlight looks (program-ring.js), the keyboard stops (stops.js) and the tooltip. Links and open
+   pull requests (G3) and the disk (G4) come in later steps.
 
    The renderer never writes onto the universe's objects (D1): its own records (progress, the stars' clocks) are kept
    here, so that an SVG graph built beside it, or after it, shares the universe safely. */
@@ -90,6 +91,10 @@
       this.scale.setAttribute('aria-hidden', 'true');
       Object.assign(this.scale.style, { position: 'absolute', left: 0, top: 0, width: '100%', height: '100%', visibility: 'hidden', pointerEvents: 'none' });
       container.appendChild(this.scale);
+      // The keyboard stops (stops.js, DESIGN-V2-G2C.md 5), owned by the canvas's group.
+      this.stops = TauGLStops.create(container, { focus: (id, el) => this.stopFocus(id, el), blur: id => this.stopBlur(id), key: (id, event) => this.stopKey(id, event) });
+      canvas.setAttribute('aria-owns', this.stops.layer.id);
+      this.stopsStats = { count: 0, refreshes: 0, ms: null }; this.listsVersion = 0;
 
       TauGLCamera.bindZoom(this);
       this.listen();
@@ -158,6 +163,12 @@
       }
       const result = TauGLPass.run(this.scene.marks.pass, { rect: this.visibleRect(.15), k, resolve: 18, inner }, this.state.bytes);
       if (result.changed) this.state.upload();
+      // The lists' content changed (ids in order): the stops are due again (5.2).
+      const lists = result.lists, kept = this.keptLists || (this.keptLists = {});
+      if (['roadmaps', 'stars', 'artefacts'].some(name => { const a = lists[name], b = kept[name]; return !b || a.length !== b.length || a.some((v, i) => v !== b[i]); })) {
+        ['roadmaps', 'stars', 'artefacts'].forEach(name => { kept[name] = Int32Array.from(lists[name]); });
+        this.listsVersion++;
+      }
       this.visibleMarks = result.lists; this.passMs = performance.now() - started;
       return result.runs;
     }
@@ -221,7 +232,15 @@
       this.onMouseDown = event => {
         if (this.destroyed || event.button) return;
         clearTimeout(this.pressTimer);
-        TauGLHover.press(this.hover, this.pickClient(event.clientX, event.clientY));
+        const pick = this.pickClient(event.clientX, event.clientY);
+        TauGLHover.press(this.hover, pick);
+        // A press focuses what it lands on if that has a stop (1.4.6, 5.4); elsewhere the browser's default focuses the body.
+        const id = TauGLHover.pressFocus(pick);
+        if (id != null) {
+          if (this.stopsPending && !this.stops.elements.has(id)) this.refreshStops();
+          const el = this.stops.elements.get(id);
+          if (el) { event.preventDefault(); this.pressFocusing = true; try { el.focus({ preventScroll: true }); } finally { this.pressFocusing = false; } }
+        }
       };
       // The release, wherever it is: its pick if on the canvas (a click may follow, in this task), else none (no click
       // comes to the canvas). A release that no click uses is cleared at the next task.
@@ -239,6 +258,9 @@
         this.clicked(TauGLHover.click(this.hover, this.pickClient(event.clientX, event.clientY), Date.now() < this.suppressClicksUntil));
       };
       this.onCancel = () => { clearTimeout(this.pressTimer); TauGLHover.cancel(this.hover); };
+      // Tab flushes a due refresh of the stops before the browser moves focus (5.2), as graph.js's tabKey settles a drag.
+      this.onTabKey = event => { if (event.key === 'Tab' && this.stopsPending && !this.gesturing()) this.refreshStops(); };
+      document.addEventListener('keydown', this.onTabKey, true);
       window.addEventListener('mousemove', this.onMouseMove, true);
       window.addEventListener('mouseup', this.onMouseUp, true);
       window.addEventListener('blur', this.onCancel);
@@ -285,6 +307,7 @@
         if (viewport) { viewport.removeEventListener('scroll', this.onScroll); viewport.removeEventListener('resize', this.onScroll); }
         canvas.removeEventListener('webglcontextlost', this.onLost); canvas.removeEventListener('webglcontextrestored', this.onRestored);
         canvas.removeEventListener('click', this.onClick); canvas.removeEventListener('mousedown', this.onMouseDown);
+        document.removeEventListener('keydown', this.onTabKey, true);
         window.removeEventListener('mousemove', this.onMouseMove, true); window.removeEventListener('mouseup', this.onMouseUp, true); window.removeEventListener('blur', this.onCancel);
         box.removeEventListener('mouseleave', this.onMouseLeave); box.removeEventListener('pointercancel', this.onCancel);
         box.removeEventListener('touchstart', this.onTouchStart, { capture: true }); box.removeEventListener('touchend', this.onTouchEnd, { capture: true });
@@ -522,6 +545,7 @@
       draws += p.names.draw(frame, 'names', this.textAtlas.textures);
       this.frames++; this.draws = draws; this.lastFrameMs = performance.now() - started;
       this.hoverFrame();
+      this.stopsFrame();
       // The sector rules' inner end follows the disk while it opens or closes (setDisk): a frame each until it is there.
       if (this.ruleTween && started < this.ruleTween.start + this.ruleTween.duration) this.loop.request();
       else this.ruleTween = null;
@@ -1012,7 +1036,81 @@
       }
       return texts;
     }
-    tabStops() { return []; }
+    // ----- keyboard stops (DESIGN-V2-G2C.md 5) ------------------------------------------------------------------
+    // After a drawn frame: a refresh is due when the lists, the progress, the disk or the universe changed (stopsKey), or
+    // the camera, the view or the fit since the last placement; it runs once things are still (scheduleStops). The
+    // focused stop follows a moving camera meanwhile. testStops.key 'pickVersion' (checks only): due at every frame.
+    stopsFrame() {
+      const t = this.transform, fit = this.boxFit(), test = this.testStops || {};
+      const key = [this.listsVersion, this.progressVersion, this.diskState, this.universe, test.key === 'pickVersion' ? this.pickVersion : 0];
+      const placement = [t.x, t.y, t.k, this.width, this.height, fit.fit, fit.x, fit.y];
+      const same = (a, b) => !!a && a.length === b.length && a.every((v, i) => v === b[i]);
+      if (!same(this.stopsKey, key) || !same(this.stopsPlacement, placement)) { this.stopsWanted = [key, placement]; this.scheduleStops(); }
+      const focused = document.activeElement;
+      if (focused && focused.__stop && this.stops.elements.get(focused.__stop.id) === focused) this.stops.place(focused.__stop.id, this.screenOf(focused.__stop.id));
+    }
+    // 90 ms after the last change, then when the browser is idle (at most 200 ms on), and only with no gesture, travel or
+    // frame under way.
+    scheduleStops() {
+      this.stopsPending = true;
+      clearTimeout(this.stopsTimer);
+      if (this.stopsIdle && window.cancelIdleCallback) window.cancelIdleCallback(this.stopsIdle);
+      this.stopsIdle = null;
+      this.stopsTimer = setTimeout(() => {
+        if (this.destroyed) return;
+        const run = () => { this.stopsIdle = null; if (this.destroyed || !this.stopsPending) return; if (this.gesturing() || this.busy || this.renderScheduled) { this.scheduleStops(); return; } this.refreshStops(); };
+        if (window.requestIdleCallback) this.stopsIdle = window.requestIdleCallback(run, { timeout: 200 }); else run();
+      }, 90);
+    }
+    // The refresh (stops.js): the stops of the last drawn frame.
+    refreshStops() {
+      if (!this.pickInput || !this.universe || this.destroyed) return;
+      const started = performance.now(), u = this.universe, base = this.markBase(), test = this.testStops || {};
+      const open = this.diskState === 'open', sun = u.core && u.disk ? { id: u.core.id, label: TauGLPick.sunLabel(open), title: TauGLPick.SUN_TITLE, expanded: String(open) } : null;
+      const entries = TauGLStops.order({ sun, ids: base.ids, lists: this.visibleMarks, textsOf: id => this.textsOf(id), boxOf: id => this.screenOf(id), test });
+      this.stops.refresh(entries, test.reorder === 'rebuild');
+      clearTimeout(this.stopsTimer);
+      if (this.stopsIdle && window.cancelIdleCallback) window.cancelIdleCallback(this.stopsIdle);
+      this.stopsIdle = null; this.stopsPending = false;
+      if (this.stopsWanted) { [this.stopsKey, this.stopsPlacement] = this.stopsWanted; this.stopsWanted = null; }
+      this.stopsStats = { count: entries.length, refreshes: this.stopsStats.refreshes + 1, ms: performance.now() - started };
+    }
+    // A stop's focus: the object hovered (graph.js, bindInteractions), on coarse pointers too; the sun's shows its ring
+    // while its focus is visible (by the keyboard, or by script where :focus-visible matches; not by a press).
+    stopFocus(id, el) {
+      if (this.universe && this.universe.core && id === this.universe.core.id) {
+        let visible = false;
+        try { visible = !this.pressFocusing && el.matches(':focus-visible'); } catch (error) { visible = !this.pressFocusing; }
+        this.sunRing = visible;
+      } else this.hoveredId = id;
+      this.scheduleRender();
+    }
+    stopBlur(id) {
+      if (this.universe && this.universe.core && id === this.universe.core.id) this.sunRing = false;
+      else this.hoveredId = null;
+      this.scheduleRender();
+    }
+    // Enter or Space: the object selected (onSelect), the sun's disk opened or closed.
+    stopKey(id, event) {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault(); event.stopPropagation();
+      const u = this.universe;
+      if (!u) return;
+      if (u.core && id === u.core.id) { this.toggleDisk(); return; }
+      const node = u.byId.get(id);
+      if (node && this.options.onSelect) this.options.onSelect(node);
+    }
+    // The objects Tab walks through, in its order, with their names (graph.js, tabStops): a due refresh flushed first.
+    tabStops() {
+      if (this.stopsPending && !this.gesturing()) this.refreshStops();
+      return this.stops.list();
+    }
+    // The object of an element of the chart (graph.js, pickOf): a stop's.
+    pickOf(element) {
+      const stop = element && element.__stop;
+      if (!stop || this.stops.elements.get(stop.id) !== element) return element === this.container || element === this.canvas ? null : undefined;
+      return { id: stop.id, kind: stop.kind, tier: { constellation: 'roadmap', star: 'star', artefact: 'artefact', core: 'core' }[stop.kind] };
+    }
     // The text the browser shows over an object as its tooltip (graph.js, tooltipOf): a roadmap's, layer's or paper's
     // drawn in the last frame, the sun's while there is a disk; else null.
     tooltipOf(id) {
@@ -1077,7 +1175,7 @@
         routes: universe.routes.map(({ source, target, dependencies, witnesses, strong }) => ({ source, target, dependencies, witnesses, strong: !!strong })),
         labelBoxes,
         diskState: this.diskState || null,
-        gl: { frames: this.frames, draws: this.draws, frameMs: this.lastFrameMs, passMs: this.passMs === undefined ? null : this.passMs, lost: this.lost, failed: this.failed, buffer: [this.gl.drawingBufferWidth, this.gl.drawingBufferHeight], twinMs: this.twinMs === undefined ? null : this.twinMs, twinLabelsDue: this.twinLabelsDue === undefined ? null : this.twinLabelsDue, routeMs: this.programs && this.programs.strokes ? this.programs.strokes.buildMs : null, keepMs: this.keepMs === undefined ? null : this.keepMs, names: this.nameStats || null, pick: { ms: this.moveMs === undefined ? null : this.moveMs, pickMs: this.pickMs === undefined ? null : this.pickMs, version: this.pickVersion || 0 } }
+        gl: { frames: this.frames, draws: this.draws, frameMs: this.lastFrameMs, passMs: this.passMs === undefined ? null : this.passMs, lost: this.lost, failed: this.failed, buffer: [this.gl.drawingBufferWidth, this.gl.drawingBufferHeight], twinMs: this.twinMs === undefined ? null : this.twinMs, twinLabelsDue: this.twinLabelsDue === undefined ? null : this.twinLabelsDue, routeMs: this.programs && this.programs.strokes ? this.programs.strokes.buildMs : null, keepMs: this.keepMs === undefined ? null : this.keepMs, names: this.nameStats || null, stops: { count: this.stopsStats.count, pending: !!this.stopsPending, refreshes: this.stopsStats.refreshes, ms: this.stopsStats.ms }, pick: { ms: this.moveMs === undefined ? null : this.moveMs, pickMs: this.pickMs === undefined ? null : this.pickMs, version: this.pickVersion || 0 } }
       };
     }
     // What the last frame's pass drew, by id, in the scene's order: areas, roadmaps, resolved roadmaps, layers, papers (as
@@ -1217,7 +1315,8 @@
     destroy() {
       if (this.destroyed) return;
       this.destroyed = true; this.loop.stop();
-      clearTimeout(this.focusTimer); clearTimeout(this.lostTimer); clearTimeout(this.diskTimer); clearTimeout(this.pressTimer);
+      clearTimeout(this.focusTimer); clearTimeout(this.lostTimer); clearTimeout(this.diskTimer); clearTimeout(this.pressTimer); clearTimeout(this.stopsTimer);
+      if (this.stopsIdle && window.cancelIdleCallback) window.cancelIdleCallback(this.stopsIdle);
       if (this.observer) this.observer.disconnect();
       if (this.pixelObserver) this.pixelObserver.disconnect();
       if (this.overlayWatch) this.overlayWatch.disconnect();
@@ -1239,7 +1338,7 @@
         if (lose) lose.loseContext();
       }
       this.table = null; this.state = null; this.scene = null;
-      this.canvas.remove(); if (this.scale) this.scale.remove();
+      this.canvas.remove(); if (this.scale) this.scale.remove(); if (this.stops) this.stops.destroy();
       if (this.containerPosition !== undefined) this.container.style.position = this.containerPosition;
       if (this.containerOverflow !== undefined) this.container.style.overflow = this.containerOverflow;
     }

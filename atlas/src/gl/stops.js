@@ -1,0 +1,110 @@
+/* The GL renderer's keyboard stops (DESIGN-V2-G2C.md 5): a hidden layer of one element per focusable object of the
+   settled scene, in the SVG's Tab order (the sun when the data has a disk, the roadmaps, the layers, the papers, each in
+   the scene's order), each with the role, name and description of its SVG mark, placed over its object. The canvas owns
+   the layer (aria-owns), so that the stops sit inside the map's group as the SVG's marks do.
+
+   Two parts: order and plan are pure (Node-tested, gl-stops.test.mjs); create makes the layer and refreshes it, reusing
+   elements by id and never moving the focused one, so that focus survives a refresh. */
+(function () {
+  'use strict';
+  let serial = 0;
+
+  // The stops of a frame, in Tab order. input: { sun: { id, label, title, expanded } or null, ids: { roadmaps, stars,
+  // artefacts } (scene ids), lists: the pass's lists (indices), textsOf(id) → { label, title }, boxOf(id) → { x, y, r }
+  // or null, test: { reversed } (checks only) }. → [{ id, kind, label, title, expanded, box }]
+  function order(input) {
+    const out = [];
+    if (input.sun) out.push({ id: input.sun.id, kind: 'core', label: input.sun.label, title: input.sun.title, expanded: input.sun.expanded, box: input.boxOf(input.sun.id) });
+    [['roadmaps', 'constellation'], ['stars', 'star'], ['artefacts', 'artefact']].forEach(([list, kind]) => {
+      const ids = input.ids[list];
+      (input.lists[list] || []).forEach(i => { const id = ids[i], texts = input.textsOf(id); out.push({ id, kind, label: texts.label, title: texts.title, expanded: null, box: input.boxOf(id) }); });
+    });
+    if (input.test && input.test.reversed) out.reverse();
+    return out;
+  }
+
+  // How to bring the layer's children (old ids, in DOM order, those absent from the new order already removed) into the
+  // new order without moving the focused one: the longest run of old elements already in order (through the focused one)
+  // stays, every other one is inserted before its successor, from the end. → [[id, beforeId or null], ...] in the order
+  // to apply.
+  function plan(oldIds, newIds, focusedId) {
+    const at = new Map(oldIds.map((id, i) => [id, i])), pos = newIds.map(id => at.has(id) ? at.get(id) : -1);
+    const f = focusedId != null && at.has(focusedId) ? newIds.indexOf(focusedId) : -1;
+    const keep = new Set();
+    // The longest increasing run of old positions among the indices given (those with old elements), as new indices.
+    const lis = indices => {
+      const tails = [], prev = new Array(indices.length).fill(-1), tailAt = [];
+      indices.forEach((ni, j) => {
+        const v = pos[ni];
+        let lo = 0, hi = tails.length;
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (tails[mid] < v) lo = mid + 1; else hi = mid; }
+        tails[lo] = v; tailAt[lo] = j; prev[j] = lo ? tailAt[lo - 1] : -1;
+      });
+      for (let j = tails.length ? tailAt[tails.length - 1] : -1; j >= 0; j = prev[j]) keep.add(indices[j]);
+    };
+    const all = newIds.map((id, i) => i).filter(i => pos[i] >= 0);
+    if (f >= 0) {
+      lis(all.filter(i => i < f && pos[i] < pos[f])); keep.add(f); lis(all.filter(i => i > f && pos[i] > pos[f]));
+    } else lis(all);
+    const ops = [];
+    for (let i = newIds.length - 1; i >= 0; i--) if (!keep.has(i)) ops.push([newIds[i], i + 1 < newIds.length ? newIds[i + 1] : null]);
+    return ops;
+  }
+
+  // A box written again only when an edge moved 1 px or more (5.2).
+  const moved = (a, b) => !a || !b || Math.abs(a[0] - b[0]) >= 1 || Math.abs(a[1] - b[1]) >= 1 || Math.abs(a[0] + a[2] - b[0] - b[2]) >= 1 || Math.abs(a[1] + a[3] - b[1] - b[3]) >= 1;
+  const boxOf = s => s ? [s.x - s.r, s.y - s.r, Math.max(1, 2 * s.r), Math.max(1, 2 * s.r)] : [-2, -2, 1, 1];
+
+  // The layer in container, its handlers: focus(id, element), blur(id, element), key(id, event).
+  function create(container, handlers) {
+    const layer = document.createElement('div');
+    layer.className = 'tau-gl-stops'; layer.id = 'tau-gl-stops-' + (++serial);
+    Object.assign(layer.style, { position: 'absolute', inset: '0', pointerEvents: 'none', opacity: '0', overflow: 'clip', contain: 'strict' });
+    container.appendChild(layer);
+    const elements = new Map();
+    const make = entry => {
+      const el = document.createElement('div');
+      el.className = 'tau-gl-stop'; el.tabIndex = 0; el.setAttribute('role', 'button'); el.setAttribute('data-node-id', entry.id); el.setAttribute('data-kind', entry.kind);
+      Object.assign(el.style, { position: 'absolute', outline: 'none', contain: 'strict', margin: '0', padding: '0' });
+      el.addEventListener('focus', () => handlers.focus(el.__stop.id, el));
+      el.addEventListener('blur', () => handlers.blur(el.__stop.id, el));
+      el.addEventListener('keydown', event => handlers.key(el.__stop.id, event));
+      el.__stop = { id: entry.id, kind: entry.kind };
+      return el;
+    };
+    const attr = (el, name, value) => { if (value == null) { if (el.hasAttribute(name)) el.removeAttribute(name); } else if (el.getAttribute(name) !== value) el.setAttribute(name, value); };
+    const place = (el, box) => {
+      if (!moved(el.__box, box)) return;
+      el.__box = box;
+      el.style.left = box[0] + 'px'; el.style.top = box[1] + 'px'; el.style.width = box[2] + 'px'; el.style.height = box[3] + 'px';
+    };
+    return {
+      layer, elements,
+      // The stops made to be entries (order): reused by id, made or removed, written where changed, ordered (plan).
+      // rebuild (checks only): every element removed and made again.
+      refresh(entries, rebuild) {
+        const want = new Set(entries.map(e => e.id)), focused = document.activeElement, focusedId = focused && focused.__stop && elements.get(focused.__stop.id) === focused ? focused.__stop.id : null;
+        if (rebuild) { elements.forEach(el => el.remove()); elements.clear(); }
+        elements.forEach((el, id) => { if (!want.has(id)) { el.remove(); elements.delete(id); } });
+        entries.forEach(entry => {
+          let el = elements.get(entry.id);
+          if (!el) { el = make(entry); elements.set(entry.id, el); }
+          attr(el, 'aria-label', entry.label); attr(el, 'title', entry.title); attr(el, 'aria-expanded', entry.expanded);
+          place(el, boxOf(entry.box));
+        });
+        const old = [];
+        for (let el = layer.firstElementChild; el; el = el.nextElementSibling) if (el.__stop) old.push(el.__stop.id);
+        const ops = plan(old, entries.map(e => e.id), focusedId);
+        ops.forEach(([id, before]) => layer.insertBefore(elements.get(id), before == null ? null : elements.get(before)));
+        return ops.length;
+      },
+      // A stop's box during a camera move (the focused one: 5.2).
+      place(id, screen) { const el = elements.get(id); if (el) place(el, boxOf(screen)); },
+      label(id, label) { const el = elements.get(id); if (el) attr(el, 'aria-label', label); },
+      list() { const out = []; for (let el = layer.firstElementChild; el; el = el.nextElementSibling) if (el.__stop) out.push({ id: el.__stop.id, kind: el.__stop.kind, label: el.getAttribute('aria-label') }); return out; },
+      destroy() { layer.remove(); elements.clear(); }
+    };
+  }
+
+  window.TauGLStops = { order, plan, create, boxOf };
+})();

@@ -243,7 +243,7 @@ def open_page(browser, renderer, record_errors=True, init=None, **context):
     page.evaluate('() => TauExplorer.lazy.all()')
     # GL draws names from step G2b on: the parts before it compare other layers, with the SVG's names hidden (HIDE_SVG):
     # there GL draws none either (graph-gl.js, testNames). The names' own parts set it as they need.
-    if renderer == 'gl' and PROFILE['part'] not in ('names', 'namepix'):
+    if renderer == 'gl' and PROFILE['part'] not in ('names', 'namepix', 'picking'):
         page.evaluate("() => { const g = TauExplorer.graph; if (g && g.render) { g.testNames = false; g.scheduleRender(); } }")
     settle(page, 800)
     return ctx, page
@@ -1291,6 +1291,216 @@ def highlight(browser):
                                                                                                svg.evaluate("() => document.activeElement && document.activeElement.matches(':focus-visible')")]
     else:
         numbers['Highlight the sun focused'] = 'no sun hit (no disk in the data)'
+    ctx_svg.close(); ctx_gl.close()
+
+
+# ----- stops (step G2c, DESIGN-V2-G2C.md 5, 9.3) -----------------------------------------------------------------------
+# The SVG page without links (G3), as the equivalence checker's scope g2c has it: its Tab order is then the marks'.
+NO_LINKS = """(() => { let kept;
+  const empty = () => ({ star: new Map(), constellation: new Map(), related: new Map(), artefact: new Map() });
+  Object.defineProperty(window, 'TauGraph', { configurable: true, get: () => kept, set: cls => { kept = cls; if (cls && cls.prototype && cls.prototype.indexEdges) cls.prototype.indexEdges = empty; } }); })();"""
+STOP_KINDS = "['core', 'constellation', 'star', 'artefact']"
+TAB_STOPS = "() => TauExplorer.graph.tabStops().filter(s => " + STOP_KINDS + ".includes(s.kind)).map(s => [s.id, s.kind, s.label])"
+# At rest: the SVG's names measured (its marks follow every render), GL's stops refreshed (none pending).
+STOPS_REST = """async () => { const g = TauExplorer.graph, frame = () => new Promise(r => requestAnimationFrame(r));
+  if (typeof g.settlePan === 'function') { g.settlePan(true); g.render(); return true; }
+  for (let i = 0; i < 120; i++) { await frame(); const d = g.debugState().gl.stops; if (!d.pending && !g.renderScheduled) return true; await new Promise(r => setTimeout(r, 50)); }
+  return false; }"""
+STOPS_STATE = "() => { const d = TauExplorer.graph.debugState(); return { ...d.gl.stops, hoveredId: d.hoveredId }; }"
+# What has focus: the chart's object (pickOf) or the element outside it.
+ACTIVE = """() => { const g = TauExplorer.graph, a = document.activeElement; if (!a || a === document.body) return 'body';
+  if (g.container.contains(a)) { const p = g.pickOf(a); return p ? p.kind + ':' + p.id : 'chart:' + a.localName; }
+  return 'page:' + a.localName + (a.id ? '#' + a.id : '') + (a.getAttribute('data-view') ? '[' + a.getAttribute('data-view') + ']' : ''); }"""
+# The last element before the chart in Tab order (in document order, tabIndex 0 or more, shown), focused.
+BEFORE_CHART = """() => { const box = TauExplorer.graph.container, all = [...document.querySelectorAll('a[href], button, input, select, textarea, [tabindex]')]
+  .filter(e => e.tabIndex >= 0 && !e.disabled && !box.contains(e) && (box.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_PRECEDING) && e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden');
+  const last = all[all.length - 1]; if (last) last.focus(); return last ? last.localName + (last.id ? '#' + last.id : '') : null; }"""
+FOCUS_STOP = """id => { const g = TauExplorer.graph, el = g.container.querySelector('[data-node-id="' + CSS.escape(id) + '"]' + (g.stops ? '.tau-gl-stop' : '.tau-node')); if (el) el.focus({ preventScroll: true }); return !!el; }"""
+
+
+def stops_pages(browser, viewport, coarse=False):
+    extra = {'is_mobile': True, 'has_touch': True} if coarse else {}
+    out = []
+    for renderer in ('svg', 'gl'):
+        ctx, page = open_page(browser, renderer, init=NO_LINKS if renderer == 'svg' else None, viewport=viewport, device_scale_factor=1, **extra)
+        page.evaluate("() => TauExplorer.graph.setLanded({})")
+        home(page)
+        page.mouse.move(2, 2)
+        out.append((ctx, page))
+    return out
+
+
+def stops_rest(*pages):
+    for page in pages:
+        settle(page, 200)
+        if not page.evaluate(STOPS_REST):
+            record('Stops: the page comes to rest', False, page.evaluate(STOPS_STATE) if page.evaluate("() => !!TauExplorer.graph.stops") else None)
+
+
+def tab_walk(page, steps=30):
+    start = page.evaluate(BEFORE_CHART)
+    out = []
+    for _ in range(steps):
+        page.keyboard.press('Tab')
+        out.append(page.evaluate(ACTIVE))
+    return start, out
+
+
+def stops(browser):
+    (ctx_svg, svg), (ctx_gl, gl) = stops_pages(browser, {'width': 1440, 'height': 900})
+    setup = svg.evaluate(MARK_SETUP)
+    for page in (svg, gl):
+        page.evaluate(PAPERS, setup['id'])
+        page.evaluate("p => TauExplorer.graph.setProgress(p)", setup['progress'])
+    cams = svg.evaluate(MARK_CAMERAS, setup)
+    W, H = 1440, 900
+    cams['empty'] = {'x': W / 2 + 40000, 'y': H / 2 + 40000, 'k': 40, 'width': W, 'height': H}
+    stops_rest(svg, gl)
+    first = gl.evaluate(STOPS_STATE)
+    numbers['Stops: the first build at the overview (count, refreshes, ms)'] = first
+
+    def same_stops(name, control=False):
+        stops_rest(svg, gl)
+        a, b = svg.evaluate(TAB_STOPS), gl.evaluate(TAB_STOPS)
+        ok = a == b
+        detail = {'svg': len(a), 'gl': len(b), 'first difference': next(([i, a[i] if i < len(a) else None, b[i] if i < len(b) else None] for i in range(max(len(a), len(b))) if (a[i] if i < len(a) else None) != (b[i] if i < len(b) else None)), None)}
+        if control:
+            record('Control Stops %s fails' % name, not ok, detail)
+        else:
+            record('Stops %s: tabStops() equal on both (ids, kinds, labels, order)' % name, ok, detail)
+        return a, b
+
+    for cam in ('overview', 'area', 'roadmap', 'empty'):
+        for page in (svg, gl):
+            camera_to(page, cams[cam])
+        same_stops('at the ' + cam)
+    # The layer holds what tabStops() lists, and a second call changes nothing.
+    camera_to(gl, cams['roadmap']); stops_rest(gl)
+    before = gl.evaluate("() => { const g = TauExplorer.graph, n = g.stops.layer.children.length, s = g.tabStops().length, d = g.debugState().gl.stops; return [n, s, d.refreshes, document.activeElement && document.activeElement.localName]; }")
+    after = gl.evaluate("() => { const g = TauExplorer.graph, s = g.tabStops().length, d = g.debugState().gl.stops; return [g.stops.layer.children.length, s, d.refreshes, document.activeElement && document.activeElement.localName]; }")
+    record('Stops: the layer\'s element count equals tabStops().length at rest, and a second call changes nothing', before[0] == before[1] and before == after, [before, after])
+    # Control: the order reversed.
+    gl.evaluate("() => { const g = TauExplorer.graph; g.testStops = { reversed: true }; g.refreshStops(); }")
+    same_stops('reversed order', control=True)
+    gl.evaluate("() => { const g = TauExplorer.graph; g.testStops = null; g.refreshStops(); }")
+    # A real Tab walk into the chart, from the last element before it.
+    for page in (svg, gl):
+        camera_to(page, cams['roadmap'])
+    stops_rest(svg, gl)
+    walks = [tab_walk(svg), tab_walk(gl)]
+    numbers['Stops: Tab walk of 30 steps (start, steps) SVG, GL'] = walks
+    record('Stops: a Tab walk of 30 steps into the chart visits the same objects in the same order', walks[0] == walks[1] and any(':' in w and not w.startswith('page:') for w in walks[1][1]), walks)
+    scrolled = gl.evaluate("() => { const g = TauExplorer.graph; return [g.stops.layer.scrollTop, g.stops.layer.scrollLeft, g.container.scrollTop, g.container.scrollLeft]; }")
+    record('Stops: Tab focus never scrolls the layer or the box', scrolled == [0, 0, 0, 0], scrolled)
+    for page in (svg, gl):
+        page.evaluate("() => document.activeElement && document.activeElement.blur()")
+    # The refresh's triggers and cost: a settle with no change, a pan of a quarter of the view, setProgress, the disk
+    # opening, setUniverse each one refresh; a hover change none; a drag none until it ends.
+    camera_to(gl, cams['overview']); stops_rest(gl)
+    count = lambda: gl.evaluate(STOPS_STATE)['refreshes']
+
+    def trigger(label, script, want, arg=None):
+        n = count(); gl.evaluate(script, arg); stops_rest(gl)
+        got = count() - n
+        numbers['Stops trigger: %s (refreshes, ms)' % label] = [got, gl.evaluate(STOPS_STATE)['ms']]
+        return got == want, got
+
+    o = cams['overview']
+    checks = [('the same camera again', "c => TauExplorer.graph.restoreCamera(c)", 0, o),
+              ('a pan of a quarter of the view', "c => TauExplorer.graph.restoreCamera({ ...c, x: c.x + c.width / 4 })", 1, o),
+              ('a hover change', "() => { const g = TauExplorer.graph; g.hoveredId = g.universe.constellations[0].id; g.render(); }", 0, None),
+              ('setProgress', "p => TauExplorer.graph.setProgress(p)", 1, {}),
+              ('the disk opening', "() => TauExplorer.graph.setDisk('open', false)", 1, None),
+              ('the disk closing', "() => TauExplorer.graph.setDisk('closed', false)", 1, None),
+              ('setUniverse', "() => { const g = TauExplorer.graph; g.setUniverse(TauExplorer.getUniverse(), { camera: g.captureCamera() }); }", 1, None)]
+    for label, script, want, arg in checks:
+        ok, got = trigger(label, script, want, arg)
+        record('Stops: %s gives %d refresh%s' % (label, want, '' if want == 1 else 'es'), ok, got)
+    gl.evaluate("() => { const g = TauExplorer.graph; g.hoveredId = null; g.render(); }"); stops_rest(gl)
+    # Control: keyed on every frame, a hover change refreshes.
+    gl.evaluate("() => { TauExplorer.graph.testStops = { key: 'pickVersion' }; }")
+    ok, got = trigger('a hover change, keyed on every frame (control)', "() => { const g = TauExplorer.graph; g.hoveredId = g.universe.constellations[1].id; g.render(); }", 0)
+    record('Control Stops: keyed on every frame, the hover-change trigger check fails', not ok, got)
+    gl.evaluate("() => { const g = TauExplorer.graph; g.testStops = null; g.hoveredId = null; g.render(); }"); stops_rest(gl)
+    # A drag: no refresh while held, one after the release.
+    box = gl.evaluate("() => { const b = TauExplorer.graph.chartBox(); return [b.left, b.top, b.width, b.height]; }")
+    n = count()
+    gl.mouse.move(box[0] + box[2] * .3, box[1] + box[3] * .5); gl.mouse.down()
+    for i in range(1, 9):
+        gl.mouse.move(box[0] + box[2] * .3 + i * 20, box[1] + box[3] * .5 + i * 6); gl.wait_for_timeout(60)
+    gl.wait_for_timeout(400)
+    held = count() - n
+    gl.mouse.up(); stops_rest(gl)
+    released = count() - n
+    record('Stops: a drag gives no refresh while held and one after the release', held == 0 and released == 1, [held, released])
+    # Focus survives a refresh: a roadmap's stop focused, a pan that adds stops before and after it and a setProgress that
+    # changes the labels; the same element keeps focus, and the order is the SVG's.
+    for page in (svg, gl):
+        camera_to(page, cams['area'])
+    stops_rest(svg, gl)
+    target = gl.evaluate("() => { const g = TauExplorer.graph, s = g.tabStops().filter(s => s.kind === 'constellation'); return s[s.length >> 1] && s[s.length >> 1].id; }")
+
+    def survives(control=None):
+        if control:
+            gl.evaluate("t => { TauExplorer.graph.testStops = t; }", control)
+        gl.evaluate(FOCUS_STOP, target)
+        gl.evaluate("() => { window.__focusedStop = document.activeElement; }")
+        a = cams['area']
+        gl.evaluate("c => TauExplorer.graph.restoreCamera({ ...c, x: c.x + 37, y: c.y - 23 })", a)
+        gl.evaluate("p => TauExplorer.graph.setProgress(p)", setup['progress'])
+        stops_rest(gl)
+        r = gl.evaluate("id => { const g = TauExplorer.graph, a = document.activeElement; return { same: a === window.__focusedStop && a.isConnected, active: a && a.getAttribute('data-node-id'), id }; }", target)
+        gl.evaluate("() => { const g = TauExplorer.graph; g.testStops = null; document.activeElement && document.activeElement.blur(); g.restoreCamera(g.captureCamera()); }")
+        return r
+    r = survives()
+    record('Stops: focus survives a refresh (the same element, still focused)', r['same'], r)
+    svg.evaluate("c => TauExplorer.graph.restoreCamera({ ...c, x: c.x + 37, y: c.y - 23 })", cams['area'])
+    gl.evaluate("c => TauExplorer.graph.restoreCamera({ ...c, x: c.x + 37, y: c.y - 23 })", cams['area'])
+    same_stops('after the refresh with focus')
+    r = survives({'reorder': 'rebuild'})
+    record('Control Stops: every element made again at the refresh, the focus check fails', not r['same'], r)
+    # The removal rule: a roadmap focused on both, panned out of the cull: focus and hoveredId compared.
+    for page in (svg, gl):
+        camera_to(page, cams['area'])
+    stops_rest(svg, gl)
+    found = [svg.evaluate(FOCUS_STOP, target), gl.evaluate(FOCUS_STOP, target)]
+    stops_rest(svg, gl)
+    seen = [[p.evaluate(ACTIVE), p.evaluate("() => TauExplorer.graph.hoveredId")] for p in (svg, gl)]
+    far = dict(cams['area']); far['x'] += 30000
+    for page in (svg, gl):
+        camera_to(page, far)
+    stops_rest(svg, gl)
+    gone = [[p.evaluate(ACTIVE), p.evaluate("() => TauExplorer.graph.hoveredId")] for p in (svg, gl)]
+    numbers['Stops: removal of a focused roadmap (focused: active, hoveredId; then after the pan) SVG, GL'] = [seen, gone]
+    record('Stops: a focused roadmap panned out of the cull: focus and hoveredId as in SVG', all(found) and seen[0] == seen[1] and gone[0] == gone[1], [found, seen, gone])
+    # The accessibility tree: the chart's group with its buttons (aria-owns on the canvas), names and order as SVG's.
+    for page in (svg, gl):
+        camera_to(page, cams['roadmap'])
+        page.evaluate("() => document.activeElement && document.activeElement.blur()")
+    stops_rest(svg, gl)
+    try:
+        trees = [p.locator('#graph').aria_snapshot() for p in (svg, gl)]
+        buttons = [[line.strip() for line in t.splitlines() if line.strip().startswith('- button')] for t in trees]
+        numbers['Stops: accessibility snapshot, buttons (SVG, GL)'] = [len(buttons[0]), len(buttons[1]), buttons[1][:5]]
+        record('Stops: the accessibility tree has the chart\'s buttons with the SVG\'s names, in its order (aria-owns on the canvas)', buttons[0] == buttons[1] and len(buttons[1]) > 0,
+               {'svg': buttons[0][:6], 'gl': buttons[1][:6], 'gl tree head': trees[1].splitlines()[:6]})
+    except Exception as error:
+        record('Stops: the accessibility snapshot can be taken', False, repr(error))
+    # The sun's stop: aria-expanded and its label, then after Enter.
+    sun = """() => { const e = document.querySelector('.tau-core-hit, .tau-gl-stop[data-kind="core"]'); return e ? [e.getAttribute('aria-expanded'), e.getAttribute('aria-label')] : null; }"""
+    states = [[p.evaluate(sun)] for p in (svg, gl)]
+    for p in (svg, gl):
+        p.evaluate("() => { const e = document.querySelector('.tau-core-hit, .tau-gl-stop[data-kind=\"core\"]'); if (e) e.focus({ preventScroll: true }); }")
+        p.keyboard.press('Enter'); settle(p, 300); stops_rest(p)
+        states[(0 if p is svg else 1)].append(p.evaluate(sun))
+    numbers['Stops: the sun\'s stop before and after Enter (SVG, GL)'] = states
+    record('Stops: the sun\'s stop has the SVG\'s aria-expanded and label, before and after Enter', states[0] == states[1] and states[0][0] is not None and states[0][0] != states[0][1], states)
+    for p in (svg, gl):
+        p.evaluate("() => { const g = TauExplorer.graph; document.activeElement && document.activeElement.blur(); g.setDisk('closed', false); }")
+    ctx_svg.close(); ctx_gl.close()
+    # A phone (coarse pointer): the stops at its overview.
+    (ctx_svg, svg), (ctx_gl, gl) = stops_pages(browser, {'width': 390, 'height': 844}, coarse=True)
+    same_stops('on a phone')
     ctx_svg.close(); ctx_gl.close()
 
 
@@ -2955,7 +3165,7 @@ with sync_playwright() as p:
     probe.close()
     numbers['context'] = info
     record('A WebGL2 context is available', bool(info), info)
-    for part, run in (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks), ('names', names), ('namepix', namepix), ('picking', picking), ('highlight', highlight), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors)):
+    for part, run in (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks), ('names', names), ('namepix', namepix), ('picking', picking), ('highlight', highlight), ('stops', stops), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors)):
         if only in (None, part):
             profile_mark(part)
             run(browser)

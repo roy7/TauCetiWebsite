@@ -21,7 +21,7 @@ from pathlib import Path
 
 # Longest first (software, 2026-12-10, 16 processes on 72 cores: marks 1428 s, screenshots 1089, clouds 1006, pixels
 # 539, camera 285, export 284, fallback 134, session 104, shapes 12).
-PARTS = ['names', 'namepix', 'picking', 'highlight', 'marks', 'screenshots', 'clouds', 'pixels', 'camera', 'export', 'fallback', 'session', 'shapes']
+PARTS = ['names', 'namepix', 'picking', 'highlight', 'stops', 'marks', 'screenshots', 'clouds', 'pixels', 'camera', 'export', 'fallback', 'session', 'shapes']
 HERE = Path(__file__).resolve().parent
 
 
