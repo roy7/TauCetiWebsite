@@ -1,0 +1,213 @@
+// The GL renderer's hover, click and press rules (DESIGN-V2-G2C.md 3, 9.4) in plain Node:
+//   node --test atlas/tests/gl-hover.test.mjs
+// (1) a hand-made table per rule of graph.js's handlers (1.3, 3.1, 3.2), on fine and coarse pointers; (2) the SVG page's
+// recorded mouse path (record_gl_pick_fixture.py) replayed through the machine with the SVG's own picks; (3) the press's
+// bookkeeping. Each mutation of the machine (its test hooks) must make (1) or (2) fail.
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync, existsSync} from 'node:fs';
+import {dirname, join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import vm from 'node:vm';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const context = vm.createContext({}); context.window = context;
+vm.runInContext(readFileSync(join(ROOT, 'atlas/src/gl/hover.js'), 'utf8'), context);
+const RAW = context.TauGLHover;
+// Plain objects from the vm context (its Object prototype differs), so that deepStrictEqual compares values.
+const plain = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
+const H = {...RAW, clickAction: (...a) => plain(RAW.clickAction(...a)), click: (...a) => plain(RAW.click(...a))};
+
+const pick = (tier, id, extra = {}) => ({id, tier, kind: {roadmap: 'constellation', star: 'star', artefact: 'artefact', core: 'core', name: 'galaxy', link: 'link'}[tier], index: 0, ...extra});
+const R1 = pick('roadmap', 'r1'), R2 = pick('roadmap', 'r2'), S1 = pick('star', 's1'), A1 = pick('artefact', 'a1'), C = pick('core', 'core');
+const N1 = pick('name', 'g1'), N2 = pick('name', 'g2'), NF = pick('name', 'f1', {kind: 'field'}), L1 = pick('link', 'star:3', {source: 'r1', target: 'r9'}), LG = pick('link', 'star:4', {source: 'g1', target: 'r9'});
+const always = () => true;
+
+// One case: the graph's state g, the machine's `under` to start from, then steps; the graph's state after each step is
+// what the machine returned (as graph-gl.js applies it). Returns the state at the end.
+function run(steps, start = {}, mtest) {
+  const m = H.create(mtest), g = {hoveredId: null, hoveredLinkId: null, diskState: 'closed', isCoarse: false, pointerAtTravel: null, dragging: false, ...start.g};
+  m.under = start.under || null; m.lastMouse = start.lastMouse || null;
+  for (const [kind, ...a] of steps) {
+    let w = null;
+    if (kind === 'move') w = H.move(m, g, a[0], a[1] ?? 50, a[2] ?? 50, a[3] || always);
+    else if (kind === 'out') w = H.out(m, g, a[0]);
+    else if (kind === 'frame') w = H.frame(m, g, a[0], a[1] || always);
+    else if (kind === 'reset') H.reset(m, a[0]);
+    if (w) { g.hoveredId = w.hoveredId; g.hoveredLinkId = w.hoveredLinkId; if (w.disk) g.diskState = w.disk; }
+  }
+  return {g, m};
+}
+
+// The rule table: [description, steps, start, expected { hoveredId?, diskState?, hoveredLinkId?, under? }].
+const RULES = [
+  ['fine: entering a roadmap hovers it', [['move', R1]], {}, {hoveredId: 'r1'}],
+  ['fine: roadmap to roadmap, leave then enter', [['move', R1], ['move', R2]], {}, {hoveredId: 'r2'}],
+  ['fine: off a roadmap clears', [['move', R1], ['move', null]], {}, {hoveredId: null}],
+  ['fine: a layer and a paper hover too', [['move', S1], ['move', A1]], {}, {hoveredId: 'a1'}],
+  ['coarse: entering hovers nothing', [['move', R1]], {g: {isCoarse: true}}, {hoveredId: null}],
+  ['coarse: leaving keeps the hover', [['move', null]], {g: {isCoarse: true, hoveredId: 'r1'}, under: R1}, {hoveredId: 'r1'}],
+  ['resting: no enter within 1.5 px of the travel\'s point', [['move', R1, 10.5, 10]], {g: {pointerAtTravel: [10, 10]}}, {hoveredId: null}],
+  ['resting: a 2 px move enters', [['move', R1, 12, 10]], {g: {pointerAtTravel: [10, 10]}}, {hoveredId: 'r1'}],
+  ['resting: a frame under the resting mouse enters nothing', [['frame', R2]], {g: {pointerAtTravel: [10, 10]}, lastMouse: [10, 10]}, {hoveredId: null, under: 'r2'}],
+  ['resting: a move within the same roadmap is no new enter', [['move', R2, 13, 10]], {g: {pointerAtTravel: [10, 10]}, under: R2, lastMouse: [10, 10]}, {hoveredId: null}],
+  ['keepsHover: onto the hovered roadmap\'s link keeps it', [['move', L1]], {g: {hoveredId: 'r1'}, under: R1}, {hoveredId: 'r1'}],
+  ['keepsHover: onto another roadmap\'s link clears it', [['move', pick('link', 'x', {source: 'r7', target: 'r8'})]], {g: {hoveredId: 'r1'}, under: R1}, {hoveredId: null}],
+  ['keepsHover: onto the sun clears the roadmap and peeks', [['move', C]], {g: {hoveredId: 'r1'}, under: R1}, {hoveredId: null, diskState: 'peek'}],
+  ['names: entering an area\'s name hovers its area', [['move', N1]], {}, {hoveredId: 'g1'}],
+  ['names: entering a field\'s name hovers its field', [['move', NF]], {}, {hoveredId: 'f1'}],
+  ['names: a name\'s leave has no keepsHover', [['move', LG]], {g: {hoveredId: 'g1'}, under: N1}, {hoveredId: null}],
+  ['names: coarse, a name\'s leave keeps the hover', [['move', null]], {g: {isCoarse: true, hoveredId: 'g1'}, under: N1}, {hoveredId: 'g1'}],
+  ['names: name to name', [['move', N1], ['move', N2]], {}, {hoveredId: 'g2'}],
+  ['names: resting, no enter', [['move', N1, 10, 10]], {g: {pointerAtTravel: [10, 10]}}, {hoveredId: null}],
+  ['sun: entering peeks a closed disk', [['move', C]], {}, {diskState: 'peek', hoveredId: null}],
+  ['sun: leaving closes a peek', [['move', C], ['move', null]], {}, {diskState: 'closed'}],
+  ['sun: resting does not stop the peek', [['move', C, 10, 10]], {g: {pointerAtTravel: [10, 10]}}, {diskState: 'peek'}],
+  ['sun: coarse, no peek', [['move', C]], {g: {isCoarse: true}}, {diskState: 'closed'}],
+  ['sun: coarse, leaving closes a peek (no coarse test)', [['move', null]], {g: {isCoarse: true, diskState: 'peek'}, under: C}, {diskState: 'closed'}],
+  ['sun: an open disk neither peeks nor closes', [['move', C], ['move', null]], {g: {diskState: 'open'}}, {diskState: 'open'}],
+  ['sun: the sun to a roadmap, closed then hovered', [['move', C], ['move', R1]], {}, {diskState: 'closed', hoveredId: 'r1'}],
+  ['out: leaving the box leaves what was under', [['move', R1], ['out', true]], {}, {hoveredId: null, under: null}],
+  ['out: onto a control over the map leaves too', [['move', N1], ['out', false]], {}, {hoveredId: null}],
+  ['removal: a hovered roadmap dropped from the frame gets no leave', [['frame', null, p => p.id !== 'r1']], {g: {hoveredId: 'r1'}, under: R1, lastMouse: [50, 50]}, {hoveredId: 'r1', under: null}],
+  ['removal: then what is there is entered', [['frame', R2, p => p.id !== 'r1']], {g: {hoveredId: 'r1'}, under: R1, lastMouse: [50, 50]}, {hoveredId: 'r2'}],
+  ['removal: a move off a removed roadmap is no leave', [['move', null, 60, 60, p => p.id !== 'r1']], {g: {hoveredId: 'r1'}, under: R1, lastMouse: [50, 50]}, {hoveredId: 'r1'}],
+  ['reset: a re-made mark under the mouse is entered again at the next frame', [['reset', ['roadmap']], ['frame', R1]], {g: {hoveredId: null}, under: R1, lastMouse: [50, 50]}, {hoveredId: 'r1'}],
+  ['reset: other tiers keep theirs', [['reset', ['roadmap']], ['frame', N1]], {g: {hoveredId: null}, under: N1, lastMouse: [50, 50]}, {hoveredId: null}],
+  ['frame: without a mouse position nothing happens', [['frame', R1]], {}, {hoveredId: null}],
+  ['link (G3): its move picks it out away from the hovered node', [['move', L1]], {g: {hoveredId: 'r1'}, under: R1}, {hoveredLinkId: 'star:3', hoveredId: 'r1'}],
+  ['link (G3): leaving it for elsewhere clears both', [['move', null]], {g: {hoveredId: 'r1', hoveredLinkId: 'star:3'}, under: L1}, {hoveredLinkId: null, hoveredId: null}]
+];
+
+function ruleFailures(mtest) {
+  const out = [];
+  for (const [what, steps, start, want] of RULES) {
+    const {g, m} = run(steps, start, mtest);
+    for (const [k, v] of Object.entries(want)) {
+      const got = k === 'under' ? (m.under && m.under.id) : g[k];
+      if (got !== v) out.push(`${what}: ${k} ${got}, expected ${v}`);
+    }
+  }
+  return out;
+}
+
+const CLICKS = [
+  ['same roadmap selects it', R1, R1, false, {select: 'r1'}],
+  ['same layer selects it', S1, S1, false, {select: 's1'}],
+  ['same area name selects the area', N1, N1, false, {select: 'g1'}],
+  ['same field name travels to it', NF, NF, false, {zoomTo: 'f1'}],
+  ['the sun toggles the disk', C, C, false, {toggleDisk: true}],
+  ['the bare map clears', null, null, false, {clear: true}],
+  ['roadmap then bare map clears', R1, null, false, {clear: true}],
+  ['bare map then roadmap clears', null, R1, false, {clear: true}],
+  ['name then bare map clears', N1, null, false, {clear: true}],
+  ['bare map then name clears', null, N1, false, {clear: true}],
+  ['two roadmaps: nothing', R1, R2, false, null],
+  ['a roadmap and a name: nothing', R1, N1, false, null],
+  ['a name and a roadmap: nothing', N1, R1, false, null],
+  ['two names: nothing', N1, N2, false, null],
+  ['the sun and a roadmap: nothing', C, R1, false, null],
+  ['suppressed after a pinch: a roadmap does nothing', R1, R1, true, null],
+  ['suppressed after a pinch: the sun does nothing', C, C, true, null],
+  ['suppressed after a pinch: the background still clears', null, null, true, {clear: true}]
+];
+
+test('the rule table (1.3, 3.1) holds', () => { assert.deepEqual(ruleFailures(), []); });
+
+test('the click table (3.2), the press focus (5.4), the cursor (7)', () => {
+  for (const [what, down, up, suppressed, want] of CLICKS) assert.deepEqual(H.clickAction(down, up, suppressed), want, what);
+  assert.equal(H.pressFocus(R1), 'r1'); assert.equal(H.pressFocus(S1), 's1'); assert.equal(H.pressFocus(A1), 'a1'); assert.equal(H.pressFocus(C), 'core');
+  assert.equal(H.pressFocus(N1), null); assert.equal(H.pressFocus(null), null);
+  assert.equal(H.cursorOf(R1), 'pointer'); assert.equal(H.cursorOf(N1), 'pointer'); assert.equal(H.cursorOf(null), '');
+});
+
+test('the press\'s bookkeeping: used once, cleared by cancel, a script\'s click uses its own pick', () => {
+  const m = H.create();
+  H.press(m, R1); H.release(m, R1, true);
+  assert.deepEqual(H.click(m, R1, false), {select: 'r1'});
+  assert.equal(m.down, undefined); assert.equal(m.up, undefined);
+  // A drag past the click distance: no click; the next task's timer (graph-gl.js) cancels.
+  H.press(m, R1); H.release(m, R2, true); H.cancel(m);
+  assert.equal(m.down, undefined); assert.equal(m.up, undefined);
+  // A later script click (no press) uses its own pick for both ends.
+  assert.deepEqual(H.click(m, null, false), {clear: true});
+  assert.deepEqual(H.click(m, R2, false), {select: 'r2'});
+  // A mouseup outside the canvas: no up; a click that still came uses its own pick.
+  H.press(m, R1); H.release(m, null, false);
+  assert.equal(m.up, undefined);
+  assert.deepEqual(H.click(m, R1, false), {select: 'r1'});
+  // pointercancel and blur: cancel.
+  H.press(m, R1); H.cancel(m);
+  assert.deepEqual(H.click(m, N1, false), {select: 'g1'}, 'the cancelled press is not replayed');
+});
+
+// ----- (2) the recorded SVG path -----
+const FIXTURE = join(ROOT, 'atlas/tests/fixtures/gl/pick.json');
+const fixture = existsSync(FIXTURE) ? JSON.parse(readFileSync(FIXTURE, 'utf8')) : null;
+const asPick = p => p ? {id: p[0], tier: p[1], kind: p[2], index: -1} : null;
+
+// Replays the path: each event through the machine with the SVG's pick at the mouse after it, the app's and the
+// camera's own effects taken from the record (a selection's travel, a script's travel, Escape), the focus as the DOM's
+// focus handlers have it. Returns the failures (the first few).
+function replayFailures(mtest) {
+  const out = [], path = fixture.path, m = H.create(mtest);
+  const g = {hoveredId: null, hoveredLinkId: null, diskState: path.length ? path[0].diskState : 'closed', isCoarse: false, pointerAtTravel: null, dragging: false, selectedId: null};
+  let focus = null, clicks = 0, camera = null;
+  const apply = w => { if (w) { g.hoveredId = w.hoveredId; g.hoveredLinkId = w.hoveredLinkId; if (w.disk) g.diskState = w.disk; } };
+  const NODE = new Set(['roadmap', 'star', 'artefact']);
+  const focusTo = (id, tier) => {
+    if (id === focus) return;
+    if (focus && focus.tier !== 'core') g.hoveredId = null;  // the old stop's blur (the sun's hit has none)
+    focus = id ? {id, tier} : null;
+    if (focus && NODE.has(tier)) g.hoveredId = id;  // its focus (coarse too)
+  };
+  path.forEach((e, n) => {
+    const p = asPick(e.pick), present = q => !q || q.tier !== 'roadmap' || e.visible.includes(q.id);
+    const travelled = camera && JSON.stringify(e.camera) !== JSON.stringify(camera);
+    const travel = () => { g.pointerAtTravel = e.pointerAtTravel; if (!g.isCoarse) g.hoveredId = null; };
+    const a = e.action;
+    if (a.startsWith('move') || a === 'drag') { g.dragging = a === 'drag' || a === 'move pressed' ? g.dragging : false; apply(H.move(m, g, p, e.x, e.y, present)); }
+    else if (a.startsWith('down')) { apply(H.move(m, g, p, e.x, e.y, present)); H.press(m, p); const to = H.pressFocus(p); focusTo(to, p && p.tier); if ((focus ? focus.id : null) !== e.focus) out.push(`#${n} ${a}: press focus ${focus && focus.id}, SVG ${e.focus}`); }
+    else if (a.startsWith('up')) {
+      H.release(m, p, true);
+      if (e.clicks > clicks) {
+        const act = H.click(m, p, false);
+        if (act && act.select !== undefined) { if (e.selectedId !== act.select) out.push(`#${n} ${a}: click selects ${act.select}, SVG selected ${e.selectedId}`); g.selectedId = e.selectedId; }
+        else if (act && act.clear) { if (e.selectedId !== null) out.push(`#${n} ${a}: click clears, SVG selected ${e.selectedId}`); g.selectedId = null; }
+        else if (act && act.toggleDisk) g.diskState = e.diskState;
+        else if (e.selectedId !== g.selectedId) out.push(`#${n} ${a}: click does ${JSON.stringify(act)}, SVG selected ${e.selectedId}`);
+        if (travelled) travel();
+      } else H.cancel(m);
+      if (e.focus !== (focus ? focus.id : null)) focusTo(e.focus, null);
+      apply(H.frame(m, g, p, present));
+    }
+    else if (a === 'travel by script' || a === 'key Escape' || a === 'select by script' || a === 'rest after the click') {
+      g.selectedId = e.selectedId;
+      if (travelled && a !== 'select by script') travel();
+      apply(H.frame(m, g, p, present));
+    }
+    else if (a.startsWith('wheel')) apply(H.frame(m, g, p, present));
+    else if (a === 'setProgress') { H.reset(m, ['roadmap', 'star', 'artefact']); apply(H.frame(m, g, p, present)); }
+    else if (a === 'script click') { const act = H.click(m, p, false); if (!(act && act.clear)) out.push(`#${n} script click: ${JSON.stringify(act)}, expected a clear`); g.selectedId = e.selectedId; }
+    else out.push(`#${n}: unknown action ${a}`);
+    clicks = e.clicks; camera = e.camera;
+    for (const k of ['hoveredId', 'diskState', 'selectedId']) if (g[k] !== e[k]) out.push(`#${n} ${a} at ${e.x},${e.y} over ${JSON.stringify(e.pick)}: ${k} ${g[k]}, SVG ${e[k]}`);
+    // From here on the SVG's state, so that one difference is reported once.
+    g.hoveredId = e.hoveredId; g.diskState = e.diskState; g.selectedId = e.selectedId;
+  });
+  return out;
+}
+
+test('the recorded SVG path replays through the machine', {skip: !fixture && 'no fixture (record_gl_pick_fixture.py)'}, () => {
+  assert.ok(fixture.path.length >= 40, `only ${fixture.path.length} events`);
+  assert.deepEqual(replayFailures().slice(0, 8), []);
+});
+
+// The controls: each mutation must make the rule table or the replay fail.
+for (const [name, mtest] of [['pointerResting always false', {noResting: true}], ['keepsHover applied to a name\'s leave', {keepOnNames: true}],
+  ['a name\'s leave without !coarse', {namesIgnoreCoarse: true}], ['the sun\'s peek-closing leave dropped', {noPeekClose: true}], ['removal by cull as a leave', {removalLeaves: true}]]) {
+  test(`control: ${name} fails`, () => {
+    const failures = ruleFailures(mtest).concat(fixture ? replayFailures(mtest) : []);
+    assert.ok(failures.length > 0, 'the mutation went unnoticed');
+  });
+}

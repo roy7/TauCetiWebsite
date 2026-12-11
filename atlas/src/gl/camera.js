@@ -33,6 +33,10 @@
       graph.heldUsed = false; graph.nameMemory = null; graph.scheduleRender();
     };
     graph.zoom.on('end.hold', graph.letGo);
+    // A mouse's or a finger's gesture under way (DESIGN-V2-G2C.md 3.3): element mousemove rules (a link's, G3) do not run
+    // during it, as d3-zoom stops the events then (1.4.3).
+    graph.zoom.on('start.drag', () => { const source = d3.event.sourceEvent; graph.dragging = !!source && (source.type === 'mousedown' || source.type === 'touchstart'); })
+      .on('end.drag', () => { graph.dragging = false; });
     // A gesture cut off by the window losing focus or the tab being hidden lets go too (graph.js, panLost).
     window.addEventListener('blur', graph.letGo); document.addEventListener('visibilitychange', graph.letGo);
     graph.zoomHost = d3.select(container);
