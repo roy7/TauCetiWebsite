@@ -71,3 +71,14 @@ test('edge beacons: flagged and among the quads, the lists unchanged', () => {
     assert.equal(flags[c * 2], SHOWN | (resolved.has(c) ? RESOLVED : 0) | (edge.has(c) ? EDGE : 0));
   }
 });
+
+// DESIGN-V2-G2C.md 4: the runs cut at the active mark, its ring drawn between; every instance once, in order.
+test('split: runs cut at an instance keep every instance once, in order', () => {
+  const {split} = window.TauGLPass, expand = runs => { const out = []; for (let i = 0; i < runs.length; i += 2) for (let j = 0; j < runs[i + 1]; j++) out.push(runs[i] + j); return out; };
+  const runs = [0, 3, 5, 4, 12, 1, 20, 6];
+  for (let at = -1; at < 28; at++) {
+    const [before, after] = split(runs, at), b = expand(before), a = expand(after);
+    assert.deepEqual([...b, ...a], expand(runs), `at ${at}`);
+    assert.ok(b.every(i => i <= at) && a.every(i => i > at), `at ${at}`);
+  }
+});

@@ -212,6 +212,11 @@ float discCover(float d, float r) { float e = max(r, .75); return clamp(sqrt(e *
         gl.bindTexture(gl.TEXTURE_2D, texture); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
         gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, STATE_WIDTH, height, gl.RG_INTEGER, gl.UNSIGNED_BYTE, bytes);
       },
+      // One mark's two bytes (the highlight's change: DESIGN-V2-G2C.md 4).
+      uploadOne(i) {
+        gl.bindTexture(gl.TEXTURE_2D, texture); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, i % STATE_WIDTH, Math.floor(i / STATE_WIDTH), 1, 1, gl.RG_INTEGER, gl.UNSIGNED_BYTE, bytes.subarray(i * 2, i * 2 + 2));
+      },
       release() { gl.deleteTexture(texture); }
     };
   }
@@ -221,6 +226,7 @@ uvec2 stateOf(float index) { int i = int(index + .5); return texelFetch(u_state,
 bool shown(uvec2 state) { return (state.r & 1u) != 0u; }
 bool resolvedOf(uvec2 state) { return (state.r & 2u) != 0u; }
 bool edgeOf(uvec2 state) { return (state.r & 4u) != 0u; }
+bool activeOf(uvec2 state) { return (state.g & 1u) != 0u; }
 `;
   function setState(gl, prog, state, unit) {
     gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, state.texture); gl.uniform1i(prog.uniforms.u_state, unit);

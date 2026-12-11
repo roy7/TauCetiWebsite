@@ -4,8 +4,9 @@
    or the other: the discs (and the beacons within reach of the canvas's edge, pass.js EDGE: a point whose centre is
    outside the viewport is dropped whole) are drawn first, as instanced quads, then the other beacons, as points, each kind in the scene's
    order (graph.js's), a beacon compositing its fill and then its stroke. graph.js draws the two kinds interleaved in
-   that order: they differ only where a beacon meets a neighbour's faint disc, which here lies under it. The highlight ring (opacity .9 while active) and the active disc's
-   opacity (.12) are step G2c's, from the state texture's second channel. */
+   that order: they differ only where a beacon meets a neighbour's faint disc, which here lies under it. The active
+   roadmap's disc is at .12 (the state texture's second channel, ACTIVE); its ring (program-ring.js) is drawn between
+   the beacons up to it and those after (draw's cut). */
 (function () {
   'use strict';
   const { CAMERA_GLSL, CAMERA_UNIFORMS, COVERAGE_GLSL, STATE_GLSL, NOWHERE } = window.TauGL;
@@ -41,6 +42,8 @@ ${points ? 'flat out float v_span;  // the point\'s side, CSS px' : 'out vec2 v_
 flat out vec4 v_sizes;    // disc radius, beacon radius, beacon stroke width, dash length: CSS px (0 where not drawn)
 flat out vec3 v_fill;
 flat out vec3 v_stroke;
+flat out float v_disc;    // the disc's opacity: .07, or u_activeDisc (.12) on the active roadmap
+uniform float u_activeDisc;
 void main() {
   uvec2 state = stateOf(a_shape.z);
   bool resolved = resolvedOf(state), unmapped = a_shape.y > .5;
@@ -50,7 +53,7 @@ void main() {
   float disc = resolved ? r * 1.12 * u_k : 0., beacon = resolved ? 0. : beaconR(r, unmapped, k) * u_k * u_looks.x;
   float width = (unmapped ? 1. : 1.1) / k * u_k, dash = unmapped ? 2. / k * u_k : 0.;
   float reach = max(disc, beacon + width * .5) + 1.5 / s;
-  v_sizes = vec4(disc, beacon, width, dash); v_fill = a_fill.rgb; v_stroke = a_stroke.rgb;
+  v_sizes = vec4(disc, beacon, width, dash); v_fill = a_fill.rgb; v_stroke = a_stroke.rgb; v_disc = activeOf(state) ? u_activeDisc : .07;
   ${points ? `float size = min(2. * reach * s, u_maxPoint);
   v_span = size / s; gl_PointSize = size;
   vec2 at = toScreen(a_pos);
@@ -69,6 +72,7 @@ ${points ? 'flat in float v_span;' : 'in vec2 v_local;'}
 flat in vec4 v_sizes;
 flat in vec3 v_fill;
 flat in vec3 v_stroke;
+flat in float v_disc;
 uniform vec3 u_looks;
 out vec4 colour;
 vec4 over(vec4 top, vec4 under) { return top + under * (1. - top.a); }
@@ -77,7 +81,7 @@ void main() {
   ${points ? 'vec2 local = (gl_PointCoord - .5) * v_span;' : 'vec2 local = v_local;'}
   float s = devicePx(), d = length(local) * s;
   vec4 c = vec4(0.);
-  float disc = .07 * u_looks.z;
+  float disc = v_disc * u_looks.z;
   if (v_sizes.x > 0.) c = vec4(vec3(185., 202., 217.) / 255. * disc, disc) * discCover(d, v_sizes.x * s);
   if (v_sizes.y > 0.) {
     c = over(vec4(v_fill, 1.) * discCover(d, v_sizes.y * s), c);
@@ -94,7 +98,7 @@ void main() {
 }`;
 
   function create(gl) {
-    const uniforms = [...CAMERA_UNIFORMS, 'u_scale', 'u_state', 'u_maxPoint', 'u_looks', 'u_strict'];
+    const uniforms = [...CAMERA_UNIFORMS, 'u_scale', 'u_state', 'u_maxPoint', 'u_looks', 'u_strict', 'u_activeDisc'];
     const quads = TauGL.program(gl, 'roadmap discs', vertex(false), fragment(false), ['a_corner', 'a_pos', 'a_shape', 'a_fill', 'a_stroke'], uniforms);
     const points = TauGL.program(gl, 'roadmap beacons', vertex(true), fragment(true), ['a_pos', 'a_shape', 'a_fill', 'a_stroke'], uniforms);
     const range = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE), maxPoint = range && range[1] > 0 ? range[1] : 1;
@@ -106,6 +110,7 @@ void main() {
     const use = (prog, frame, state) => {
       gl.useProgram(prog.program); TauGL.setCamera(gl, prog, frame); gl.uniform1f(prog.uniforms.u_scale, frame.scale); gl.uniform1f(prog.uniforms.u_maxPoint, maxPoint); gl.uniform3fv(prog.uniforms.u_looks, frame.looks, 0, 3);
       if (prog.uniforms.u_strict) gl.uniform1f(prog.uniforms.u_strict, frame.strictPoints ? 1 : 0);
+      gl.uniform1f(prog.uniforms.u_activeDisc, frame.activeDisc === undefined ? .12 : frame.activeDisc);
       TauGL.setState(gl, prog, state, 0);
     };
     return {
@@ -121,15 +126,17 @@ void main() {
       },
       maxPoint, beaconReach,
       // runs: the roadmaps to draw (pass.js, runsOf); quadRuns: those of them drawn as quads (resolved, at the edge).
-      draw(frame, state, runs, quadRuns) {
-        if (!mesh || !count || !runs.length) return 0;
+      // cut: { at, then } (DESIGN-V2-G2C.md 4): the beacons up to roadmap `at`, then then() (its ring), then the rest;
+      // the quads (discs, edge beacons) all come before.
+      draw(frame, state, runs, quadRuns, cut) {
+        if (!mesh || !count || !runs.length) return cut ? cut.then() : 0;
         let draws = 0;
         if (quadRuns.length) { use(quads, frame, state); draws += TauGL.drawRuns(gl, quads, mesh, TauGLScene.ROADMAP_LAYOUT, quadRuns); }
-        use(points, frame, state);
-        gl.bindVertexArray(dots.vao);
-        for (let i = 0; i < runs.length; i += 2) gl.drawArrays(gl.POINTS, runs[i], runs[i + 1]);
-        gl.bindVertexArray(null);
-        return draws + runs.length / 2;
+        const dotsOf = list => { if (!list.length) return 0; use(points, frame, state); gl.bindVertexArray(dots.vao); for (let i = 0; i < list.length; i += 2) gl.drawArrays(gl.POINTS, list[i], list[i + 1]); gl.bindVertexArray(null); return list.length / 2; };
+        if (!cut) return draws + dotsOf(runs);
+        const [before, after] = TauGLPass.split(runs, cut.at);
+        draws += dotsOf(before); draws += cut.then(); draws += dotsOf(after);
+        return draws;
       },
       release() {
         [mesh, dots].forEach(m => { if (m) { gl.deleteVertexArray(m.vao); m.buffers.forEach(b => gl.deleteBuffer(b)); } });

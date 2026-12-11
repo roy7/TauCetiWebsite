@@ -33,6 +33,8 @@
     if (!rgba) { rgba = [1, 3, 5].map(i => Math.round(parseInt(hex.slice(i, i + 2), 16) * alpha)).concat(Math.round(255 * alpha)); PREMULTIPLIED.set(key, rgba); }
     return rgba;
   };
+  // The highlight rings' colour (graph.js, ACCENT) and the sun's focus ring's (its :focus-visible stroke), 0-1 straight.
+  const ACCENT_RGBA = [0xdf / 255, 0xc1 / 255, 0x86 / 255, 1], SUN_FOCUS = [240 / 255, 228 / 255, 200 / 255, .5];
   const NO_HALO = [0, 0, 0, 0], HALO_RGBA = premultiplied(TauGLNameStyles.HALO, 1);
   // The marks' looks as drawn: the beacons' radius, the strokes' width, the routes' and roadmap discs' opacity, the
   // figure lines' opacity, the layers' stars' size and the papers' size, each times 1. The checks set graph.testLooks to
@@ -114,7 +116,7 @@
       // The texture the speck passes draw into (context.js), made with the context's other resources.
       this.scratch = TauGL.scratch(gl);
       this.programs = { field: TauGLField.create(gl), polar: TauGLPolar.create(gl), sun: TauGLSun.create(gl), dust: TauGLDust.create(gl, this.scratch), landed: TauGLLanded.create(gl, this.scratch),
-        strokes: TauGLStrokes.create(gl), roadmaps: TauGLRoadmaps.create(gl), stars: TauGLStars.create(gl), artefacts: TauGLArtefacts.create(gl), names: TauGLNames.program.create(gl) };
+        strokes: TauGLStrokes.create(gl), roadmaps: TauGLRoadmaps.create(gl), stars: TauGLStars.create(gl), artefacts: TauGLArtefacts.create(gl), names: TauGLNames.program.create(gl), rings: TauGLRings.create(gl) };
       // The names' text atlas (text-atlas.js): its pages are the context's, made again with it (2.3: a context restored
       // resets the atlas). testAtlasSize (checks only): its pages' size in texels.
       if (this.textAtlas) this.textAtlas.destroy();
@@ -492,6 +494,7 @@
       const table = this.galaxyTable();
       this.markColours();
       const marks = this.markPass(frame);
+      const lit = this.markHighlight(frame);
       this.namesPass(frame);
       this.pickFrame();
       const activeNode = this.universe.byId.get(this.activeId()), area = activeNode && activeNode.level === 'galaxy' ? this.scene.strokes.galaxyIndex.get(activeNode.id) : undefined;
@@ -500,6 +503,8 @@
       // The distance rings' names, with the guides (graph.js, drawField: after the rules, under everything else).
       draws += p.names.draw(frame, 'rings', this.textAtlas.textures);
       draws += p.sun.draw(frame);
+      // The sun's focus ring, while its stop is focused and shows its focus (stops, 5.4).
+      if (this.sunRing && this.scene.sun) { const sun = this.scene.sun; draws += p.rings.draw(frame, { x: sun.x, y: sun.y, radius: sun.r * 2.1 * frame.k, width: 2, rgba: SUN_FOCUS, opacity: 1 }); }
       draws += p.polar.draw(frame, 'tints', table);
       draws += p.dust.draw(frame, 'far', table);
       draws += p.dust.draw(frame, 'near', table);
@@ -507,10 +512,12 @@
       draws += p.landed.draw(frame);
       // The roadmaps' layers (graph.js's order: route, constellation, figure, then link, star, planet, artefact).
       if (area != null) { const v = this.visibleRect(0), m = 4 / frame.k; draws += p.strokes.drawRoutes(frame, this.state, area, { x: v.x - m, y: v.y - m, w: v.w + 2 * m, h: v.h + 2 * m }); }
-      draws += p.roadmaps.draw(frame, this.state, marks.roadmaps, marks.quads);
+      // The active mark's ring between the marks of its layer up to it and those after (DESIGN-V2-G2C.md 4).
+      const ring = () => p.rings.draw(frame, lit.ring), cutAt = (runs, draw) => { const [before, after] = TauGLPass.split(runs, lit.index); return draw(before) + ring() + draw(after); };
+      draws += p.roadmaps.draw(frame, this.state, marks.roadmaps, marks.quads, lit && lit.tier === 'roadmap' ? { at: lit.index, then: ring } : null);
       draws += p.strokes.drawFigures(frame, this.state, marks.figures);
-      draws += p.stars.draw(frame, this.state, marks.stars);
-      draws += p.artefacts.draw(frame, this.state, marks.artefacts);
+      draws += lit && lit.tier === 'star' ? cutAt(marks.stars, runs => p.stars.draw(frame, this.state, runs)) : p.stars.draw(frame, this.state, marks.stars);
+      draws += lit && lit.tier === 'artefact' ? cutAt(marks.artefacts, runs => p.artefacts.draw(frame, this.state, runs)) : p.artefacts.draw(frame, this.state, marks.artefacts);
       // The names, last (G3 puts the open pull requests' stars before them).
       draws += p.names.draw(frame, 'names', this.textAtlas.textures);
       this.frames++; this.draws = draws; this.lastFrameMs = performance.now() - started;
@@ -896,13 +903,41 @@
     // The drawn frame as picking reads it (pick.js, at): its camera and fit, its lists and flags, the marks' arrays, the
     // names as placed, made anew for every frame (pickVersion counts them). The marks' ids and the layers' progress flags
     // are kept per scene and progress.
-    pickFrame() {
-      const scene = this.scene, marks = scene.marks, pass = marks.pass;
+    // The marks' ids by tier and each id's [tier, index], per scene.
+    markBase() {
+      const scene = this.scene, marks = scene.marks;
       let base = this.pickBase;
       if (!base || base.scene !== scene) {
         base = this.pickBase = { scene, ids: { roadmaps: marks.roadmaps.map(d => d.id), stars: marks.stars.map(d => d.id), artefacts: marks.artefacts.map(d => d.id) },
           index: new Map([].concat(marks.roadmaps.map((d, i) => [d.id, ['roadmap', i]]), marks.stars.map((d, i) => [d.id, ['star', i]]), marks.artefacts.map((d, i) => [d.id, ['artefact', i]]))) };
       }
+      return base;
+    }
+    // The highlight of this frame (DESIGN-V2-G2C.md 4): ACTIVE in the state texture's second channel on the mark of
+    // activeId() (one texel written when it changes), and its ring if the pass shows it: { tier, index, ring }, or null.
+    // Rings (graph.js): a roadmap's at 1.16 r once resolved, else max(.9 r, 7 / k), 1.4 px at .9; a layer's at 2.2 r,
+    // 1.6 px; a paper's 11 px and 1.5 px under the box's fit. graph.testHighlight (checks only): { width } times the
+    // ring's width, { ring: false } no ring, { disc } the active disc's opacity.
+    markHighlight(frame) {
+      const base = this.markBase(), id = this.activeId(), where = id == null ? null : base.index.get(id), off = this.scene.marks.pass.offsets, bytes = this.state.bytes;
+      const global = where ? off[where[0] === 'roadmap' ? 'roadmaps' : where[0] === 'star' ? 'stars' : 'artefacts'] + where[1] : -1;
+      if (global !== this.activeIndex || this.activeState !== this.state) {
+        if (this.activeState === this.state && this.activeIndex >= 0) { bytes[this.activeIndex * 2 + 1] = 0; this.state.uploadOne(this.activeIndex); }
+        if (global >= 0) { bytes[global * 2 + 1] = TauGLPass.ACTIVE; this.state.uploadOne(global); }
+        this.activeIndex = global; this.activeState = this.state;
+      }
+      const test = this.testHighlight || {};
+      frame.activeDisc = test.disc === undefined ? .12 : test.disc;
+      if (!where || !(bytes[global * 2] & TauGLPass.SHOWN) || test.ring === false) return where ? { tier: where[0], index: where[1], ring: null } : null;
+      const node = this.universe.byId.get(id), k = this.transform.k, fit = frame.k / frame.scale, w = test.width || 1;
+      let radius, width, opacity = 1;
+      if (where[0] === 'roadmap') { radius = (bytes[global * 2] & TauGLPass.RESOLVED ? node.r * 1.16 : Math.max(node.r * .9, 7 / k)) * frame.k; width = 1.4; opacity = .9; }
+      else if (where[0] === 'star') { radius = node.r * 2.2 * frame.k; width = 1.6; }
+      else { radius = 11 * fit; width = 1.5 * fit; }
+      return { tier: where[0], index: where[1], ring: { x: node.x, y: node.y, radius, width: width * w, rgba: ACCENT_RGBA, opacity } };
+    }
+    pickFrame() {
+      const scene = this.scene, marks = scene.marks, pass = marks.pass, base = this.markBase();
       if (base.progressVersion !== this.progressVersion) { base.progressVersion = this.progressVersion; base.starProgress = Uint8Array.from(marks.stars, s => hasProgress({ progress: this.progressOf(s) }) ? 1 : 0); }
       const t = this.transform, [bw, bh] = this.box || [0, 0];
       this.pickInput = {

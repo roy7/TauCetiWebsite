@@ -8,8 +8,8 @@
    lists out, so that it can be run without a GL context (the Node fixtures of design section 3). */
 (function () {
   'use strict';
-  // Flags in the state texture's first channel (context.js, stateTexture). Its second channel is the marks' state of
-  // highlight (hovered, selected, active), left at 0 in this step and written by step G2c, without repacking.
+  // Flags in the state texture's first channel (context.js, stateTexture). Its second channel is the marks' highlight:
+  // ACTIVE (1) on the mark of graph.activeId() (DESIGN-V2-G2C.md 4), written by graph-gl.js (markHighlight).
   // EDGE: a beacon (a roadmap not resolved) whose centre lies within reach of the canvas's edge, drawn as a quad (a point
   // whose centre is outside the viewport is dropped whole, so its visible part would be lost: program-roadmap.js).
   const SHOWN = 1, RESOLVED = 2, EDGE = 4;
@@ -75,5 +75,18 @@
     return out;
   }
 
-  window.TauGLPass = { run, SHOWN, RESOLVED, EDGE };
+  // Runs (flat: first, count, ...) cut at an instance: those up to and including it, and those after (DESIGN-V2-G2C.md
+  // 4: a highlight ring is drawn between them, as in SVG it belongs to its mark's group).
+  function split(runs, index) {
+    const before = [], after = [];
+    for (let i = 0; i < runs.length; i += 2) {
+      const first = runs[i], count = runs[i + 1], end = first + count;
+      if (end <= index) before.push(first, count);
+      else if (first > index) after.push(first, count);
+      else { before.push(first, index + 1 - first); if (end > index + 1) after.push(index + 1, end - index - 1); }
+    }
+    return [before, after];
+  }
+
+  window.TauGLPass = { run, split, SHOWN, RESOLVED, EDGE, ACTIVE: 1 };
 })();

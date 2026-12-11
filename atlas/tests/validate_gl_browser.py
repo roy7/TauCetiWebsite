@@ -182,6 +182,9 @@ LIMITS = {'Sector zoom highlighted': {'mean': .2, 'share24': .0012}, 'Deep zoom'
           'Marks phone roadmap open': {'mean': .55, 'share24': .003},
           'Marks deep route': {'mean': .02, 'block8': .006}, 'Marks deep route, its level made again': {'mean': .02, 'block8': .006}, 'Marks just under the resolve size': {'mean': .1, 'share12': .0012},
           'Marks just over the resolve size': {'mean': .12, 'share24': .0005},
+          # Step G2c, the active mark's own pixels (highlight): PROVISIONAL until the first software run sets them at
+          # about 1.8 times what it measures; light: GL's light against the SVG's, as a share of it.
+          'Highlight': {'light': .2, 'mean': 12},
           }
 
 # Every layer of the SVG renderer that the GL renderer does not draw in this step, and the page's own controls over the
@@ -1191,6 +1194,104 @@ def marks(browser):
         # At the phone's camera the map is far out: its beacons, scaled with it.
         pair(label, camera, None, (('the SVG layers hidden', '.tau-layer-star'), ('the SVG papers hidden', '.tau-layer-artefact')) if ratio == 2 else (('the SVG beacons hidden', '.tau-beacon'),))
         ctx_svg.close(); ctx_gl.close()
+
+
+# ----- highlight (step G2c, DESIGN-V2-G2C.md 4, 9.3) ---------------------------------------------------------------------
+# The active mark's looks: each renderer's picture with the mark hovered (restoreState, the same hoveredId on both) less
+# its picture with nothing hovered, over the pixels within the ring's reach and 6 px (or the whole chart for the resolved
+# roadmap's disc), where either difference exceeds 2 levels: the ring's own light (and the disc's .12 against .07)
+# compared. GL's names are off on both pictures (the SVG page hides its names: HIDE_SVG_G2A).
+HOVER_STATE = """id => { const g = TauExplorer.graph, s = g.captureState(); s.hoveredId = id; g.restoreState(s); g.render(); }"""
+HIGHLIGHT_AT = """id => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), t = g.transform, n = u.byId.get(id), f = g.boxFit();
+  return [f.x + (n.x * t.k + t.x) * f.fit, f.y + (n.y * t.k + t.y) * f.fit, (n.level === 'artefact' ? 11 : n.level === 'star' ? n.r * 2.2 * t.k : n.resolved ? n.r * 1.16 * t.k : Math.max(n.r * .9 * t.k, 7)) * f.fit]; }"""
+
+
+def highlight_diff(svg, gl, ident, where):
+    """Each page's hovered picture less its plain one, and the mask of the active mark's own pixels."""
+    pics = []
+    for page in (svg, gl):
+        page.evaluate(HOVER_STATE, None); settle(page, 300); plain = shot(page)
+        page.evaluate(HOVER_STATE, ident); settle(page, 300); lit = shot(page)
+        page.evaluate(HOVER_STATE, None)
+        pics.append(lit - plain)
+    da, db = pics
+    mask = (np.abs(da).max(axis=2) > 2) | (np.abs(db).max(axis=2) > 2)
+    if where is not None:
+        ratio = da.shape[1] / svg.evaluate("() => TauExplorer.graph.chartBox().width")
+        x, y, r = where
+        yy, xx = np.mgrid[0:da.shape[0], 0:da.shape[1]]
+        mask &= (xx - x * ratio) ** 2 + (yy - y * ratio) ** 2 <= ((r + 6) * ratio) ** 2
+    return da, db, mask
+
+
+def highlight_compare(name, svg, gl, ident, whole=False):
+    where = None if whole else svg.evaluate(HIGHLIGHT_AT, ident)
+    da, db, mask = highlight_diff(svg, gl, ident, where)
+    a, b = da[mask][:, None, :], db[mask][:, None, :]
+    if not mask.any():
+        record(name + ': the highlight changes some pixels', False, {'where': where})
+        return {'mean': [0, 0, 0], 'light svg': 0, 'light gl': 0}
+    result = compare(name, a, b, keep=False)
+    result['light svg'], result['light gl'], result['pixels'] = round(float(np.abs(a).sum()) / 3, 1), round(float(np.abs(b).sum()) / 3, 1), int(mask.sum())
+    numbers[name] = result
+    if shots:
+        shots.mkdir(parents=True, exist_ok=True)
+        slug = name.lower().replace(' ', '-').replace(',', '').replace('.', '')
+        Image.fromarray(np.clip(np.abs(da) * 4, 0, 255).astype(np.uint8)).save(shots / (slug + '-svg.png'), optimize=True)
+        Image.fromarray(np.clip(np.abs(db) * 4, 0, 255).astype(np.uint8)).save(shots / (slug + '-gl.png'), optimize=True)
+    return result
+
+
+def highlight(browser):
+    (ctx_svg, svg), (ctx_gl, gl) = marks_page(browser, {'width': 1440, 'height': 900})
+    setup = svg.evaluate(MARK_SETUP)
+    for page in (svg, gl):
+        page.evaluate("p => TauExplorer.graph.setProgress(p)", setup['progress'])
+        page.evaluate(PAPERS, setup['id'])
+    gl.evaluate(MARKS_GL, [False, ['names']])
+    cams = svg.evaluate(MARK_CAMERAS, setup)
+    record('Highlight: the GL page draws with GL', drawing(gl) == 'gl', gl.evaluate("() => TauExplorer.renderer"))
+    # The roadmap at the overview (a beacon, its ring over the beacons before it), resolved (ring and disc .12), a layer
+    # with progress, a paper.
+    layer = setup['id'] and svg.evaluate("id => TauExplorer.getUniverse().byId.get(id).starIds[0]", setup['id'])
+    cases = (('Highlight roadmap at the overview', cams['overview'], setup['id'], False), ('Highlight roadmap resolved, its ring', cams['roadmap'], setup['id'], False),
+             ('Highlight roadmap resolved, its disc', cams['roadmap'], setup['id'], True), ('Highlight layer', cams['roadmap'], layer, False),
+             ('Highlight paper', cams['roadmap'], 'test:paper-1', False))
+    controls = (('GL ring 1.5 times wider', {'width': 1.5}), ('GL ring off', {'ring': False}), ('GL active disc at .07', {'disc': .07}))
+    for name, camera, ident, whole in cases:
+        for page in (svg, gl):
+            camera_to(page, camera)
+        settle(svg, 500); settle(gl, 500)
+        result = highlight_compare(name, svg, gl, ident, whole)
+        record(within(name), passes(result, name), result)
+        for label, test in controls:
+            if test.get('disc') is not None and not whole:
+                continue
+            if test.get('width') and whole:
+                continue
+            gl.evaluate("t => { const g = TauExplorer.graph; g.testHighlight = t; g.render(); }", test)
+            control = highlight_compare('Control %s, %s' % (name, label), svg, gl, ident, whole)
+            gl.evaluate("() => { const g = TauExplorer.graph; g.testHighlight = null; g.render(); }")
+            record('Control %s, %s fails the thresholds of its camera' % (name, label), not passes(control, name), control)
+    # The sun's focus ring (5.4; declared: 2 px in GL, the SVG's stroke 1 map unit): measured only. SVG: its hit focused
+    # by Tab (focus-visible); GL: the ring drawn (graph.sunRing, which the stops set).
+    for page in (svg, gl):
+        camera_to(page, cams['overview'])
+    settle(svg, 400); settle(gl, 400)
+    has_sun = svg.evaluate("() => !!document.querySelector('.tau-core-hit')")
+    if has_sun:
+        plain = [shot(svg), shot(gl)]
+        svg.evaluate("() => { const e = document.querySelector('.tau-core-hit'); e.focus({ preventScroll: true }); }")
+        svg.keyboard.press('Shift'); gl.evaluate("() => { const g = TauExplorer.graph; g.sunRing = true; g.render(); }")
+        settle(svg, 300); settle(gl, 300)
+        lit = [shot(svg), shot(gl)]
+        gl.evaluate("() => { const g = TauExplorer.graph; g.sunRing = false; g.render(); }")
+        da, db = lit[0] - plain[0], lit[1] - plain[1]
+        numbers['Highlight the sun focused (measured only; declared width): light SVG, GL'] = [round(float(np.abs(da).sum()) / 3, 1), round(float(np.abs(db).sum()) / 3, 1),
+                                                                                               svg.evaluate("() => document.activeElement && document.activeElement.matches(':focus-visible')")]
+    else:
+        numbers['Highlight the sun focused'] = 'no sun hit (no disk in the data)'
+    ctx_svg.close(); ctx_gl.close()
 
 
 # ----- names (step G2b, DESIGN-V2-G2B.md 7.1) --------------------------------------------------------------------------
@@ -2854,7 +2955,7 @@ with sync_playwright() as p:
     probe.close()
     numbers['context'] = info
     record('A WebGL2 context is available', bool(info), info)
-    for part, run in (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks), ('names', names), ('namepix', namepix), ('picking', picking), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors)):
+    for part, run in (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks), ('names', names), ('namepix', namepix), ('picking', picking), ('highlight', highlight), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors)):
         if only in (None, part):
             profile_mark(part)
             run(browser)
