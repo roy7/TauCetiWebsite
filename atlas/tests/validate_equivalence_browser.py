@@ -653,7 +653,8 @@ def neutral_diff(a, b, tip=False, focus_head=None):
         p, x, y = json_diff(sa, sb)
         out.append(f'state{p}: {both_at(x, y)}')
     qa, qb = dict(a['query']), dict(b['query'])
-    la, lb = qa.pop('labelBoxes'), qb.pop('labelBoxes')
+    # By id, as G2b's checks compare them (the order collected differs between the renderers: the SVG's DOM order).
+    la, lb = sorted(qa.pop('labelBoxes'), key=lambda x: x['id']), sorted(qb.pop('labelBoxes'), key=lambda x: x['id'])
     if qa != qb:
         p, x, y = json_diff(qa, qb)
         out.append(f'debugState(){p}: {both_at(x, y)}')
