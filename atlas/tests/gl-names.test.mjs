@@ -257,6 +257,9 @@ test('hold: a held spot with points under it is kept only while there is room', 
   // Held clear at 2 points before (room 0): not taken even with no points under it now; the search takes the first clear spot.
   const firstClear = placeMade([{id: 's', spots: [[100, 100], [150, 250], [200, 200]]}], [[95, 98]], {rooms: 0, memory: [['s', {key: keyOf(200, 200), points: 2}]]});
   assert.deepEqual(firstClear.at('s'), [150, 250]);
+  // Held clear (0 points), a point under it now, no room: not kept over the point; the search takes the clear spot.
+  const covered = placeMade([{id: 's', spots: [[100, 100], [200, 200]]}], [[95, 98]], {rooms: 0, memory: [['s', {key: keyOf(100, 100), points: 0}]]});
+  assert.deepEqual(covered.at('s'), [200, 200]); assert.ok(!covered.fallback('s'));
 });
 
 test('hold: a held name whose spot was lost may take a clear spot with no room; an unheld one may not', () => {

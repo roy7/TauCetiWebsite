@@ -359,6 +359,7 @@
       let count = label.spots, screen = false;
       if (label.follows >= 0) {
         // A follower hangs under the label it follows, flush with its left or right edge, and disappears with it.
+        // (G6 note: this assumes the label followed is placed before its follower, as graph.js's priorities make it.)
         if (!out.shown[label.follows]) { out.boxed[i] = 1; setBox(i, 0, 0, 0, 0); return; }
         const b = out.box, q = label.follows * 4, bx = b[q], by = b[q + 1], bw = b[q + 2], bh = b[q + 3];
         follow[0] = bx; follow[1] = by + bh + 2; follow[2] = bx + bw - w; follow[3] = by + bh + 2; follow[4] = bx + bw + 6; follow[5] = by;

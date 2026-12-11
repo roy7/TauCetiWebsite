@@ -534,6 +534,8 @@
     // For G2c's picking (5): each name shown, in drawing order, its hit box in the box's px (graph.js's tau-label-hit: at
     // the name's point, w × h, from -h + 3 above it or -font below), node id, kind, and whether it takes the pointer (an
     // area's or a field's name that is not a fallback).
+    // G2c note: cached by solveVersion only, while hitsOf reads the live transform and boxFit at the first read after a
+    // solve; G2c must capture the transform and fit at solve time (or key on them) before picking relies on it.
     get nameHits() {
       if (this.hitsVersion !== this.solveVersion) { this.hitsVersion = this.solveVersion; this.hitsList = this.nameState && this.namePlacement ? this.hitsOf(this.nameState, this.namePlacement) : []; }
       return this.hitsList;

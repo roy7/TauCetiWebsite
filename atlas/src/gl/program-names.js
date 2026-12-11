@@ -71,6 +71,7 @@ void main() {
           g.pages[p]++; i++;
         }
         g.count = i;
+        if (!i) return;  // nothing to send (a length of 0 would send the whole array)
         gl.bindBuffer(gl.ARRAY_BUFFER, g.buffer);
         gl.bufferData(gl.ARRAY_BUFFER, b, gl.DYNAMIC_DRAW, 0, i * STRIDE);
       },
