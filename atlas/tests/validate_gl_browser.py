@@ -1655,8 +1655,9 @@ def names_atlas(browser):
     after = names_picture(fresh)
     record('Names: the fonts\' loadingdone resets the atlas and widths, with the same boxes and picture', g1[0] > g0[0] and g1[1] > g0[1] and g1[2] == g0[2] and np.array_equal(before, after),
            {'generation': [g0[0], g1[0]], 'fonts': [g0[1], g1[1]], 'boxes same': g1[2] == g0[2]})
-    # The pixel ratio changed at run time: the atlas reset, the picture byte-equal to a fresh page at that ratio. Both
-    # pages' contexts are at 1.5 (Playwright captures at the context's ratio); the changed one is put at 1 by CDP first.
+    # The pixel ratio changed at run time: the atlas reset, the picture byte-equal to a fresh page at that ratio.
+    # Playwright captures at the context's ratio and CDP cannot lower it, so both pages' contexts are at 1 and both are
+    # put at 1.5 by CDP: the changed page after drawing this camera's names at 1, the fresh one as soon as it loads.
     ctx.close()
     sessions = {}
 
@@ -1665,8 +1666,7 @@ def names_atlas(browser):
         if page not in sessions:
             sessions[page] = page.context.new_cdp_session(page)
         sessions[page].send('Emulation.setDeviceMetricsOverride', {'width': 1440, 'height': 900, 'deviceScaleFactor': ratio, 'mobile': False})
-    ctx, fresh = names_page(browser, 'gl', view, 1.5)
-    metrics(fresh, 1); fresh.evaluate("() => TauExplorer.graph.resize()"); settle(fresh, 600)
+    ctx, fresh = names_page(browser, 'gl', view)
     names_at(fresh, setup['cameras']['roadmap']); names_picture(fresh)
     gen = fresh.evaluate("() => TauExplorer.graph.debugState().gl.names.atlasGeneration")
     ratios = [fresh.evaluate("() => devicePixelRatio")]
@@ -1676,7 +1676,7 @@ def names_atlas(browser):
     gen2 = fresh.evaluate("() => TauExplorer.graph.debugState().gl.names.atlasGeneration")
     ratios.append(fresh.evaluate("() => devicePixelRatio"))
     ctx.close()
-    ctx, fresh = names_page(browser, 'gl', view, 1.5)
+    ctx, fresh = names_page(browser, 'gl', view)
     metrics(fresh, 1.5); fresh.evaluate("() => TauExplorer.graph.resize()"); settle(fresh, 600)
     names_at(fresh, setup['cameras']['roadmap'])
     other = names_picture(fresh)
