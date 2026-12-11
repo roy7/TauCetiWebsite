@@ -10,16 +10,16 @@
   const FAMILY = "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif";
   const HALO = '#0b1016';
   // One row per look: weight, italic, letter spacing (CSS px), upper case (text-transform), fill, fill while active (null:
-  // never active), halo width (the stroke's, CSS px; 0: none), opacity (the ring labels' group). The ring labels' halo is
+  // the fill itself; graph.js's generic .is-active rule gives the rest #f0e4c8), halo width (the stroke's, CSS px; 0: none), opacity (the ring labels' group). The ring labels' halo is
   // left out (inventory 7.4: today's is k px wide in the background's colour, a declared difference).
   // A row's index is its place here (ROW), kept in the names' records and the text atlas's keys.
   const ROWS = [
-    { name: 'core', weight: 600, italic: false, spacing: 2.5, upper: true, fill: '#efe3c8', active: null, halo: 3 },
+    { name: 'core', weight: 600, italic: false, spacing: 2.5, upper: true, fill: '#efe3c8', active: '#f0e4c8', halo: 3 },
     { name: 'field', weight: 600, italic: false, spacing: 1.3, upper: false, fill: '#d3dae1', active: '#f0e4c8', halo: 3 },
     { name: 'galaxyField', weight: 600, italic: false, spacing: 1.3, upper: false, fill: '#d3dae1', active: '#f1f3f5', halo: 3 },
     { name: 'galaxy', weight: 500, italic: false, spacing: .2, upper: false, fill: '#b3bec9', active: '#f0e4c8', halo: 2.5 },
-    { name: 'emptysector', weight: 600, italic: false, spacing: 1.2, upper: false, fill: '#6f7c8a', active: null, halo: 3 },
-    { name: 'disksector', weight: 600, italic: false, spacing: 1.1, upper: false, fill: '#93a4b5', active: null, halo: 3 },
+    { name: 'emptysector', weight: 600, italic: false, spacing: 1.2, upper: false, fill: '#6f7c8a', active: '#f0e4c8', halo: 3 },
+    { name: 'disksector', weight: 600, italic: false, spacing: 1.1, upper: false, fill: '#93a4b5', active: '#f0e4c8', halo: 3 },
     { name: 'constellation', weight: 400, italic: false, spacing: 0, upper: false, fill: '#c9d2da', active: '#f0e4c8', halo: 2.5 },
     { name: 'star', weight: 500, italic: false, spacing: 0, upper: false, fill: '#dbe1e7', active: '#f0e4c8', halo: 3 },
     { name: 'artefact', weight: 500, italic: true, spacing: 0, upper: false, fill: '#aeb8c2', active: '#f0e4c8', halo: 2.5 },
@@ -27,9 +27,9 @@
     { name: 'mathlibLandmark', weight: 500, italic: false, spacing: 0, upper: false, fill: '#e1e7ec', active: '#f0e4c8', halo: 2.5 },
     { name: 'planet', weight: 500, italic: false, spacing: 0, upper: false, fill: '#c9d2da', active: '#f0e4c8', halo: 2.5 },
     // A card's first line is its heading, 8 px whatever the card's size (the CSS's font-size on its first tspan).
-    { name: 'card', weight: 400, italic: false, spacing: 0, upper: false, fill: '#8fa0b0', active: null, halo: 2.5 },
+    { name: 'card', weight: 400, italic: false, spacing: 0, upper: false, fill: '#8fa0b0', active: '#f0e4c8', halo: 2.5 },
     { name: 'cardHead', weight: 400, italic: false, spacing: .3, upper: true, fill: '#dfc186', active: null, halo: 2.5, size: 8 },
-    { name: 'moon', weight: 400, italic: false, spacing: 0, upper: false, fill: '#9fabb8', active: null, halo: 2 },
+    { name: 'moon', weight: 400, italic: false, spacing: 0, upper: false, fill: '#9fabb8', active: '#f0e4c8', halo: 2 },
     { name: 'ring', weight: 400, italic: false, spacing: 0, upper: false, fill: '#8a97a5', active: null, halo: 0, opacity: .75 }
   ];
   const ROW = {};

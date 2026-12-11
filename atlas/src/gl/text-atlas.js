@@ -228,7 +228,9 @@
       // A new scale (2.3): every cell dropped. Returns whether it changed.
       setScale(s) { if (s === scale) return false; scale = s; alloc.reset(); return true; },
       // Rows drawn in their own colour (rasterInColour, 1.2): a set of row names. A change resets the atlas.
-      setInColour(names) { const key = [...(names || [])].sort().join(); if (key === (inColour ? [...inColour].sort().join() : '')) return; inColour = names && names.size ? new Set(names) : null; rfaces.length = 0; rfaceIds.clear(); alloc.reset(); },
+      // The raster faces' ids are dropped with it (faces counts such changes: ids kept by the caller are stale after one).
+      setInColour(names) { const key = [...(names || [])].sort().join(); if (key === (inColour ? [...inColour].sort().join() : '')) return; inColour = names && names.size ? new Set(names) : null; rfaces.length = 0; rfaceIds.clear(); alloc.reset(); this.faces++; },
+      faces: 0,
       inColour(rowName) { return !!inColour && inColour.has(rowName); },
       rfaceOf,
       // A frame's cells (2.3), keys given as [rface, line] pairs flat in want: touched first, then the missing ones

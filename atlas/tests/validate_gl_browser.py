@@ -1235,7 +1235,8 @@ def name_style_differences(rows, family, svg_styles):
             s = svg_styles[name]
             want = {'weight': str(row['weight']), 'italic': 'italic' if row['italic'] else 'normal', 'spacing': '%gpx' % row['spacing'] if row['spacing'] else 'normal',
                     'upper': 'uppercase' if row['upper'] else 'none', 'fill': rgb(row['fill']), 'halo': '%gpx' % row['halo'], 'stroke': rgb('#0b1016'),
-                    'join': 'round', 'order': 'stroke fill', 'family': norm(family)}
+                    # paint-order 'stroke fill' is serialised as its shortest form, 'stroke'.
+                    'join': 'round', 'order': 'stroke', 'family': norm(family)}
             got = {key: (norm(s[key]) if key == 'family' else s[key]) for key in want}
             if row.get('size'):
                 want['size'], got['size'] = '%gpx' % row['size'], s['size']
@@ -1318,7 +1319,7 @@ def names_at(page, camera, selected=None):
     return page.evaluate(NAMES_STATE)
 
 
-def same_names(name, svg, gl, control=False):
+def same_names(name, svg, gl, control=False, empty=False):
     """Compares the two pages' names (as names_at returned them); records unless control (returns whether they match)."""
     problems, over, most = name_differences(svg['boxes'], gl['boxes'])
     flags = [k for k in ('labels', 'fields', 'galaxies', 'constellations') if svg[k] != gl[k]]
@@ -1326,7 +1327,7 @@ def same_names(name, svg, gl, control=False):
     ok = not problems and not flags
     if not control:
         record('Names %s: GL shows the SVG\'s names (ids, fallbacks), boxes y, h within 0.01 px, x, w within 1.1 px; flags equal (%d names)' % (name, len(svg['boxes'])),
-               ok and len(svg['boxes']) > 0, {'problems': problems[:12], 'flags': flags})
+               ok and (len(svg['boxes']) > 0 or empty), {'problems': problems[:12], 'flags': flags})
     return ok
 
 
@@ -1352,7 +1353,8 @@ def names(browser):
                 svg.evaluate("c => TauExplorer.graph.restoreCamera(c)", camera); settle(svg, 250)
                 plain_svg = svg.evaluate(NAMES_STATE)
             a, b = names_at(svg, camera), names_at(gl, camera)
-            same_names('%s ratio %g' % (label, ratio), a, b)
+            # At scale 900 on a layer only planets' names are drawn (G2b draws none: 1.1), and the SVG draws none there.
+            same_names('%s ratio %g' % (label, ratio), a, b, empty=label == 'layer at 900')
             if ratio == 1:
                 numbers['names %s: the plain SVG page against GL (estimates kept)' % label] = len(name_differences(plain_svg['boxes'], b['boxes'])[0])
         for label, camera, selected in (('roadmap selected', setup['cameras']['area'], setup['roadmapId']), ('area selected', setup['cameras']['overview'], setup['areaId'])):
@@ -1424,9 +1426,11 @@ def names_drag(browser):
         page.mouse.move(cx, cy); page.mouse.down()
         seen = []
         for i in range(1, steps + 1):
-            page.mouse.move(cx + i * step, cy + i * step * .3)
+            # Out and back in tens of steps, so that a long drag travels far (past a rebase) but keeps the map in view.
+            at = i if steps <= 12 else 10 - abs(i % 20 - 10)
+            page.mouse.move(cx + at * step, cy + at * step * .3)
             if page is gl:
-                seen.append(page.evaluate("() => { const g = TauExplorer.graph; g.render(); const p = g.namePlacement, s = g.nameState, out = {}; for (let i = 0; i < s.count; i++) if (p.fallback[i]) out[s.records[i].id] = [p.x[i], p.y[i]]; return { held: g.holding, fallbacks: out, ms: g.nameStats.ms + g.nameStats.measureMs }; }"))
+                seen.append(page.evaluate("() => { const g = TauExplorer.graph; g.render(); const p = g.namePlacement, s = g.nameState, out = {}; for (let i = 0; i < s.count; i++) if (p.fallback[i]) out[s.records[i].id] = g.nameMemory.spots.get(s.records[i].id).key; return { held: g.holding, fallbacks: out, ms: g.nameStats.ms + g.nameStats.measureMs }; }"))
         if end:
             end(page)
         if release:
@@ -1441,9 +1445,9 @@ def names_drag(browser):
         a, b = names_at(svg, svg.evaluate("() => TauExplorer.graph.captureCamera()")), names_at(gl, gl.evaluate("() => TauExplorer.graph.captureCamera()"))
         same_names('after a %s drag' % label, a, b)
         held = seen[1]
-        # The fallback names held mid-drag: each one shown at the drag's start stays at its spot while shown (map units).
+        # The fallback names held mid-drag: each one shown at the drag's start keeps its spot (its key) while shown.
         first = held[0]['fallbacks'] if held else {}
-        moved = [i for i, s in enumerate(held) for key, xy in s['fallbacks'].items() if key in first and (abs(xy[0] - first[key][0]) > 1e-9 or abs(xy[1] - first[key][1]) > 1e-9)]
+        moved = [i for i, s in enumerate(held) for key, spot in s['fallbacks'].items() if key in first and spot != first[key]]
         costs = sorted(s['ms'] for s in held)
         numbers['names: held fallbacks during the %s drag' % label] = {'at start': len(first), 'frames moved': len(moved), 'holding': all(s['held'] for s in held),
                                                                         'names ms median': round(costs[len(costs) // 2], 3) if costs else None, 'names ms max': round(costs[-1], 3) if costs else None}
@@ -1454,7 +1458,7 @@ def names_drag(browser):
             again = drag(gl, steps, step)
             gl.evaluate("() => { TauExplorer.graph.testNoHold = null; }")
             first = again[0]['fallbacks'] if again else {}
-            moved = [i for i, s in enumerate(again) for key, xy in s['fallbacks'].items() if key in first and (abs(xy[0] - first[key][0]) > 1e-9 or abs(xy[1] - first[key][1]) > 1e-9)]
+            moved = [i for i, s in enumerate(again) for key, spot in s['fallbacks'].items() if key in first and spot != first[key]]
             gone = [i for i, s in enumerate(again) if set(first) - set(s['fallbacks'])]
             record('Names: control, testNoHold lets a fallback move or go during the long drag', bool(moved or gone), {'moved': len(moved), 'gone': len(gone)})
         fresh_ctx, fresh = names_page(browser, 'gl', {'width': size[0], 'height': size[1]})
@@ -1475,8 +1479,6 @@ def names_drag(browser):
 
 
 EDGE_TOOLS = """() => { const g = TauExplorer.graph, o = g.overviewTransform(), tools = document.querySelector('.graph-tools').getBoundingClientRect(), base = g.container.getBoundingClientRect();
-  // The overview moved so that the tools' box lies over a name: tried at steps, the first camera where a name SVG placed
-  // first under the tools moves (its box differs with the controls hidden).
   return { x: o.x, y: o.y, k: o.k, width: g.width, height: g.height, tools: [tools.left - base.left, tools.top - base.top, tools.width, tools.height] }; }"""
 
 
@@ -1493,13 +1495,12 @@ def names_controls(browser):
         camera = {**base, 'x': base['x'] - dx}
         camera.pop('tools')
         a = names_at(svg, camera)
-        svg.add_style_tag(content='.graph-tools { visibility: hidden !important; }')
-        hidden = svg.evaluate("() => { const g = TauExplorer.graph; g.overlays = null; return true; }")
+        style = svg.add_style_tag(content='.graph-tools { display: none !important; }')
         svg.evaluate("() => TauExplorer.graph.render()")
         b = names_at(svg, camera)
-        svg.evaluate("() => document.head.lastElementChild.remove()")
+        style.evaluate("e => e.remove()")
         svg.evaluate("() => TauExplorer.graph.render()")
-        if hidden and name_differences(a['boxes'], b['boxes'])[0]:
+        if name_differences(a['boxes'], b['boxes'])[0]:
             found = camera
             break
     numbers['names: a camera where the controls move a name'] = found

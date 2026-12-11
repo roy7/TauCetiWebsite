@@ -474,7 +474,8 @@
       const started = performance.now(), measured = this.measure.ms;
       const solved = this.solveNames();
       const entries = this.nameEntries || (this.nameEntries = []);
-      if (solved) this.lineEntries(entries);
+      // The lines' raster faces are the atlas's ids: taken again for a new atlas (context restored) or new faces.
+      if (solved || this.entriesOf !== atlas || this.entriesFaces !== atlas.faces) { this.lineEntries(entries); this.entriesOf = atlas; this.entriesFaces = atlas.faces; }
       const want = this.nameWant || (this.nameWant = []);
       want.length = 0;
       rings.forEach(e => want.push(e.rface, e.line));

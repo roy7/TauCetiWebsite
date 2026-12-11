@@ -234,14 +234,21 @@
     // Other galaxies' discs are obstacles for an area heading; on the sector map a galaxy is its wedge, not its ellipse.
     const names = inputs.names, pass = inputs.pass, lists = pass.kept.lists, seen = pass.seen, off = pass.offsets;
     const areaList = lists.areas;
-    const inWedge = (g, sx, sy) => { const x = (sx - tx) / k, y = (sy - ty) / k, radius = Math.hypot(x, y); let angle = Math.atan2(y, x);
-      while (angle < g.a0) angle += Math.PI * 2; return radius >= g.r0 && radius <= g.r1 && angle <= g.a1; };
+    // graph.js's inWedge (a point in a sector's wedge, in map units) for one box centre against every area: the centre's
+    // radius and angle are worked out once per box rather than once per area (the same numbers, so the same answers).
     const onDisc = (box, ownArea, ownSet) => {
-      const cx = box[0] + box[2] / 2, cy = box[1] + box[3] / 2;
+      const cx = box[0] + box[2] / 2, cy = box[1] + box[3] / 2, x = (cx - tx) / k, y = (cy - ty) / k;
+      let radius = -1, angle = 0;
       for (let i = 0; i < areaList.length; i++) {
         const gi = areaList[i], g = names.areas[gi];
         if (ownSet ? ownSet.has(gi) : gi === ownArea) continue;
-        if (g.wedge ? inWedge(g, cx, cy) : (((cx - (g.x * k + tx)) / (g.rx * k)) ** 2 + ((cy - (g.y * k + ty)) / (g.ry * k)) ** 2) < 1) return true;
+        if (g.wedge) {
+          if (radius < 0) { radius = Math.hypot(x, y); angle = Math.atan2(y, x); }
+          if (!(radius >= g.r0 && radius <= g.r1)) continue;
+          let a = angle;
+          while (a < g.a0) a += Math.PI * 2;
+          if (a <= g.a1) return true;
+        } else if ((((cx - (g.x * k + tx)) / (g.rx * k)) ** 2 + ((cy - (g.y * k + ty)) / (g.ry * k)) ** 2) < 1) return true;
       }
       return false;
     };
@@ -267,7 +274,7 @@
     const start = out.cellStart;
     start.fill(0, 0, cells + 1);
     const range = (x0, x1, y0, y1, into) => { into[0] = Math.max(0, Math.floor(x0 / CELL)); into[1] = Math.min(columns - 1, Math.floor(x1 / CELL)); into[2] = Math.max(0, Math.floor(y0 / CELL)); into[3] = Math.min(rows - 1, Math.floor(y1 / CELL)); return into; };
-    const span = [0, 0, 0, 0];
+    const span = out.span || (out.span = new Int32Array(4));
     for (let i = 0; i < so.n; i++) { range(so.x[i] - so.r[i], so.x[i] + so.r[i], so.y[i] - so.r[i], so.y[i] + so.r[i], span); for (let row = span[2]; row <= span[3]; row++) for (let col = span[0]; col <= span[1]; col++) start[row * columns + col + 1]++; }
     for (let c = 0; c < cells; c++) start[c + 1] += start[c];
     out.cellList = grow(out.cellList, start[cells]);
@@ -278,8 +285,11 @@
     const seenSolid = out.seen;
     const overlays = inputs.overlays || [];
     const onOverlay = box => { for (const o of overlays) if (Math.min(box[0] + box[2], o.x + o.w) - Math.max(box[0], o.x) > 0 && Math.min(box[1] + box[3], o.y + o.h) - Math.max(box[1], o.y) > 0) return true; return false; };
+    // The distance from the solid's centre to the box against its radius less 1 (graph.js's Math.hypot), decided on the
+    // squares where they are clear of rounding, and by Math.hypot itself only near the edge: the same answers, faster.
+    const near = (dx, dy, r) => { if (r <= 0) return false; const d2 = dx * dx + dy * dy, r2 = r * r; return d2 < r2 * (1 - 1e-9) ? true : d2 > r2 * (1 + 1e-9) ? false : Math.hypot(dx, dy) < r; };
     const hitsSolid = (box, own, label, i) => so.owner[i] !== own && !(so.disk[i] && (label.kind === 'core' || label.kind === 'disksector' || label.chosen || (label.landmark && so.tier[i] !== 1)))
-      && Math.hypot(Math.max(box[0], Math.min(so.x[i], box[0] + box[2])) - so.x[i], Math.max(box[1], Math.min(so.y[i], box[1] + box[3])) - so.y[i]) < so.r[i] - 1;
+      && near(Math.max(box[0], Math.min(so.x[i], box[0] + box[2])) - so.x[i], Math.max(box[1], Math.min(so.y[i], box[1] + box[3])) - so.y[i], so.r[i] - 1);
     // Visits the solids filed in the cells a box covers, each once (stamp): visit returns true to stop.
     const solidsUnder = (box, visit) => {
       const stamp = ++out.stamp;
