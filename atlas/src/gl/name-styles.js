@@ -30,7 +30,8 @@
     { name: 'card', weight: 400, italic: false, spacing: 0, upper: false, fill: '#8fa0b0', active: '#f0e4c8', halo: 2.5 },
     { name: 'cardHead', weight: 400, italic: false, spacing: .3, upper: true, fill: '#dfc186', active: null, halo: 2.5, size: 8 },
     { name: 'moon', weight: 400, italic: false, spacing: 0, upper: false, fill: '#9fabb8', active: '#f0e4c8', halo: 2 },
-    { name: 'ring', weight: 400, italic: false, spacing: 0, upper: false, fill: '#8a97a5', active: null, halo: 0, opacity: .75 }
+    // Rasterised in its colour (inColour): in white its light was .80 of the SVG's, in colour 1.003 (namepix, 2026-12-11).
+    { name: 'ring', weight: 400, italic: false, spacing: 0, upper: false, fill: '#8a97a5', active: null, halo: 0, opacity: .75, inColour: true }
   ];
   const ROW = {};
   ROWS.forEach((row, index) => { ROW[row.name] = index; if (row.opacity === undefined) row.opacity = 1; });
