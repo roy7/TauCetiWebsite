@@ -118,6 +118,10 @@ with sync_playwright() as p:
     universe = page.evaluate(UNIVERSE, sorted(resolved))
     page.close()
     browser.close()
+# Kept small: the visible lists were for choosing the universe's parts; the flags as 0/1, the layers' left out.
+for c in cameras + (drag['frames'] if drag else []):
+    c.pop('visible', None)
+    c['flags'] = {key: [int(v) for v in values] for key, values in c['flags'].items() if key != 'starNameVisible'}
 out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text(json.dumps({'source': 'record_gl_names_fixture.py: the SVG renderer\'s names at each camera, fully measured', 'universe': universe,
                            'cameras': cameras, 'drag': drag}, separators=(',', ':')) + '\n')

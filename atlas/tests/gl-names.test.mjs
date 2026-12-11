@@ -10,7 +10,7 @@ import vm from 'node:vm';
 import {existsSync} from 'node:fs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const load = (files, extra = {}) => { const window = {}, context = vm.createContext({window, ...extra}); files.forEach(f => vm.runInContext(readFileSync(join(ROOT, f), 'utf8'), context)); return window; };
+const load = (files, extra = {}) => { const context = vm.createContext({...extra}); context.window = context; files.forEach(f => vm.runInContext(readFileSync(join(ROOT, f), 'utf8'), context)); return context; };
 const {TauGLNameStyles} = load(['atlas/src/gl/name-styles.js']);
 
 // graph.js's normalizeText, wrapLines and wrapText, cut out of its source as they are.
@@ -101,11 +101,11 @@ if (fixture) {
         assert.deepEqual(ranked(gl), ranked(svg), 'placement order');
         // The flags written this frame (the fields', and those of the areas, roadmaps and layers in view).
         const f = camera.flags, lists = w.marks.pass.kept.lists;
-        f.labelVisible.forEach((v, i) => assert.equal(!!st.labelVisible[i], v, 'labelVisible ' + i));
+        f.labelVisible.forEach((v, i) => assert.equal(!!st.labelVisible[i], !!v, 'labelVisible ' + i));
         const area = new Map(fixture.universe.galaxies.map((g, i) => [g.id, i]));
-        lists.areas.forEach(g => assert.equal(!!st.headingVisible[g], f.headingVisible[g], 'headingVisible ' + fixture.universe.galaxies[g].id));
+        lists.areas.forEach(g => assert.equal(!!st.headingVisible[g], !!f.headingVisible[g], 'headingVisible ' + fixture.universe.galaxies[g].id));
         const roadmapAt = new Map(fixture.universe.constellations.map((c, i) => [c.id, i]));
-        lists.roadmaps.forEach(c => assert.equal(!!st.nameVisible[c], f.nameVisible[roadmapAt.get(w.marks.roadmaps[c].id)], 'nameVisible ' + w.marks.roadmaps[c].id));
+        lists.roadmaps.forEach(c => assert.equal(!!st.nameVisible[c], !!f.nameVisible[roadmapAt.get(w.marks.roadmaps[c].id)], 'nameVisible ' + w.marks.roadmaps[c].id));
         assert.ok(area.size > 0);
       });
     }
@@ -143,8 +143,12 @@ function solveAt(w, camera, memory, holding) {
 }
 function samePlacement(camera, st, out) {
   const ANCHOR = ['start', 'middle', 'end'];
-  camera.placed.forEach((p, i) => {
-    assert.equal(st.records[i].id, p.id);
+  // Recorded after renderLabels sorted its list in place: matched by id.
+  const at = new Map(st.records.slice(0, st.count).map((r, i) => [r.id, i]));
+  assert.equal(camera.placed.length, st.count);
+  camera.placed.forEach(p => {
+    const i = at.get(p.id);
+    assert.ok(i !== undefined, p.id);
     assert.equal(!!out.shown[i], p.shown, p.id + ' shown');
     assert.equal(!!out.fallback[i], p.fallback, p.id + ' fallback');
     if (!p.shown) return;
@@ -169,7 +173,7 @@ if (fixture) {
       const {st, out} = solveAt(w, frame, memoryOf(frame.before), true);
       samePlacement(frame, st, out);
       assert.deepEqual([...out.memory.spots].map(([id, v]) => [id, {...v}]), frame.memory.spots, 'memory after frame ' + index);
-      if (chained) assert.deepEqual([...chained.spots], frame.before.spots, 'the memory carried from the frame before');
+      if (chained) assert.deepEqual([...chained.spots].map(([id, v]) => [id, {...v}]), frame.before.spots, 'the memory carried from the frame before');
       chained = out.memory;
       assert.equal(out.heldUsed, true);
     });
