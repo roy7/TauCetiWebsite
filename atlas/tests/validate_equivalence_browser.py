@@ -93,6 +93,7 @@ import argparse
 import functools
 import http.server
 import json
+import math
 import re
 import sys
 import threading
@@ -1287,6 +1288,270 @@ def seq_same_frame(r):
     r.off()
 
 
+
+# ----- G2c's sequences (DESIGN-V2-G2C.md 9.2) ---------------------------------------------------------------------
+# Probes for them read only the query API (pick, debugState), so either renderer can answer; in GL mode they run on the
+# SVG page (the reference) and the GL page's pick() is checked at their points (Run.ev).
+# Across an edge from an object of kind a to one of kind b ('roadmap', 'name', 'bare'): a press point 1.5 px inside a
+# and a release point 1.5 px inside b, under 6 px apart (d3-zoom's click distance), or null.
+ACROSS = """([a, b]) => { const g = TauExplorer.graph, box = g.chartBox(), d = g.debugState(), t = g.transform;
+  const at = (x, y) => { const p = g.pick(x - box.left, y - box.top); return p ? p : null; };
+  const kindOf = p => !p ? 'bare' : p.tier === 'name' ? 'name' : p.tier === 'roadmap' ? 'roadmap' : p.tier;
+  const starts = a === 'name' ? d.labelBoxes.map(l => [box.left + l.x + l.w / 2, box.top + l.y + l.h / 2])
+    : g.universe.constellations.map(c => [box.left + c.x * t.k + t.x, box.top + c.y * t.k + t.y]);
+  for (const [x0, y0] of starts) {
+    if (x0 < box.left + 30 || y0 < box.top + 30 || x0 > box.right - 30 || y0 > box.bottom - 30) continue;
+    const first = at(x0, y0); if (kindOf(first) !== a) continue;
+    for (let k = 0; k < 16; k++) { const ux = Math.cos(k * Math.PI / 8 + .05), uy = Math.sin(k * Math.PI / 8 + .05);
+      let last = null;
+      for (let s = .5; s < 80; s += .5) { const x = x0 + ux * s, y = y0 + uy * s, p = at(x, y);
+        if (p && first && p.id === first.id && p.tier === first.tier) { last = s; continue; }
+        if (last === null) break;
+        const q = at(x0 + ux * (s + 1.5), y0 + uy * (s + 1.5)), inner = at(x0 + ux * (last - 1.5), y0 + uy * (last - 1.5));
+        if (kindOf(p) === b && kindOf(q) === b && (!p || !q || (p.id === q.id && p.tier === q.tier)) && inner && inner.id === first.id) return [[x0 + ux * (last - 1.5), y0 + uy * (last - 1.5)], [x0 + ux * (s + 1.5), y0 + uy * (s + 1.5)]];
+        break; } } }
+  return null; }"""
+# The boundary of id's pick along a ray at angle (radians) from its middle (bisection to .05 px): the points .75 px
+# inside and outside it, or null.
+BOUNDARY = """([id, angle]) => { const g = TauExplorer.graph, box = g.chartBox(), s = g.screenOf(id); if (!s) return null;
+  const x0 = box.left + s.x, y0 = box.top + s.y, ux = Math.cos(angle), uy = Math.sin(angle), mine = r => { const p = g.pick(x0 + ux * r - box.left, y0 + uy * r - box.top); return !!p && p.id === id; };
+  if (!mine(0)) return null; let lo = 0, hi = 1; while (mine(hi) && hi < 400) { lo = hi; hi *= 2; } if (hi >= 400) return null;
+  while (hi - lo > .05) { const m = (lo + hi) / 2; if (mine(m)) lo = m; else hi = m; }
+  const r = (lo + hi) / 2; return [[x0 + ux * (r - .75), y0 + uy * (r - .75)], [x0 + ux * (r + .75), y0 + uy * (r + .75)]]; }"""
+# What the GL page's tooltip shows now ('' for nothing); null on a page without one.
+TIP = "() => { const e = document.querySelector('.tau-gl-tooltip'); return e ? (e.style.display !== 'none' ? e.textContent + ' @' + e.style.left + ',' + e.style.top : '') : null; }"
+PROBES |= {ACROSS, BOUNDARY}
+FOCUS_SUN = """() => { const e = document.querySelector('#graph .tau-core-hit, #graph .tau-gl-stop[data-kind="core"]'); if (e) e.focus(); return !!e; }"""
+# The last element before the chart in Tab order, and the first after it, focused (the page's controls, the same on both).
+FOCUS_AROUND = """(after) => { const box = TauExplorer.graph.container, all = [...document.querySelectorAll('a[href], button, input, select, textarea, [tabindex]')]
+  .filter(e => e.tabIndex >= 0 && !e.disabled && !box.contains(e) && e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden'
+    && (box.compareDocumentPosition(e) & (after ? Node.DOCUMENT_POSITION_FOLLOWING : Node.DOCUMENT_POSITION_PRECEDING)));
+  const e = after ? all[0] : all[all.length - 1]; if (e) e.focus(); return e ? e.localName + (e.id ? '#' + e.id : '') : null; }"""
+TEST_PAPERS = """() => { const g = TauExplorer.graph, u = TauExplorer.getUniverse();
+  const c = u.constellations.filter(c => !c.unmapped && c.starIds.length >= 4).sort((a, b) => (b.starIds.length - a.starIds.length) || (a.id < b.id ? -1 : 1))[0];
+  const ring = c.r * 1.16, step = Math.min(Math.PI / 9, Math.PI * .8 / 4);
+  if (!u.byId.has('test:paper-0')) { u.artefacts = u.artefacts || [];
+    c.artefactIds = [0, 1, 2, 3].map(index => { const angle = Math.PI / 2 + (index - 1.5) * step, a = { id: 'test:paper-' + index, label: 'Test paper ' + index, level: 'artefact', constellationId: c.id, x: c.x + Math.cos(angle) * ring, y: c.y + Math.sin(angle) * ring };
+      u.artefacts.push(a); u.byId.set(a.id, a); return a.id; }); }
+  g.setUniverse(u, { camera: g.captureCamera() }); return c.id; }"""
+
+
+def head_gl(r, js, arg=None):
+    """The head page's own answer where it is the GL renderer (its tooltip, its stops), else None."""
+    if not (RENDERERS and RENDERERS[1] == 'gl'):
+        return None
+    box = r.head.submit(lambda side: side.page.evaluate(js, arg))
+    box['done'].wait(120)
+    return box.get('value')
+
+
+def seq_hover_travel(r):
+    """Hover after a travel (1.4.2, 3.1): a roadmap clicked (reduced motion: the camera travels at once) under the
+    resting mouse; 1 and 2 px moves; off and back; a wheel notch under a still mouse; a wheel out over a hovered small
+    roadmap until it is dropped; setProgress under the resting mouse."""
+    r.off('loaded')
+    picks = r.ev(PICK, ['constellation', 3, False])
+    need(len(picks) >= 2, 'fewer than two roadmaps whose mark takes the pointer')
+    o = picks[0]
+    r.move(o['x'], o['y']); r.snap(f'hover {o["id"]}')
+    r.page.mouse.click(o['x'], o['y']); r.snap(f'click {o["id"]}: the camera travels under the resting mouse', 1800)
+    r.move(o['x'] + 1, o['y']); r.snap('move 1 px (resting)')
+    r.move(o['x'] + 2, o['y']); r.snap('move 2 px')
+    bare = r.ev(BARE, [.03, .97]); need(bare, 'no bare point')
+    r.move(*bare); r.snap('off')
+    r.move(o['x'] + 2, o['y']); r.snap('back')
+    r.key('Escape', 'Escape', 1500)
+    r.do("() => TauExplorer.graph.fitAll(false)"); r.snap('the overview', 400)
+    picks = r.ev(PICK, ['constellation', 3, False])
+    need(picks, 'no roadmap at the overview')
+    r.move(picks[0]['x'], picks[0]['y']); r.snap(f'hover {picks[0]["id"]}')
+    r.page.mouse.wheel(0, -120); r.settle(100); r.snap('a wheel notch in under the still mouse', 400)
+    r.page.mouse.wheel(0, -120); r.settle(100); r.snap('another', 400)
+    # A small roadmap, hovered closer in, then wheeled out until it is no longer drawn.
+    small = r.ev("""() => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(); const c = u.constellations.filter(c => !c.unmapped).sort((a, b) => a.r - b.r || (a.id < b.id ? -1 : 1))[0]; return c.id; }""")
+    r.do("id => TauExplorer.graph.zoomTo(id, false)", small); r.snap(f'camera to the small roadmap {small}', 400)
+    me = r.ev(POINT, small)
+    if me:
+        r.move(me['x'], me['y']); r.snap(f'hover {small}')
+        for i in range(14):
+            r.page.mouse.wheel(0, 240); r.settle(100); r.snap(f'wheel out {i + 1}', 300)
+            if r.ev("id => TauExplorer.graph.screenOf(id) === null", small): break
+    else:
+        r.notes.append('the small roadmap is not under its own middle: wheel-out removal skipped')
+    r.do("() => TauExplorer.graph.fitAll(false)"); r.snap('the overview', 400)
+    picks = r.ev(PICK, ['constellation', 1, False])
+    r.move(picks[0]['x'], picks[0]['y']); r.move(picks[0]['x'] + 2, picks[0]['y']); r.snap(f'over {picks[0]["id"]}, 2 px moved')
+    r.do("""id => { const u = TauExplorer.getUniverse(), c = u.byId.get(id), p = {}; p[c.starIds[0] || id] = 35; TauExplorer.graph.setProgress(p); }""", picks[0]['id'])
+    r.snap('setProgress under the resting mouse', 300)
+    r.off()
+
+
+def seq_touch_hits(r):
+    """Touch hit sizes (phone, coarse): taps .75 px inside and outside the SVG pick's boundary of a roadmap, a layer and a
+    paper, along four rays; the selection and focus after each, the camera put back."""
+    rid = r.ev(TEST_PAPERS)
+    r.do("id => TauExplorer.graph.zoomTo(id, false)", rid); r.snap(f'camera to {rid} (phone)', 400)
+    camera = r.ev("() => TauExplorer.graph.captureCamera()")
+    layer = r.ev("id => TauExplorer.getUniverse().byId.get(id).starIds[0]", rid)
+    for oid in (rid, layer, 'test:paper-1'):
+        for k in range(4):
+            pts = r.ev(BOUNDARY, [oid, k * math.pi / 2 + .3])
+            if not pts:
+                r.notes.append(f'{oid}: no boundary along ray {k}'); continue
+            for label, pt in (('inside', pts[0]), ('outside', pts[1])):
+                r.page.touchscreen.tap(*pt); r.snap(f'tap {oid} ray {k}, {label} its edge', 1200)
+                r.do("c => { const g = TauExplorer.graph; g.select(null); g.restoreCamera(c); document.activeElement && document.activeElement.blur(); }", camera); r.snap('camera put back', 400)
+
+
+def seq_pinch(r):
+    """Pinch suppression (phone): a two-finger pinch over a roadmap; a tap on it within 700 ms does nothing, after 800 ms
+    selects it; a tap on the bare map within 700 ms of a pinch still clears."""
+    r.snap('loaded (phone)')
+    picks = r.ev(PICK, ['constellation', 1, False])
+    need(picks, 'no roadmap whose mark takes the pointer')
+    o = picks[0]
+
+    def pinch(x, y):
+        def go(side):
+            cdp = side.page.context.new_cdp_session(side.page)
+            touch = lambda kind, d: cdp.send('Input.dispatchTouchEvent', {'type': kind, 'touchPoints': [] if kind == 'touchEnd' else [{'x': x - d, 'y': y, 'id': 1}, {'x': x + d, 'y': y, 'id': 2}]})
+            touch('touchStart', 20)
+            for d in (24, 28, 32, 36):
+                touch('touchMove', d)
+            touch('touchEnd', 0)
+            cdp.detach()
+        r.both(go)
+    pinch(o['x'], o['y'])
+    p = r.ev(POINT, o['id']) or o
+    r.page.touchscreen.tap(p['x'], p['y']); r.snap('a tap on the roadmap within 700 ms of the pinch: nothing', 200)
+    r.page.wait_for_timeout(800)
+    p = r.ev(POINT, o['id']) or o
+    r.page.touchscreen.tap(p['x'], p['y']); r.snap('the tap after 800 ms: selected', 1800)
+    bare = r.ev(BARE, [.03, .97]); need(bare, 'no bare point')
+    pinch(bare[0], bare[1])
+    r.page.touchscreen.tap(*bare); r.snap('a tap on the bare map within 700 ms of a pinch: cleared', 400)
+
+
+def seq_click_across(r):
+    """Clicks whose press and release are on different objects (1.4.5, 3.2), then a held-button drag across objects
+    (hover and disk recorded after each move), then a script's click on the bare map."""
+    r.off('loaded')
+    for a, b, what in (('roadmap', 'roadmap', 'nothing'), ('roadmap', 'bare', 'cleared'), ('name', 'roadmap', 'nothing'), ('bare', 'name', 'cleared')):
+        pts = r.ev(ACROSS, [b, a] if a == 'bare' else [a, b])
+        if not pts:
+            r.notes.append(f'press on a {a}, release on a {b}: no such pair under 6 px'); continue
+        p, q = (pts[1], pts[0]) if a == 'bare' else (pts[0], pts[1])
+        r.do("() => TauExplorer.graph.select(TauExplorer.getUniverse().constellations[0].id)"); r.snap('a selection to clear', 400)
+        r.move(*p); r.page.mouse.down(); r.move(*q); r.page.mouse.up()
+        r.snap(f'press on a {a}, release on a {b} ({what})', 600)
+    r.do("() => TauExplorer.graph.select(null)"); r.snap('cleared', 300)
+    picks = r.ev(PICK, ['constellation', 2, False]); names = r.ev(NAMES, 'galaxy'); sun = r.ev(SUN); bare = r.ev(BARE, [.03, .97])
+    need(len(picks) >= 2 and names and bare, 'not enough objects for the drag')
+    route = [bare, [picks[0]['x'], picks[0]['y']], [picks[1]['x'], picks[1]['y']], [names[0]['x'], names[0]['y']]] + ([sun] if sun else []) + [bare]
+    r.move(*route[0]); r.page.mouse.down()
+    for (x0, y0), (x1, y1) in zip(route, route[1:]):
+        for i in (1, 2, 3, 4):
+            r.move(x0 + (x1 - x0) * i / 4, y0 + (y1 - y0) * i / 4); r.snap('drag', 100)
+    r.page.mouse.up(); r.snap('the drag released', 400)
+    r.do("() => TauExplorer.graph.select(TauExplorer.getUniverse().constellations[0].id)"); r.snap('a selection to clear', 400)
+    bare = r.ev(BARE, [.03, .97])
+    r.do("([x, y]) => { const g = TauExplorer.graph, t = g.canvas || g.svg.node(); t.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: x, clientY: y })); }", bare)
+    r.snap('a script\'s click on the bare map (clears; the drag\'s press is not replayed)', 400, pointer=False)
+
+
+def seq_focus_press(r):
+    """Focus by presses and Tab (1.4.6, 5.4): a roadmap clicked; Tab; a press on the bare map; Tab into the chart from the
+    control before it and Shift+Tab from the one after; Tab out of the last stop; a click on the bare map; Tab."""
+    r.off('loaded')
+    picks = r.ev(PICK, ['constellation', 2, False])
+    need(picks, 'no roadmap whose mark takes the pointer')
+    o = picks[0]
+    r.move(o['x'], o['y']); r.page.mouse.click(o['x'], o['y']); r.snap(f'click {o["id"]} (focus on it)', 1800)
+    r.key('Tab', 'Tab (the next stop)')
+    bare = r.ev(BARE, [.03, .97]); need(bare, 'no bare point')
+    r.move(*bare); r.page.mouse.down(); r.snap('press on the bare map (focus to the body)', 200); r.page.mouse.up(); r.snap('release', 300)
+    r.key('Escape', 'Escape', 1500)
+    r.ev(FOCUS_AROUND, False); r.key('Tab', 'Tab into the chart from the control before it (the first stop)')
+    r.ev(FOCUS_AROUND, True); r.key('Shift+Tab', 'Shift+Tab from the control after it (the last stop)')
+    r.key('Tab', 'Tab out of the last stop')
+    r.move(*bare); r.page.mouse.click(*bare); r.snap('click on the bare map', 400)
+    r.key('Tab', 'Tab')
+    r.do(BLUR); r.snap('blur')
+
+
+def seq_keys(r):
+    """Enter and Space on a roadmap's, a layer's and a paper's stops; Enter on the sun (the disk opens, then closes)."""
+    rid = r.ev(TEST_PAPERS)
+    r.snap('loaded, test papers in place')
+    r.focus(rid, f'focus {rid}'); r.key('Enter', 'Enter on the roadmap', 1800)
+    r.focus(rid, f'focus {rid} again'); r.key('Space', 'Space on the roadmap', 1800)
+    layer = r.ev("id => TauExplorer.getUniverse().byId.get(id).starIds[0]", rid)
+    for oid in (layer, 'test:paper-1'):
+        if r.ev(FOCUS_ID, oid):
+            r.snap(f'focus {oid}'); r.key('Enter', f'Enter on {oid}', 1800)
+        else:
+            r.notes.append(f'{oid}: no stop')
+    r.key('Escape', 'Escape', 1500)
+    r.do("() => TauExplorer.graph.fitAll(false)"); r.snap('the overview', 400)
+    if r.ev(FOCUS_SUN):
+        r.snap('focus the sun'); r.key('Enter', 'Enter on the sun (the disk opens)', 1500); r.key('Enter', 'Enter again (it closes)', 1500)
+    else:
+        r.notes.append('no sun stop (no disk)')
+    r.do(BLUR); r.snap('blur')
+
+
+def seq_tooltips(r):
+    """Tooltips (6): rests of 700 ms over a roadmap, a layer, a paper and the sun ('tip' steps: GL's element shows SVG's
+    tooltipOf); nothing at 200 ms; a move within the roadmap after it shows (it stays put); another roadmap; a press
+    while shown (hidden until a move); leaving the box."""
+    rid = r.ev(TEST_PAPERS)
+    r.off('loaded')
+    picks = r.ev(PICK, ['constellation', 2, False])
+    need(len(picks) >= 2, 'fewer than two roadmaps whose mark takes the pointer')
+    o = picks[0]
+    r.move(o['x'], o['y']); r.page.wait_for_timeout(200)
+    early = head_gl(r, TIP)
+    if early is not None and early != '':
+        raise Differs([f'the GL tooltip shows {clip(early)} 200 ms after the move'])
+    r.page.wait_for_timeout(500); r.snap(f'rest over {o["id"]}', 0, tip=True)
+    where = head_gl(r, TIP)
+    r.page.mouse.move(o['x'] + 2, o['y'] + 1); r.page.wait_for_timeout(700)
+    if head_gl(r, TIP) != where:
+        raise Differs([f'the GL tooltip moved within the roadmap: {clip(where)} then {clip(head_gl(r, TIP))}'])
+    r.snap('a move within the roadmap: it stays', 0, tip=True)
+    p = picks[1]
+    r.move(p['x'], p['y']); r.page.wait_for_timeout(700); r.snap(f'rest over {p["id"]}', 0, tip=True)
+    r.page.mouse.down(); r.page.wait_for_timeout(700)
+    if head_gl(r, TIP) not in (None, ''):
+        raise Differs(['the GL tooltip shows during a press with no move'])
+    r.page.mouse.up(); r.snap('pressed and released: hidden', 300)
+    r.do("id => TauExplorer.graph.zoomTo(id, false)", rid); r.snap(f'camera to {rid}', 400)
+    for oid in (r.ev("id => TauExplorer.getUniverse().byId.get(id).starIds[0]", rid), 'test:paper-1'):
+        pt = r.ev(POINT, oid)
+        if pt:
+            r.move(pt['x'], pt['y']); r.page.wait_for_timeout(700); r.snap(f'rest over {oid}', 0, tip=True)
+        else:
+            r.notes.append(f'{oid}: not under its own middle')
+    r.do("() => TauExplorer.graph.fitAll(false)"); r.snap('the overview', 400)
+    sun = r.ev(SUN)
+    if sun:
+        r.move(*sun); r.page.wait_for_timeout(700); r.snap('rest over the sun', 0, tip=True)
+    r.page.mouse.move(2, 2); r.page.wait_for_timeout(100)
+    if head_gl(r, TIP) not in (None, ''):
+        raise Differs(['the GL tooltip stays after the mouse left the chart'])
+    r.snap('the mouse left the box', 200)
+
+
+def seq_tooltips_phone(r):
+    """A phone: a tap on a roadmap and a 700 ms rest: no tooltip."""
+    r.snap('loaded (phone)')
+    picks = r.ev(PICK, ['constellation', 1, False])
+    need(picks, 'no roadmap whose mark takes the pointer')
+    r.page.touchscreen.tap(picks[0]['x'], picks[0]['y']); r.page.wait_for_timeout(700)
+    if head_gl(r, TIP) not in (None, ''):
+        raise Differs(['the GL tooltip shows on a coarse pointer'])
+    r.snap('a tap and a 700 ms rest: no tooltip', 300)
+
 # name, path, viewport, coarse (touch emulation), reduced motion, in --quick, at least this many steps, sequence.
 #
 # Reduced motion wherever a step makes the camera travel (a click, tap or Enter that selects travels to what it
@@ -1310,10 +1575,20 @@ SEQUENCES = [
     ('disk', '/atlas/', DESKTOP, False, True, False, 16, seq_disk),
     ('phone', '/atlas/', PHONE, True, True, False, 4, seq_phone),
     ('tauceti', '/atlas/tauceti/', DESKTOP, False, False, False, 8, seq_tauceti),
+    # G2c (DESIGN-V2-G2C.md 9.2).
+    ('hover-travel', '/atlas/', DESKTOP, False, True, False, 14, seq_hover_travel),
+    ('touch-hits', '/atlas/', PHONE, True, True, False, 30, seq_touch_hits),
+    ('pinch', '/atlas/', PHONE, True, True, False, 4, seq_pinch),
+    ('click-across', '/atlas/', DESKTOP, False, True, False, 12, seq_click_across),
+    ('focus-press', '/atlas/', DESKTOP, False, True, False, 10, seq_focus_press),
+    ('keys', '/atlas/', DESKTOP, False, True, False, 10, seq_keys),
+    ('tooltips', '/atlas/', DESKTOP, False, True, False, 8, seq_tooltips),
+    ('tooltips-phone', '/atlas/', PHONE, True, True, False, 2, seq_tooltips_phone),
 ]
 # --scope g2c (DESIGN-V2-G2C.md 9.1): the sequences run, with their least step counts once the link steps are left out.
 # Not run: disk and disk-active-items (G4), phone (its link taps are required; G3).
-G2C_LEAST = {'overview': 10, 'names': 13, 'stars': 4, 'focus': 9, 'selected': 9, 'tauceti': 3, 'camera': 8, 'coarse-focus-selected': 13, 'same-frame': 7}
+G2C_LEAST = {'overview': 10, 'names': 13, 'stars': 4, 'focus': 9, 'selected': 9, 'tauceti': 3, 'camera': 8, 'coarse-focus-selected': 13, 'same-frame': 7,
+             'hover-travel': 14, 'touch-hits': 30, 'pinch': 4, 'click-across': 12, 'focus-press': 10, 'keys': 10, 'tooltips': 8, 'tooltips-phone': 2}
 
 
 # ----- serving, running, reporting -------------------------------------------------------------------------------

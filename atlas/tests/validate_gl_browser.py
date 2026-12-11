@@ -1504,6 +1504,36 @@ def stops(browser):
     ctx_svg.close(); ctx_gl.close()
 
 
+# ----- hovercost (step G2c, DESIGN-V2-G2C.md 9.3) -----------------------------------------------------------------------
+# What a pointer move costs (debugState().gl.pick.ms: the event's pick and hover rules) at the overview, an area and a
+# roadmap, median of 50 moves; and the script time of the frame after a hover change (its pass, the names solved again,
+# the state texture's texel), median of 50 frames. Timing: reported; the move's own cost is held under 1 ms.
+HOVER_FRAMES = """() => { const g = TauExplorer.graph, ids = g.visibleIds().roadmaps.slice(0, 50), out = [];
+  ids.forEach(id => { g.hoveredId = id; const t0 = performance.now(); g.render(); out.push(performance.now() - t0); });
+  g.hoveredId = null; g.render(); out.sort((a, b) => a - b); return { frames: out.length, median: out[out.length >> 1], max: out[out.length - 1] }; }"""
+
+
+def hovercost(browser):
+    ctx, gl = open_page(browser, 'gl', viewport={'width': 1440, 'height': 900}, device_scale_factor=1)
+    gl.evaluate("() => TauExplorer.graph.setLanded({})")
+    home(gl)
+    setup = gl.evaluate(MARK_SETUP)
+    cams = gl.evaluate(MARK_CAMERAS, setup)
+    box = gl.evaluate("() => { const b = TauExplorer.graph.chartBox(); return [b.left, b.top, b.width, b.height]; }")
+    for name in ('overview', 'area', 'roadmap'):
+        camera_to(gl, cams[name]); settle(gl, 500)
+        ms = []
+        for i in range(50):
+            gl.mouse.move(box[0] + box[2] * (.2 + .6 * (i % 10) / 9), box[1] + box[3] * (.25 + .5 * (i // 10) / 4))
+            ms.append(gl.evaluate("() => TauExplorer.graph.debugState().gl.pick.ms"))
+        ms = sorted(v for v in ms if v is not None)
+        frames = gl.evaluate(HOVER_FRAMES)
+        result = {'move ms median': ms[len(ms) // 2] if ms else None, 'move ms max': ms[-1] if ms else None, 'moves': len(ms), 'hover frame (script ms)': frames}
+        numbers['Hover cost at the %s (software)' % name] = result
+        record('Hover cost: a pointer move\'s pick and hover rules at the %s take under 1 ms (median of 50)' % name, bool(ms) and ms[len(ms) // 2] < 1, result)
+    ctx.close()
+
+
 # ----- names (step G2b, DESIGN-V2-G2B.md 7.1) --------------------------------------------------------------------------
 # Each row of GL's style table (name-styles.js) against the computed style of the same class combination in the SVG
 # graph's names (a scratch group in its name layer, active too where the row has an active colour), and the ring labels'
@@ -3165,7 +3195,7 @@ with sync_playwright() as p:
     probe.close()
     numbers['context'] = info
     record('A WebGL2 context is available', bool(info), info)
-    for part, run in (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks), ('names', names), ('namepix', namepix), ('picking', picking), ('highlight', highlight), ('stops', stops), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors)):
+    for part, run in (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks), ('names', names), ('namepix', namepix), ('picking', picking), ('highlight', highlight), ('stops', stops), ('hovercost', hovercost), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors)):
         if only in (None, part):
             profile_mark(part)
             run(browser)

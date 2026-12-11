@@ -9,6 +9,10 @@ temp folder). The parts share nothing but the built page they read and the failu
 SUITE ARGS go to every part: the page URL, --no-stop, --gpu, --chrome PATH, --shots DIR. Prints each part's checks,
 failures and wall time, the whole wall time and the slowest parts' timing (numbers['timing']); exits 1 if any part
 failed or did not finish.
+
+A part named equivalence-gl:SEQ (DESIGN-V2-G2C.md 9.3) runs the equivalence checker's GL mode for one sequence instead:
+validate_equivalence_browser.py --renderers svg,gl --site SITE --scope g2c --only SEQ [--gpu], SITE the folder that
+holds the page's atlas/ (from the page URL in SUITE ARGS). --parts equivalence-gl runs every G2c sequence.
 """
 import json
 import os
@@ -21,8 +25,20 @@ from pathlib import Path
 
 # Longest first (software, 2026-12-10, 16 processes on 72 cores: marks 1428 s, screenshots 1089, clouds 1006, pixels
 # 539, camera 285, export 284, fallback 134, session 104, shapes 12).
-PARTS = ['names', 'namepix', 'picking', 'highlight', 'stops', 'marks', 'screenshots', 'clouds', 'pixels', 'camera', 'export', 'fallback', 'session', 'shapes']
+PARTS = ['names', 'namepix', 'picking', 'highlight', 'stops', 'hovercost', 'marks', 'screenshots', 'clouds', 'pixels', 'camera', 'export', 'fallback', 'session', 'shapes']
 HERE = Path(__file__).resolve().parent
+# The sequences of the checker's scope g2c (validate_equivalence_browser.py, G2C_LEAST).
+EQUIVALENCE = ['overview', 'names', 'stars', 'focus', 'selected', 'tauceti', 'camera', 'coarse-focus-selected', 'same-frame',
+               'hover-travel', 'touch-hits', 'pinch', 'click-across', 'focus-press', 'keys', 'tooltips', 'tooltips-phone']
+
+
+def command(part, args):
+    if not part.startswith('equivalence-gl:'):
+        return [sys.executable, str(HERE / 'validate_gl_browser.py'), '--only', part, *args]
+    page = next((a for a in args if not a.startswith('--') and ('index.html' in a or a.startswith('file:'))), None)
+    site = Path(page.replace('file://', '')).resolve().parents[1] if page else HERE.parents[1]
+    return [sys.executable, str(HERE / 'validate_equivalence_browser.py'), '--renderers', 'svg,gl', '--site', str(site), '--scope', 'g2c',
+            '--only', part.split(':', 1)[1], *(['--gpu'] if '--gpu' in args else [])]
 
 
 def main():
@@ -30,6 +46,7 @@ def main():
     take = lambda flag, default: (args.pop(args.index(flag) + 1), args.remove(flag))[0] if flag in args else default
     jobs = int(take('--jobs', 4))
     parts = take('--parts', ','.join(PARTS)).split(',')
+    parts = [q for p in parts for q in (['equivalence-gl:' + e for e in EQUIVALENCE] if p == 'equivalence-gl' else [p])]
     base = Path(tempfile.gettempdir())
     logs = Path(take('--logs', str(base)))
     logs.mkdir(parents=True, exist_ok=True)
@@ -38,16 +55,16 @@ def main():
     while waiting or running:
         while waiting and len(running) < jobs:
             part = waiting.pop(0)
-            tmp = base / ('gl-part-' + part)
+            tmp = base / ('gl-part-' + part.replace(':', '-'))
             tmp.mkdir(parents=True, exist_ok=True)
-            log = open(logs / ('gl-%s.log' % part), 'w')
-            proc = subprocess.Popen([sys.executable, str(HERE / 'validate_gl_browser.py'), '--only', part, *args],
+            log = open(logs / ('gl-%s.log' % part.replace(':', '-')), 'w')
+            proc = subprocess.Popen(command(part, args),
                                     stdout=log, stderr=subprocess.STDOUT, env={**os.environ, 'TMPDIR': str(tmp)})
             running[part] = (proc, log, time.time())
         for part, (proc, log, t0) in list(running.items()):
             if proc.poll() is not None:
                 log.close()
-                text = (logs / ('gl-%s.log' % part)).read_text(errors='replace')
+                text = (logs / ('gl-%s.log' % part.replace(':', '-'))).read_text(errors='replace')
                 done[part] = {'rc': proc.returncode, 'pass': len(re.findall(r'^PASS ', text, re.M)),
                               'fail': len(re.findall(r'^FAIL ', text, re.M)), 'wall': round(time.time() - t0)}
                 found = re.search(r'^timing (.*)$', text, re.M)
