@@ -33,7 +33,7 @@
     if (!rgba) { rgba = [1, 3, 5].map(i => Math.round(parseInt(hex.slice(i, i + 2), 16) * alpha)).concat(Math.round(255 * alpha)); PREMULTIPLIED.set(key, rgba); }
     return rgba;
   };
-  const NO_HALO = [0, 0, 0, 0];
+  const NO_HALO = [0, 0, 0, 0], HALO_RGBA = premultiplied(TauGLNameStyles.HALO, 1);
   // The marks' looks as drawn: the beacons' radius, the strokes' width, the routes' and roadmap discs' opacity, the
   // figure lines' opacity, the layers' stars' size and the papers' size, each times 1. The checks set graph.testLooks to
   // other factors (any left out are 1) to prove that a small change of look is caught (validate_gl_browser.py, marks).
@@ -294,6 +294,7 @@
       if (fits) { delete container.createSVGPoint; delete container.getScreenCTM; }
       else { container.createSVGPoint = () => scale.createSVGPoint(); container.getScreenCTM = () => scale.getScreenCTM(); }
       this.zoom.extent([[0, 0], [this.width, this.height]]);
+      if (this.overlays) this.overlaysChanged();
       const sized = this.sizeCanvas(box);
       if (this.awaitingFit && box.width > 0 && box.height > 0) { this.awaitingFit = false; this.fitAll(false); this.render(); return; }
       const aspectBefore = previousWidth / previousHeight, aspectAfter = this.width / this.height;
@@ -444,6 +445,8 @@
       draws += p.strokes.drawFigures(frame, this.state, marks.figures);
       draws += p.stars.draw(frame, this.state, marks.stars);
       draws += p.artefacts.draw(frame, this.state, marks.artefacts);
+      // The names, last (G3 puts the open pull requests' stars before them).
+      draws += p.names.draw(frame, 'names', this.textAtlas.textures);
       this.frames++; this.draws = draws; this.lastFrameMs = performance.now() - started;
       // The sun moved under a pointer at rest (a wheel, a travel): the browser tells its hit of the pointer then too, so its
       // hover is tested again at the pointer (graph.js's sun hit does not wait for the pointer to move: no pointerResting).
@@ -468,11 +471,144 @@
     namesPass(frame) {
       const atlas = this.textAtlas, programs = this.programs, rings = this.ringEntries(frame);
       if (atlas.setScale(this.atlasScale(frame))) this.atlasGeneration++;
+      const started = performance.now(), measured = this.measure.ms;
+      const solved = this.solveNames();
+      const entries = this.nameEntries || (this.nameEntries = []);
+      if (solved) this.lineEntries(entries);
       const want = this.nameWant || (this.nameWant = []);
       want.length = 0;
       rings.forEach(e => want.push(e.rface, e.line));
+      entries.forEach(e => want.push(e.rface, e.line));
+      const raster = atlas.stats.rasterMs, upload = atlas.stats.uploadMs, rastered = atlas.stats.rastered;
       const cells = atlas.frame(want, this.nameCells || (this.nameCells = []));
       programs.names.fill('rings', this.nameQuads(frame, rings, cells, 0, this.ringQuads || (this.ringQuads = [])));
+      // The names' quads again when the solve, the atlas's scale or its cells' places changed (quadsKey, 3.5).
+      const quadsKey = [this.solveVersion, atlas.scale, atlas.alloc.generation, this.atlasGeneration, this.canvasBox && this.canvasBox.x, this.canvasBox && this.canvasBox.y, frame.px[0], frame.px[1], this.testNameLooks && this.testNameLooks.shift];
+      if (!this.quadsKey || quadsKey.some((v, i) => v !== this.quadsKey[i])) {
+        this.quadsKey = quadsKey;
+        programs.names.fill('names', this.nameQuads(frame, entries, cells, rings.length, this.nameQuadList || (this.nameQuadList = [])));
+      }
+      const st = this.nameState, a = atlas.alloc;
+      this.nameStats = { ms: performance.now() - started - (atlas.stats.rasterMs - raster) - (atlas.stats.uploadMs - upload) - (this.measure.ms - measured), measureMs: this.measure.ms - measured,
+        rasterMs: atlas.stats.rasterMs - raster, uploadMs: atlas.stats.uploadMs - upload, rastered: atlas.stats.rastered - rastered, solved, candidates: st ? st.count : 0, lines: entries.length,
+        cells: a.cells.size, pages: a.pages.length, rows: a.rows(), evicted: a.evicted, pageResets: a.pageResets, dropped: a.dropped, atlasGeneration: this.atlasGeneration + a.generation, texels: atlas.stats.texels };
+    }
+    // The names collected and placed again when what decides them changed (solveKey, 3.5): returns whether they were.
+    // The hold memory (camera.js, 3.4): read while holding (testNoHold: never), written by every solve.
+    solveNames() {
+      const t = this.transform, looks = this.testNameLooks;
+      const key = [this.scene, t.x, t.y, t.k, this.width, this.height, this.activeId(), this.diskState, this.diskAnimating, this.overlaysVersion, this.fontsVersion, !!this.holding, this.nameMemory,
+        this.testNames, this.testNameOrder, this.testNameRooms, this.testNoOverlays, this.testNoHold, looks && looks.widths];
+      if (this.solveKey && key.every((v, i) => v === this.solveKey[i])) return false;
+      this.solveKey = key;
+      const st = this.collectNames(), m = this.measure;
+      m.factor = looks && looks.widths || 1;
+      for (let i = 0; i < st.count; i++) { const r = st.records[i]; r.face = m.faceOf(r.row, r.font); }
+      const out = this.namePlacement || (this.namePlacement = TauGLNames.placer());
+      if (this.testNames === false || this.testNames === 'rings') st.count = 0;
+      const holding = !!this.holding && !this.testNoHold;
+      TauGLNames.place(st, { k: t.k, x: t.x, y: t.y, width: this.width, height: this.height, names: this.scene.names, pass: this.scene.marks.pass, overlays: this.testNoOverlays ? [] : this.overlayBoxes(),
+        widthOf: r => { let w = 0; for (let i = 0; i < r.lines.length; i++) w = Math.max(w, m.width(r.face, r.lines[i])); return w; }, holding, rooms: this.testNameRooms, reversed: !!this.testNameOrder }, holding ? this.nameMemory : null, out);
+      if (this.holding) this.heldUsed = true;
+      this.nameMemory = out.memory; this.solveKey[12] = out.memory;
+      this.solveVersion = (this.solveVersion || 0) + 1;
+      this.nameHits = this.hitsOf(st, out);
+      return true;
+    }
+    // For G2c's picking (5): each name shown, in drawing order, its hit box in the box's px (graph.js's tau-label-hit: at
+    // the name's point, w × h, from -h + 3 above it or -font below), node id, kind, and whether it takes the pointer (an
+    // area's or a field's name that is not a fallback).
+    hitsOf(st, p) {
+      const out = [], t = this.transform, fit = this.boxFit();
+      p.order.forEach(i => {
+        if (!p.shown[i]) return;
+        const r = st.records[i], w = p.w[i], h = p.h[i], a = p.anchor[i];
+        const x = p.x[i] * t.k + t.x - (a === 1 ? w / 2 : a === 2 ? w : 0), y = p.y[i] * t.k + t.y + (p.above[i] ? -h + 3 : -r.font);
+        out.push({ x: fit.x + x * fit.fit, y: fit.y + y * fit.fit, w: w * fit.fit, h: h * fit.fit, id: r.nodeId, kind: r.kind, takesPointer: (r.kind === 'galaxy' || r.kind === 'field') && !p.fallback[i] });
+      });
+      return out;
+    }
+    // Each line of each name shown, in placement order (the drawing order): its raster face, line, pen in chart px, anchor
+    // share, baseline offset (2.5: line i of n at -(n-1-i)(font+3) above, i(font+3) below) and colours.
+    lineEntries(out) {
+      out.length = 0;
+      const st = this.nameState, p = this.namePlacement, t = this.transform, S = TauGLNameStyles, atlas = this.textAtlas, looks = this.testNameLooks;
+      if (!st || !p) return out;
+      p.order.forEach(i => {
+        if (!p.shown[i]) return;
+        const r = st.records[i], row = S.ROWS[r.row], n = r.lines.length, fill = r.active && row.active ? row.active : row.fill;
+        const x = p.x[i] * t.k + t.x, y = p.y[i] * t.k + t.y, a = p.anchor[i] / 2, above = !!p.above[i];
+        const rface = atlas.rfaceOf(r.face, fill), rgba = premultiplied(fill, row.opacity === undefined ? 1 : row.opacity), halo = row.halo && !(looks && looks.halo === 0) ? HALO_RGBA : NO_HALO;
+        for (let l = 0; l < n; l++) out.push({ rface, line: r.lines[l], face: r.face, x, y, a, dy: above ? -(n - 1 - l) * (r.font + 3) : l * (r.font + 3), fill: rgba, halo });
+      });
+      return out;
+    }
+    // Whether the names shown are those of the present state (debugState, labelBoxes read them then; else a frame is
+    // drawn first, which also runs the per-frame pass the names are collected from).
+    namesFresh() {
+      const t = this.transform, k = this.solveKey;
+      return !!k && k[0] === this.scene && k[1] === t.x && k[2] === t.y && k[3] === t.k && k[4] === this.width && k[5] === this.height && k[6] === this.activeId() && k[7] === this.diskState && k[8] === this.diskAnimating
+        && k[9] === this.overlaysVersion && k[10] === this.fontsVersion && k[11] === !!this.holding && k[12] === this.nameMemory;
+    }
+    // The names shown, their boxes as placed in the box's px (through boxFit), in the order collected (graph.js, debugState).
+    labelBoxes() {
+      if (!this.namesFresh() && this.universe && !this.destroyed && !this.lost) this.render();
+      const st = this.nameState, p = this.namePlacement, fit = this.boxFit(), out = [];
+      if (!st || !p || !this.solveKey) return out;
+      for (let i = 0; i < st.count; i++) {
+        if (!p.shown[i]) continue;
+        const r = st.records[i], b = p.box;
+        out.push({ id: r.id, nodeId: r.nodeId, kind: r.kind, lines: r.lines.map(l => this.measure.texts[l]), x: fit.x + b[i * 4] * fit.fit, y: fit.y + b[i * 4 + 1] * fit.fit, w: b[i * 4 + 2] * fit.fit, h: b[i * 4 + 3] * fit.fit, fallback: !!p.fallback[i] });
+      }
+      return out;
+    }
+    // The page's controls over the map (graph.js, overlayBoxes): .graph-tools, .graph-hint and .atlas-progress in the box's
+    // parent, in chart px, padded by 4 px. Read only when they can have changed (3.2): at fitBox, and when an observer sees
+    // one of them resize or the parent's elements or the hint's text change; overlaysVersion counts the reads.
+    overlayBoxes() {
+      if (this.overlays) return this.overlays;
+      const host = this.container && this.container.parentNode;
+      if (!host) return (this.overlays = []);
+      const base = this.container.getBoundingClientRect(), found = Array.from(host.querySelectorAll('.graph-tools, .graph-hint, .atlas-progress'));
+      this.overlays = found.map(el => el.getBoundingClientRect()).filter(b => b.width > 0 && b.height > 0).map(b => ({ x: b.left - base.left - 4, y: b.top - base.top - 4, w: b.width + 8, h: b.height + 8 }));
+      if (window.ResizeObserver) {
+        if (!this.overlayWatch) this.overlayWatch = new ResizeObserver(() => this.overlaysChanged());
+        found.forEach(el => { if (!(this.overlayWatched || (this.overlayWatched = new WeakSet())).has(el)) { this.overlayWatched.add(el); this.overlayWatch.observe(el); } });
+      }
+      if (window.MutationObserver && !this.overlayMutations) {
+        this.overlayMutations = new MutationObserver(records => { if (records.some(r => !this.container.contains(r.target))) this.overlaysChanged(); });
+        this.overlayMutations.observe(host, { childList: true, subtree: true, characterData: true });
+      }
+      return this.overlays;
+    }
+    // The widths of the frame's names' lines, keyed as graph.js keys its widthCache (font + 'n' + '|' + line; a card's
+    // heading 'u'), for its candidates in placement order (3.3): an SVG graph handed these places the same names as this
+    // renderer at once (the hidden twin of export and print, the fallback's, app.js).
+    nameWidths() {
+      if (!this.namesFresh() && this.universe && !this.destroyed) this.render();
+      const st = this.nameState, p = this.namePlacement, m = this.measure, out = [];
+      if (!st || !p || !this.solveKey) return out;
+      p.order.forEach(i => { const r = st.records[i]; r.lines.forEach((line, l) => out.push([r.font + (r.kind === 'card' && l === 0 ? 'u' : 'n') + '|' + m.texts[line], m.rawWidth(r.face, line)])); });
+      return out;
+    }
+    seedWidths(graph, widths) {
+      (widths || this.nameWidths()).forEach(([key, width]) => { if (!graph.widthCache.has(key)) graph.widthCache.set(key, width); });
+    }
+    overlaysChanged() {
+      if (this.destroyed) return;
+      this.overlays = null; this.overlaysVersion = (this.overlaysVersion || 0) + 1; this.scheduleRender();
+    }
+    // The frame's candidates (names.js, collect) and the flags graph.js writes onto the universe, from the pass's lists.
+    collectNames() {
+      const u = this.universe, t = this.transform;
+      const view = { k: t.k, x: t.x, y: t.y, width: this.width, height: this.height, near: this.visibleRect(.15), chart: this.visibleRect(0), T: this.thresholds(), active: this.activeId(),
+        core: u.core, sectors: u.layout === 'sectors', framed: f => this.framingScale(u.fields[f]) };
+      return TauGLNames.collect(this.scene.names, this.scene.marks.pass, this.scene.marks, view, this.nameState);
+    }
+    // graph.js's thresholds, copied (D13): the screen sizes at which each level is named.
+    thresholds() {
+      const small = this.width < 600 || this.height < 300;
+      return { resolve: 18, constellationName: small ? 40 : 44, starName: small ? 46 : 54, system: 26, planetName: small ? 96 : 120, artefactName: small ? 150 : 180, small };
     }
     // The ring labels (graph.js, drawField): 'zone N' on each even ring, on the major rule nearest the top, its pen .4em
     // right of and .35em above the ring's point (10 px font: 4 and 3.5 px), anchored at its start, at .75 opacity.
@@ -522,7 +658,7 @@
       if (universe.disk) this.diskState = this.diskState || 'closed';
       // Landed counts given before the universe came are placed on it now (graph.js, setUniverse: drawLanded).
       this.landedOwners = this.landedOwnerCounts();
-      this.scene = null;
+      this.scene = null; this.nameMemory = null; this.solveKey = null;
       // The sector rules start where this universe's guides and the disk's state put them, without a tween.
       const guides = universe.guides;
       this.ruleTween = null;
@@ -531,6 +667,9 @@
       this.scene.landed = TauGLScene.packLanded(universe, this.landedOwners);
       this.marksVersion = this.progressVersion; this.visibleMarks = null;
       this.scene.markData = TauGLScene.packMarks(this.scene.marks, node => this.progressOf(node), node => this.unlockedOf(node));
+      // The names' inputs (scene.js, packNames), their lines interned in the renderer's Measure, and their state (names.js).
+      this.scene.names = TauGLScene.packNames(universe, this.scene.marks, text => this.measure.lineId(text));
+      this.nameState = TauGLNames.state(this.scene.names);
       if (!this.lost) this.upload();
       if (settings.camera) this.restoreCamera(settings.camera);
       else if (settings.keepCamera && this.transform !== d3.zoomIdentity) this.scheduleRender();
@@ -730,24 +869,27 @@
     debugState() {
       const universe = this.universe || { galaxies: [], constellations: [], stars: [], planets: [], routes: [] }, k = this.transform.k;
       // What the last frame's pass drew (pass.js); its lists are indices into the scene's marks.
+      const labelBoxes = this.labelBoxes();
       const seen = this.visibleMarks || { areas: [], roadmaps: [], resolved: [], stars: [], artefacts: [] };
+      // The names' flags as graph.js writes them onto the universe (names.js keeps them in arrays).
+      const st = this.nameState, roadmapIndex = this.scene ? this.scene.marks.roadmapIndex : new Map(), flag = (list, i) => !!(st && i !== undefined && list[i]);
       return {
         layout: 'universe', width: this.width, height: this.height, transform: { x: this.transform.x, y: this.transform.y, k },
         selectedId: this.selectedId, hoveredId: this.hoveredId, focus: this.focus(), lastFocus: this.lastFocus, busy: this.busy, clicksSuppressed: Date.now() < this.suppressClicksUntil,
         counts: { galaxies: universe.galaxies.length, constellations: universe.constellations.length, stars: universe.stars.length, planets: universe.planets.length, routes: universe.routes.length, strongRoutes: universe.routes.filter(r => r.strong).length },
-        visible: { galaxies: seen.areas.length, constellations: seen.roadmaps.length, resolved: seen.resolved.length, stars: seen.stars.length, planets: 0, artefacts: seen.artefacts.length, labels: 0 },
+        visible: { galaxies: seen.areas.length, constellations: seen.roadmaps.length, resolved: seen.resolved.length, stars: seen.stars.length, planets: 0, artefacts: seen.artefacts.length, labels: labelBoxes.length },
         artefacts: (universe.artefacts || []).map(a => ({ id: a.id, constellationId: a.constellationId, x: a.x, y: a.y, progress: TauGLScene.progressValue(this.progressOf(a)), unlocked: this.unlockedOf(a) })),
         rendered: 0,
-        fields: (universe.fields || []).map(f => ({ id: f.id, label: f.label, galaxyIds: f.galaxyIds, labelVisible: false })),
-        galaxies: universe.galaxies.map(g => ({ id: g.id, label: g.label, fieldId: g.fieldId || null, x: g.x, y: g.y, rx: g.rx, ry: g.ry, count: g.count, headingVisible: false })),
+        fields: (universe.fields || []).map((f, i) => ({ id: f.id, label: f.label, galaxyIds: f.galaxyIds, labelVisible: flag(st && st.labelVisible, i) })),
+        galaxies: universe.galaxies.map((g, i) => ({ id: g.id, label: g.label, fieldId: g.fieldId || null, x: g.x, y: g.y, rx: g.rx, ry: g.ry, count: g.count, headingVisible: flag(st && st.headingVisible, i) })),
         constellations: universe.constellations.map(c => { const progress = this.progressOf(c), node = { progress };
-          return { id: c.id, galaxyId: c.galaxyId, x: c.x, y: c.y, r: c.r, stars: c.starIds.length, resolved: c.r * k >= 18 && !c.unmapped, nameVisible: false, progress: TauGLScene.progressValue(progress), hasProgress: hasProgress(node), accent: accentOf(node), unmapped: !!c.unmapped }; }),
+          return { id: c.id, galaxyId: c.galaxyId, x: c.x, y: c.y, r: c.r, stars: c.starIds.length, resolved: c.r * k >= 18 && !c.unmapped, nameVisible: flag(st && st.nameVisible, roadmapIndex.get(c.id)), progress: TauGLScene.progressValue(progress), hasProgress: hasProgress(node), accent: accentOf(node), unmapped: !!c.unmapped }; }),
         stars: universe.stars.map(s => { const progress = this.progressOf(s), node = { progress };
           return { id: s.id, constellationId: s.constellationId, x: s.x, y: s.y, r: s.r, room: s.room, planets: s.planetIds.length, rank: s.rank, dependencyOrderValid: s.dependencyOrderValid, progress: TauGLScene.progressValue(progress), accent: accentOf(node) }; }),
         routes: universe.routes.map(({ source, target, dependencies, witnesses, strong }) => ({ source, target, dependencies, witnesses, strong: !!strong })),
-        labelBoxes: [],
+        labelBoxes,
         diskState: this.diskState || null,
-        gl: { frames: this.frames, draws: this.draws, frameMs: this.lastFrameMs, passMs: this.passMs === undefined ? null : this.passMs, lost: this.lost, failed: this.failed, buffer: [this.gl.drawingBufferWidth, this.gl.drawingBufferHeight], twinMs: this.twinMs === undefined ? null : this.twinMs, twinLabelsDue: this.twinLabelsDue === undefined ? null : this.twinLabelsDue, routeMs: this.programs && this.programs.strokes ? this.programs.strokes.buildMs : null, keepMs: this.keepMs === undefined ? null : this.keepMs }
+        gl: { frames: this.frames, draws: this.draws, frameMs: this.lastFrameMs, passMs: this.passMs === undefined ? null : this.passMs, lost: this.lost, failed: this.failed, buffer: [this.gl.drawingBufferWidth, this.gl.drawingBufferHeight], twinMs: this.twinMs === undefined ? null : this.twinMs, twinLabelsDue: this.twinLabelsDue === undefined ? null : this.twinLabelsDue, routeMs: this.programs && this.programs.strokes ? this.programs.strokes.buildMs : null, keepMs: this.keepMs === undefined ? null : this.keepMs, names: this.nameStats || null }
       };
     }
     // What the last frame's pass drew, by id, in the scene's order: areas, roadmaps, resolved roadmaps, layers, papers (as
@@ -798,6 +940,8 @@
       const restore = this.keepUniverse();
       try {
         graph = new TauGraph(box, {});
+        // Seeded with this renderer's widths of the names (3.3): the twin places the names as the screen shows them.
+        this.seedWidths(graph);
         const state = this.captureState();
         graph.setUniverse(this.universe, { selectedId: state.selectedId, showReferences: state.showReferences, camera: state.camera });
         if (this.progressValues.size) graph.setProgress(this.progressValues);
@@ -888,6 +1032,8 @@
       clearTimeout(this.focusTimer); clearTimeout(this.lostTimer); clearTimeout(this.diskTimer);
       if (this.observer) this.observer.disconnect();
       if (this.pixelObserver) this.pixelObserver.disconnect();
+      if (this.overlayWatch) this.overlayWatch.disconnect();
+      if (this.overlayMutations) this.overlayMutations.disconnect();
       if (this.resize) window.removeEventListener('resize', this.resize);
       if (this.unlisten) this.unlisten();
       this.printEnd();

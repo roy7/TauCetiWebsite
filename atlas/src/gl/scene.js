@@ -444,6 +444,62 @@
     };
   }
 
-  window.TauGLScene = { pack, packLanded, packMarks, packAreaRoutes, routeBuilder, ROUTE_SCALES, progressValue, progressColor, rgb, colours: { ACCENT, TINT, BACKGROUND: '#0b1016' }, FIELD_LAYOUT, POLAR_LAYOUT, DUST_LAYOUT, LANDED_LAYOUT,
+  // ----- the names (step G2b; DESIGN-V2-G2B.md 1.4) -----
+  // What graph.js's collectScene reads to name each object, once per universe: places, sizes, spots, counts, and each
+  // name's lines in every form it can take (wrapped as graph.js wraps them), each line interned to an integer by intern
+  // (text-atlas.js, Measure.lineId). Positions, radii, angles and spots are doubles: spotKey compares map-unit floats
+  // exactly. Fields, empty sectors and areas are small object arrays (the areas in the universe's order, as the pass's
+  // areas); roadmaps, layers and papers are typed arrays in the order of the marks (layoutMarks). A label's id is made
+  // here too (graph.js: 'field:' + id and so on), so that a frame builds no string.
+  // Spots: Float64Array of (x, y, above, anchor) per spot, anchor ANCHOR's index (-1: the name's own).
+  const ANCHOR = ['start', 'middle', 'end'];
+  const anchorCode = a => a === undefined ? -1 : ANCHOR.indexOf(a);
+  function packSpots(list) {
+    const out = new Float64Array((list || []).length * 4);
+    (list || []).forEach((s, i) => { out[i * 4] = s.x; out[i * 4 + 1] = s.y; out[i * 4 + 2] = s.above ? 1 : 0; out[i * 4 + 3] = anchorCode(s.anchor); });
+    return out;
+  }
+  function packNames(universe, marks, intern) {
+    const wrap = TauGLNameStyles.wrapText, ids = lines => Int32Array.from(lines, intern), byId = universe.byId;
+    const areaIndex = new Map((universe.galaxies || []).map((g, i) => [g.id, i]));
+    const fieldIndex = new Map((universe.fields || []).map((f, i) => [f.id, i]));
+    const core = universe.core ? { id: universe.core.id, labelId: 'core:' + universe.core.id, x: universe.core.x, y: universe.core.y, r: universe.core.r, lines: ids(['Mathlib']) } : null;
+    const fields = (universe.fields || []).map(field => {
+      const areas = field.galaxyIds.map(id => byId.get(id)).sort((a, b) => b.count - a.count || a.id.localeCompare(b.id));
+      return { id: field.id, labelId: 'field:' + field.id, x: field.x, y: field.y, w: field.w, h: field.h, left: field.left, right: field.right, top: field.top, bottom: field.bottom,
+        sector: !!field.labelSpots, a0: field.a0, a1: field.a1, r0: field.r0, r1: field.r1, hubRadius: field.hubRadius, spots: packSpots(field.labelSpots), count: field.count,
+        members: new Set(field.galaxyIds.map(id => areaIndex.get(id))), areas: areas.map(g => ({ x: g.x, top: g.top, bottom: g.bottom })),
+        small: ids([(field.short || field.label).toUpperCase()]),
+        full: ids(field.caption ? field.caption.map(line => line === field.code ? line : line.toUpperCase()) : wrap(field.label.toUpperCase(), 28, 2)) };
+    });
+    const empty = (universe.emptySectors || []).map(s => ({ id: s.id, labelId: 'empty:' + s.id, a0: s.a0, a1: s.a1, spots: packSpots(s.spots), outer: s.spots[0] ? Math.hypot(s.spots[0].x, s.spots[0].y) : 0,
+      small: ids([(s.short || s.label).toUpperCase()]), full: ids([(s.short || s.label).toUpperCase(), ...(s.code ? [s.code] : [])]) }));
+    const edge = (value, fallback) => Number.isFinite(value) ? value : fallback;
+    const areas = (universe.galaxies || []).map(g => {
+      const field = !g.fieldId, upper = lines => field ? lines.map(line => line === g.code ? line : line.toUpperCase()) : lines;
+      const parent = g.labelSpots && g.fieldId ? fieldIndex.get(g.fieldId) : undefined;
+      return { id: g.id, labelId: 'galaxy:' + g.id, x: g.x, y: g.y, rx: g.rx, ry: g.ry, w: g.w, sector: !!g.labelSpots, a0: g.a0, a1: g.a1, r0: g.r0, r1: g.r1, hubRadius: g.hubRadius,
+        top: edge(g.top, g.y - g.ry), bottom: edge(g.bottom, g.y + g.ry), left: edge(g.left, g.x - g.rx), right: edge(g.right, g.x + g.rx),
+        spots: packSpots(g.labelSpots), parent: parent === undefined ? -1 : parent, field, count: g.count, wedge: !!g.sector,
+        compact: ids(upper([g.short || wrap(g.label, 16, 1)[0]])), full: ids(upper(g.caption || wrap(g.label, 21, 2))) };
+    });
+    // Lines of a list of objects, two at most each: first, count.
+    const lineTable = (list, lines) => {
+      const out = { first: new Int32Array(list.length), count: new Int8Array(list.length), ids: [] };
+      list.forEach((o, i) => { const l = lines(o); out.first[i] = out.ids.length; out.count[i] = l.length; l.forEach(line => out.ids.push(intern(line))); });
+      out.ids = Int32Array.from(out.ids);
+      return out;
+    };
+    const R = marks.roadmaps, S = marks.stars, A = marks.artefacts;
+    return {
+      core, fields, empty, areas,
+      roadmaps: { labelId: R.map(c => 'constellation:' + c.id), spacing: Float64Array.from(R, c => c.spacing), lines: lineTable(R, c => wrap(c.label, 20, 2)) },
+      stars: { labelId: S.map(s => 'star:' + s.id), r: Float64Array.from(S, s => s.r), nearest: Float64Array.from(S, s => s.nearest), topFalse: Uint8Array.from(S, s => s.top === false ? 1 : 0),
+        planets: Uint8Array.from(S, s => (s.planetIds || []).length > 0 ? 1 : 0), wide: lineTable(S, s => wrap(s.label, 24, 2)), narrow: lineTable(S, s => wrap(s.label, 18, 2)) },
+      artefacts: { labelId: A.map(a => 'artefact:' + a.id), lines: lineTable(A, a => [a.label]) }
+    };
+  }
+
+  window.TauGLScene = { packNames, layoutMarks, ANCHOR, pack, packLanded, packMarks, packAreaRoutes, routeBuilder, ROUTE_SCALES, progressValue, progressColor, rgb, colours: { ACCENT, TINT, BACKGROUND: '#0b1016' }, FIELD_LAYOUT, POLAR_LAYOUT, DUST_LAYOUT, LANDED_LAYOUT,
     ROADMAP_LAYOUT, STAR_LAYOUT, ARTEFACT_LAYOUT, STROKE_LAYOUT, STROKE_FLOATS };
 })();

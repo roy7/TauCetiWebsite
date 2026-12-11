@@ -273,9 +273,11 @@ function fallBack(reason){
  if(!window.TauGraphGL||!(graph instanceof TauGraphGL))return;
  const old=graph;
  if(reason!=='context lost'&&old.gesturing()){old.zoom.on('end.swap',()=>{old.zoom.on('end.swap',null);setTimeout(()=>{if(graph===old)fallBack(reason);});});return;}
- const state=old.captureState(),focus=old.lastFocus,progressValues=old.progressValues;
+ const state=old.captureState(),focus=old.lastFocus,progressValues=old.progressValues,widths=old.nameWidths&&!old.lost?old.nameWidths():null;
  rendererNote=reason;old.destroy();
  graph=new TauGraph($('graph'),graphOptions);graph.lastFocus=focus;
+ // The GL renderer's widths of its names (DESIGN-V2-G2B.md 3.3): the SVG renderer then places the names it showed.
+ if(widths)widths.forEach(([key,width])=>{if(!graph.widthCache.has(key))graph.widthCache.set(key,width);});
  // Before the first universe only the landed counts and open pull requests given so far are kept: the universe brings the rest.
  if(!universe){if(Object.keys(state.landed).length)graph.setLanded(state.landed);if(state.live.length)graph.setLive(state.live);return;}
  graph.setUniverse(universe,{selectedId:state.selectedId,showReferences:state.showReferences,camera:state.camera});

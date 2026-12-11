@@ -1256,11 +1256,410 @@ def name_styles(svg, gl):
     record('Names: control, the field row\'s weight 600 -> 500 fails the style comparison', bool(name_style_differences(changed, table['family'], styles)))
 
 
+# ----- names' queries (step G2b, DESIGN-V2-G2B.md 7.1) -----------------------------------------------------------------
+# The SVG page fully measured: names placed again after measuring those left out, until none is due (then its widths
+# are getComputedTextLength's for every name, as GL's are measureText's: 3.3).
+SVG_SETTLE = """() => { const g = TauExplorer.graph; g.settlePan(true); for (let i = 0; i < 16; i++) { g.settleNames = true; g.render(); if (!g.labelsDue) break; } return !g.labelsDue; }"""
+NAMES_STATE = """() => { const d = TauExplorer.graph.debugState();
+  return { boxes: d.labelBoxes, labels: d.visible.labels, fields: d.fields.map(f => f.labelVisible), galaxies: d.galaxies.map(g => g.headingVisible), constellations: d.constellations.map(c => c.nameVisible),
+    camera: d.transform, names: d.gl ? d.gl.names : null }; }"""
+NAME_CAMERAS = """() => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), W = g.width, H = g.height, o = g.overviewTransform(), T = g.thresholds();
+  const cam = t => ({ x: t.x, y: t.y, k: t.k, width: W, height: H }), at = (x, y, k) => ({ x: W / 2 - x * k, y: H / 2 - y * k, k, width: W, height: H });
+  const frame = (id, top) => cam(g.transformWithHeadroom(g.footprint(id), top, 8)), by = (a, b) => (a.id < b.id ? -1 : 1);
+  const sectors = u.galaxies.filter(x => x.sector).sort((a, b) => b.count - a.count || by(a, b));
+  const plain = u.galaxies.filter(x => !x.fieldId && !x.sector).sort((a, b) => b.count - a.count || by(a, b))[0] || u.galaxies.filter(x => !x.fieldId).sort((a, b) => b.count - a.count || by(a, b))[0];
+  const roadmap = u.constellations.filter(c => !c.unmapped).sort((a, b) => b.starIds.length - a.starIds.length || by(a, b))[0];
+  const star = roadmap.starIds.map(id => u.byId.get(id)).filter(s => s.nearest > 0).sort((a, b) => b.nearest - a.nearest || by(a, b))[0], starK = T.starName * (star.top === false ? 1 : .7) / star.nearest;
+  const big = sectors[0], mid = { x: (big.r0 + big.r1) / 2 * Math.cos((big.a0 + big.a1) / 2), y: (big.r0 + big.r1) / 2 * Math.sin((big.a0 + big.a1) / 2) };
+  const sx = mid.x * o.k + o.x, sy = mid.y * o.k + o.y;
+  return { cameras: { overview: cam(o), 'largest sector': frame(big.id, 44), 'smallest sector': frame(sectors[sectors.length - 1].id, 44), area: frame(plain.id, 44), roadmap: frame(roadmap.id, 36),
+    'roadmap named -1%': at(roadmap.x, roadmap.y, T.constellationName / roadmap.spacing * .99), 'roadmap named +1%': at(roadmap.x, roadmap.y, T.constellationName / roadmap.spacing * 1.01),
+    'layer named -1%': at(star.x, star.y, starK * .99), 'layer named +1%': at(star.x, star.y, starK * 1.01), 'layer at 900': at(star.x, star.y, 900),
+    'edge left': { ...cam(o), x: o.x - sx - 40 }, 'edge top': { ...cam(o), y: o.y - sy - 30 } }, roadmapId: roadmap.id, areaId: plain.id }; }"""
+NAME_TOL = {'y': .01, 'h': .01, 'x': 1.1, 'w': 1.1}
+
+
+def name_differences(a, b):
+    """Where two lists of labelBoxes differ (7.1): ids shown, fallback flags, and boxes past NAME_TOL. Returns (problems,
+    the count of x or w differences over 0.1 px, the largest x or w difference)."""
+    ia, ib = {x['id']: x for x in a}, {x['id']: x for x in b}
+    out = []
+    if set(ia) != set(ib):
+        out.append({'only svg': sorted(set(ia) - set(ib))[:10], 'only gl': sorted(set(ib) - set(ia))[:10]})
+    over, most = 0, 0.
+    for key in sorted(set(ia) & set(ib)):
+        p, q = ia[key], ib[key]
+        if p['fallback'] != q['fallback']:
+            out.append({'id': key, 'fallback': [p['fallback'], q['fallback']]})
+        for f, tol in NAME_TOL.items():
+            d = abs(p[f] - q[f])
+            if f in ('x', 'w'):
+                most = max(most, d); over += d > .1
+            if d > tol:
+                out.append({'id': key, f: [round(p[f], 3), round(q[f], 3)]})
+    return out, over, round(most, 3)
+
+
+def names_page(browser, renderer, viewport, ratio=1, controls=False):
+    ctx, page = open_page(browser, renderer, viewport=viewport, device_scale_factor=ratio)
+    if not controls:
+        page.add_style_tag(content=HIDE_CONTROLS)
+    page.evaluate("() => TauExplorer.graph.setLanded({})")
+    home(page)
+    page.mouse.move(2, 2)
+    return ctx, page
+
+
+def names_at(page, camera, selected=None):
+    page.evaluate("([c, s]) => { const g = TauExplorer.graph; g.select(s); g.restoreCamera(c); }", [camera, selected])
+    settle(page, 250)
+    if page.evaluate("() => !TauExplorer.graph.gl"):
+        page.evaluate(SVG_SETTLE)
+    return page.evaluate(NAMES_STATE)
+
+
+def same_names(name, svg, gl, control=False):
+    """Compares the two pages' names (as names_at returned them); records unless control (returns whether they match)."""
+    problems, over, most = name_differences(svg['boxes'], gl['boxes'])
+    flags = [k for k in ('labels', 'fields', 'galaxies', 'constellations') if svg[k] != gl[k]]
+    numbers['names ' + name] = {'shown': len(svg['boxes']), 'x or w over 0.1 px': over, 'largest x or w': most, 'fallbacks': sum(b['fallback'] for b in svg['boxes'])}
+    ok = not problems and not flags
+    if not control:
+        record('Names %s: GL shows the SVG\'s names (ids, fallbacks), boxes y, h within 0.01 px, x, w within 1.1 px; flags equal (%d names)' % (name, len(svg['boxes'])),
+               ok and len(svg['boxes']) > 0, {'problems': problems[:12], 'flags': flags})
+    return ok
+
+
 def names(browser):
-    (ctx_svg, svg), (ctx_gl, gl) = marks_page(browser, {'width': 1440, 'height': 900})
+    ctx_svg, svg = names_page(browser, 'svg', {'width': 1440, 'height': 900})
+    ctx_gl, gl = names_page(browser, 'gl', {'width': 1440, 'height': 900})
     record('Names: the GL page draws with GL', drawing(gl) == 'gl', gl.evaluate("() => TauExplorer.renderer"))
     name_styles(svg, gl)
     ctx_svg.close(); ctx_gl.close()
+    # Placement at each camera, at ratios 1 and 2, the SVG page fully measured; the plain SVG page (estimates kept) only
+    # measured (open question 1).
+    # Widths at ratios 1, 1.25, 1.5 and 2.
+    for ratio in (1, 2, 1.25, 1.5):
+        ctx_svg, svg = names_page(browser, 'svg', {'width': 1440, 'height': 900}, ratio)
+        ctx_gl, gl = names_page(browser, 'gl', {'width': 1440, 'height': 900}, ratio)
+        setup = svg.evaluate(NAME_CAMERAS)
+        if ratio not in (1, 2):
+            names_widths(svg, gl, setup, ratio)
+            ctx_svg.close(); ctx_gl.close()
+            continue
+        for label, camera in setup['cameras'].items():
+            if ratio == 1:
+                svg.evaluate("c => TauExplorer.graph.restoreCamera(c)", camera); settle(svg, 250)
+                plain_svg = svg.evaluate(NAMES_STATE)
+            a, b = names_at(svg, camera), names_at(gl, camera)
+            same_names('%s ratio %g' % (label, ratio), a, b)
+            if ratio == 1:
+                numbers['names %s: the plain SVG page against GL (estimates kept)' % label] = len(name_differences(plain_svg['boxes'], b['boxes'])[0])
+        for label, camera, selected in (('roadmap selected', setup['cameras']['area'], setup['roadmapId']), ('area selected', setup['cameras']['overview'], setup['areaId'])):
+            same_names('%s ratio %g' % (label, ratio), names_at(svg, camera, selected), names_at(gl, camera, selected))
+        svg.evaluate("() => TauExplorer.graph.select(null)"); gl.evaluate("() => TauExplorer.graph.select(null)")
+        if ratio == 1:
+            # Controls, each must fail at the overview and the roadmap: widths 3% wider; alternatives tried last first.
+            for label in ('overview', 'roadmap'):
+                camera = setup['cameras'][label]
+                a = names_at(svg, camera)
+                for hook, value in (('testNameLooks', {'widths': 1.03}), ('testNameOrder', True)):
+                    gl.evaluate("([h, v]) => { TauExplorer.graph[h] = v; }", [hook, value])
+                    gl.evaluate("() => TauExplorer.graph.render()")
+                    b = names_at(gl, camera)
+                    gl.evaluate("h => { TauExplorer.graph[h] = null; TauExplorer.graph.render(); }", hook)
+                    record('Names %s: control, %s = %s fails the comparison' % (label, hook, json.dumps(value)), not same_names(label + ' control ' + hook, a, b, control=True))
+            names_cost(gl, setup)
+        names_widths(svg, gl, setup, ratio)
+        ctx_svg.close(); ctx_gl.close()
+    # Small charts: a phone (small thresholds), under 160 px tall, H < 330 (the core unnamed).
+    for size in ((390, 844), (568, 320), (1440, 320)):
+        ctx_svg, svg = names_page(browser, 'svg', {'width': size[0], 'height': size[1]})
+        ctx_gl, gl = names_page(browser, 'gl', {'width': size[0], 'height': size[1]})
+        camera = svg.evaluate("() => { const g = TauExplorer.graph, o = g.overviewTransform(); return { x: o.x, y: o.y, k: o.k, width: g.width, height: g.height }; }")
+        same_names('overview %dx%d' % size, names_at(svg, camera), names_at(gl, camera))
+        ctx_svg.close(); ctx_gl.close()
+    names_fallbacks(browser)
+    names_drag(browser)
+    names_controls(browser)
+    names_atlas(browser)
+
+
+def names_fallbacks(browser):
+    found = {'svg': 0, 'gl': 0}
+    control = None
+    for size in ((1440, 900), (1024, 640), (390, 844)):
+        ctx_svg, svg = names_page(browser, 'svg', {'width': size[0], 'height': size[1]})
+        ctx_gl, gl = names_page(browser, 'gl', {'width': size[0], 'height': size[1]})
+        camera = svg.evaluate("() => { const g = TauExplorer.graph, o = g.overviewTransform(); return { x: o.x, y: o.y, k: o.k, width: g.width, height: g.height }; }")
+        a, b = names_at(svg, camera), names_at(gl, camera)
+        found['svg'] += sum(x['fallback'] for x in a['boxes']); found['gl'] += sum(x['fallback'] for x in b['boxes'])
+        if any(x['fallback'] for x in a['boxes']) and control is None:
+            gl.evaluate("() => { TauExplorer.graph.testNameRooms = 0; TauExplorer.graph.render(); }")
+            control = not same_names('fallback control', a, names_at(gl, camera), control=True)
+            gl.evaluate("() => { TauExplorer.graph.testNameRooms = null; TauExplorer.graph.render(); }")
+        ctx_svg.close(); ctx_gl.close()
+    numbers['names: fallback names at the overviews'] = found
+    record('Names: fallback names are found at the overviews (1440x900, 1024x640, 390x844), as many on GL as on SVG', found['svg'] > 0 and found['svg'] == found['gl'], found)
+    record('Names: control, testNameRooms = 0 fails the fallback comparison', bool(control))
+
+
+# The camera with a fallback name: the overview at 1024x640 or 1440x900, whichever has one first.
+def names_drag(browser):
+    """Real drags at a camera with a fallback, on both pages: after release both place afresh, equal to each other and to
+    a fresh page at that camera; a window blur and a visibilitychange mid-drag let go as a release does. GL re-places its
+    names every frame of a drag (Roy, 2026-12-10), under the hold rules; the SVG slides them, so nothing is compared
+    mid-drag but GL's own hold: the held fallback stays in its spot (control testNoHold)."""
+    for size in ((1024, 640), (1440, 900)):
+        ctx_svg, svg = names_page(browser, 'svg', {'width': size[0], 'height': size[1]})
+        ctx_gl, gl = names_page(browser, 'gl', {'width': size[0], 'height': size[1]})
+        camera = svg.evaluate("() => { const g = TauExplorer.graph, o = g.overviewTransform(); return { x: o.x, y: o.y, k: o.k, width: g.width, height: g.height }; }")
+        if any(x['fallback'] for x in names_at(svg, camera)['boxes']):
+            break
+        ctx_svg.close(); ctx_gl.close()
+    box = gl.evaluate("() => TauExplorer.graph.chartBox()")
+    cx, cy = box['left'] + box['width'] / 2, box['top'] + box['height'] / 2
+
+    def drag(page, steps, step, end=None, release=True):
+        page.mouse.move(cx, cy); page.mouse.down()
+        seen = []
+        for i in range(1, steps + 1):
+            page.mouse.move(cx + i * step, cy + i * step * .3)
+            if page is gl:
+                seen.append(page.evaluate("() => { const g = TauExplorer.graph; g.render(); const p = g.namePlacement, s = g.nameState, out = {}; for (let i = 0; i < s.count; i++) if (p.fallback[i]) out[s.records[i].id] = [p.x[i], p.y[i]]; return { held: g.holding, fallbacks: out, ms: g.nameStats.ms + g.nameStats.measureMs }; }"))
+        if end:
+            end(page)
+        if release:
+            page.mouse.up()
+        settle(page, 600)
+        return seen
+
+    for label, steps, step in (('short', 12, 15), ('long', 40, 30)):
+        for page in (svg, gl):
+            names_at(page, camera)
+        seen = drag(svg, steps, step), drag(gl, steps, step)
+        a, b = names_at(svg, svg.evaluate("() => TauExplorer.graph.captureCamera()")), names_at(gl, gl.evaluate("() => TauExplorer.graph.captureCamera()"))
+        same_names('after a %s drag' % label, a, b)
+        held = seen[1]
+        # The fallback names held mid-drag: each one shown at the drag's start stays at its spot while shown (map units).
+        first = held[0]['fallbacks'] if held else {}
+        moved = [i for i, s in enumerate(held) for key, xy in s['fallbacks'].items() if key in first and (abs(xy[0] - first[key][0]) > 1e-9 or abs(xy[1] - first[key][1]) > 1e-9)]
+        costs = sorted(s['ms'] for s in held)
+        numbers['names: held fallbacks during the %s drag' % label] = {'at start': len(first), 'frames moved': len(moved), 'holding': all(s['held'] for s in held),
+                                                                        'names ms median': round(costs[len(costs) // 2], 3) if costs else None, 'names ms max': round(costs[-1], 3) if costs else None}
+        record('Names: during a %s drag GL holds its fallback names in their spots (%d held)' % (label, len(first)), not moved and all(s['held'] for s in held), numbers['names: held fallbacks during the %s drag' % label])
+        if label == 'long':
+            gl.evaluate("() => { TauExplorer.graph.testNoHold = true; }")
+            names_at(gl, camera)
+            again = drag(gl, steps, step)
+            gl.evaluate("() => { TauExplorer.graph.testNoHold = null; }")
+            first = again[0]['fallbacks'] if again else {}
+            moved = [i for i, s in enumerate(again) for key, xy in s['fallbacks'].items() if key in first and (abs(xy[0] - first[key][0]) > 1e-9 or abs(xy[1] - first[key][1]) > 1e-9)]
+            gone = [i for i, s in enumerate(again) if set(first) - set(s['fallbacks'])]
+            record('Names: control, testNoHold lets a fallback move or go during the long drag', bool(moved or gone), {'moved': len(moved), 'gone': len(gone)})
+        fresh_ctx, fresh = names_page(browser, 'gl', {'width': size[0], 'height': size[1]})
+        c = gl.evaluate("() => TauExplorer.graph.captureCamera()")
+        same_names('after a %s drag, against a fresh page at its camera' % label, a, names_at(fresh, c))
+        fresh_ctx.close()
+    # A blur and a visibilitychange mid-drag let go on both pages (graph.js letGo; camera.js).
+    for how, js in (('blur', "() => window.dispatchEvent(new Event('blur'))"), ('visibilitychange', "() => document.dispatchEvent(new Event('visibilitychange'))")):
+        for page in (svg, gl):
+            names_at(page, camera)
+        for page in (svg, gl):
+            drag(page, 10, 20, end=lambda p: p.evaluate(js))
+        held = gl.evaluate("() => TauExplorer.graph.holding")
+        a, b = names_at(svg, svg.evaluate("() => TauExplorer.graph.captureCamera()")), names_at(gl, gl.evaluate("() => TauExplorer.graph.captureCamera()"))
+        record('Names: a window %s mid-drag lets go on GL as a release does' % how, not held, {'holding': held})
+        same_names('after a %s mid-drag' % how, a, b)
+    ctx_svg.close(); ctx_gl.close()
+
+
+EDGE_TOOLS = """() => { const g = TauExplorer.graph, o = g.overviewTransform(), tools = document.querySelector('.graph-tools').getBoundingClientRect(), base = g.container.getBoundingClientRect();
+  // The overview moved so that the tools' box lies over a name: tried at steps, the first camera where a name SVG placed
+  // first under the tools moves (its box differs with the controls hidden).
+  return { x: o.x, y: o.y, k: o.k, width: g.width, height: g.height, tools: [tools.left - base.left, tools.top - base.top, tools.width, tools.height] }; }"""
+
+
+def names_controls(browser):
+    """The page's controls as obstacles: equal with them shown; after the progress card grows and the hint's text
+    changes, equal again with no camera move (the observers); control testNoOverlays."""
+    ctx_svg, svg = names_page(browser, 'svg', {'width': 1440, 'height': 900}, controls=True)
+    ctx_gl, gl = names_page(browser, 'gl', {'width': 1440, 'height': 900}, controls=True)
+    base = svg.evaluate(EDGE_TOOLS)
+    # A camera where the tools move a name: the overview panned in steps until a shown name's box meets the tools' box.
+    tx, ty, tw, th = base['tools']
+    found = None
+    for dx in range(0, 1400, 40):
+        camera = {**base, 'x': base['x'] - dx}
+        camera.pop('tools')
+        a = names_at(svg, camera)
+        svg.add_style_tag(content='.graph-tools { visibility: hidden !important; }')
+        hidden = svg.evaluate("() => { const g = TauExplorer.graph; g.overlays = null; return true; }")
+        svg.evaluate("() => TauExplorer.graph.render()")
+        b = names_at(svg, camera)
+        svg.evaluate("() => document.head.lastElementChild.remove()")
+        svg.evaluate("() => TauExplorer.graph.render()")
+        if hidden and name_differences(a['boxes'], b['boxes'])[0]:
+            found = camera
+            break
+    numbers['names: a camera where the controls move a name'] = found
+    if not found:
+        record('Names: a camera is found where the controls move a name', False)
+        return
+    a, b = names_at(svg, found), names_at(gl, found)
+    same_names('with the controls shown', a, b)
+    for label, js in (('the progress card grown', "() => { document.getElementById('atlas-count').textContent = 'A much longer progress text than the page writes, to grow the card over the map ' .repeat(3); }"),
+                      ('the hint changed', "() => { document.getElementById('graph-hint').textContent = 'A different hint, longer than before, as when a layer is opened'; }")):
+        for page in (svg, gl):
+            page.evaluate(js)
+        settle(svg, 400); settle(gl, 400)
+        svg.evaluate(SVG_SETTLE)
+        same_names('after ' + label, svg.evaluate(NAMES_STATE), gl.evaluate(NAMES_STATE))
+    gl.evaluate("() => { TauExplorer.graph.testNoOverlays = true; TauExplorer.graph.render(); }")
+    record('Names: control, testNoOverlays fails the comparison with the controls shown', not same_names('controls control', svg.evaluate(NAMES_STATE), gl.evaluate(NAMES_STATE), control=True))
+    gl.evaluate("() => { TauExplorer.graph.testNoOverlays = null; TauExplorer.graph.render(); }")
+    ctx_svg.close(); ctx_gl.close()
+
+
+# Every candidate line's GL width against getComputedTextLength in a scratch group at scale(1), in the SVG page.
+GL_WIDTHS = """() => TauExplorer.graph.nameWidths()"""
+# Each cell's advance in the raster (device px) over the atlas's scale, against the CSS width measured for its line.
+GL_RASTER = """() => { const g = TauExplorer.graph, a = g.textAtlas, m = g.measure, L = TauGLTextAtlas.LINE_BITS, out = [];
+  a.alloc.cells.forEach((c, key) => { if (c.raster && c.page >= 0) out.push(Math.abs(c.raster.advance / a.scale - m.rawWidth(m.faceOf(c.raster.row, c.raster.size), key % L))); });
+  return { cells: out.length, largest: Math.max(0, ...out), over: out.filter(d => d > .05).length }; }"""
+
+
+def names_widths(svg, gl, setup, ratio):
+    """At four cameras and ratios 1, 1.25, 1.5 and 2 (the ratio here: the page's), GL's widths against the SVG's
+    getComputedTextLength (graph.js's own, read from its widthCache after a full measure)."""
+    worst, over, lines = 0., [], 0
+    for label in ('overview', 'largest sector', 'area', 'roadmap'):
+        camera = setup['cameras'][label]
+        names_at(svg, camera); names_at(gl, camera)
+        widths = gl.evaluate(GL_WIDTHS)
+        theirs = svg.evaluate("keys => { const c = TauExplorer.graph.widthCache; return keys.map(k => c.has(k) ? c.get(k) : null); }", [k for k, w in widths])
+        for (key, w), s in zip(widths, theirs):
+            if s is None:
+                continue
+            lines += 1
+            d = abs(w - s)
+            worst = max(worst, d)
+            if d > .1:
+                over.append([key, round(w, 3), round(s, 3)])
+    raster = gl.evaluate(GL_RASTER)
+    numbers['names: raster advance / scale against the CSS width, ratio %g' % ratio] = raster
+    record('Names ratio %g: each cell\'s raster advance / scale is within 0.05 px of its CSS width (%d cells)' % (ratio, raster['cells']), raster['cells'] > 0 and raster['largest'] <= .05, raster)
+    numbers['names: GL widths against getComputedTextLength, ratio %g' % ratio] = {'lines': lines, 'largest': round(worst, 3), 'over 0.1 px': over[:20]}
+    record('Names ratio %g: every line\'s GL width is within 0.1 px of getComputedTextLength (%d lines)' % (ratio, lines), lines > 0 and worst <= .1, numbers['names: GL widths against getComputedTextLength, ratio %g' % ratio])
+    if ratio != 1:
+        return
+    gl.evaluate("() => { TauExplorer.graph.testNameLooks = { widths: 1.03 }; TauExplorer.graph.render(); }")
+    names_at(gl, setup['cameras']['roadmap'])
+    widths = gl.evaluate("() => { const g = TauExplorer.graph, m = g.measure, st = g.nameState, out = []; for (let i = 0; i < st.count; i++) { const r = st.records[i]; r.lines.forEach((l, j) => out.push([r.font + (r.kind === 'card' && j === 0 ? 'u' : 'n') + '|' + m.texts[l], m.width(r.face, l)])); } return out; }")
+    gl.evaluate("() => { TauExplorer.graph.testNameLooks = null; TauExplorer.graph.render(); }")
+    theirs = svg.evaluate("keys => { const c = TauExplorer.graph.widthCache; return keys.map(k => c.has(k) ? c.get(k) : null); }", [k for k, w in widths])
+    control = max([abs(w - s) for (k, w), s in zip(widths, theirs) if s is not None] or [0])
+    record('Names: control, widths 3% wider fail the width check', control > .1, round(control, 3))
+
+
+NAME_COST = """async () => { const g = TauExplorer.graph, t = g.transform, out = [], whole = [];
+  for (let i = 0; i < 30; i++) { g.restoreCamera({ x: t.x + (i % 2 ? .5 : -.5), y: t.y, k: t.k, width: g.width, height: g.height }); const t0 = performance.now(); g.render(); whole.push(performance.now() - t0);
+    out.push(g.nameStats.ms + g.nameStats.measureMs); await new Promise(r => requestAnimationFrame(r)); }
+  const med = a => a.slice().sort((x, y) => x - y)[a.length >> 1];
+  return { names: med(out), render: med(whole), stats: g.nameStats }; }"""
+
+
+def names_cost(gl, setup):
+    for label in ('overview', 'roadmap'):
+        names_at(gl, setup['cameras'][label])
+        cost = gl.evaluate(NAME_COST)
+        numbers['names: cost at the ' + label + ' (software, median of 30 small moves)'] = cost
+        record('Names: at the %s the names pass takes under 1 ms (median, software)' % label, cost['names'] < 1, cost)
+
+
+# The text atlas made again with pages of the given size (testAtlasSize, read when the programs are built).
+ATLAS_SIZE = """s => { const g = TauExplorer.graph; g.testAtlasSize = s; g.textAtlas.destroy(); g.textAtlas = TauGLTextAtlas.create(g.gl, g.measure, s); g.atlasGeneration++; g.quadsKey = null; g.render(); }"""
+
+
+def names_atlas(browser):
+    """The atlas's eviction under a small page, its overflow to a second page, the context lost and restored, the fonts'
+    loadingdone, and the pixel ratio changed at run time: the names' picture against a fresh page each time."""
+    view = {'width': 1440, 'height': 900}
+
+    def names_picture(page):
+        page.evaluate("() => { const g = TauExplorer.graph; g.testNames = 'names'; g.render(); }"); settle(page, 200)
+        a = shot(page)
+        page.evaluate("() => { const g = TauExplorer.graph; g.testNames = false; g.render(); }"); settle(page, 200)
+        b = shot(page)
+        page.evaluate("() => { const g = TauExplorer.graph; g.testNames = 'names'; g.render(); }")
+        return a - b
+
+    ctx, gl = names_page(browser, 'gl', view)
+    setup = gl.evaluate(NAME_CAMERAS)
+    tour = gl.evaluate("""() => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), W = g.width, H = g.height, cam = t => ({ x: t.x, y: t.y, k: t.k, width: W, height: H }), by = (a, b) => (a.id < b.id ? -1 : 1);
+      return [...u.galaxies.filter(x => x.sector).sort(by).map(x => cam(g.transformWithHeadroom(g.footprint(x.id), 44, 8))),
+        ...u.constellations.filter(c => !c.unmapped).sort((a, b) => b.starIds.length - a.starIds.length || by(a, b)).slice(0, 20).map(c => cam(g.transformWithHeadroom(g.footprint(c.id), 36, 8)))]; }""")
+    rows = 0
+    for camera in tour:
+        rows = max(rows, names_at(gl, camera)['names']['rows'])
+    ctx.close()
+    size = [2048, int(np.ceil(rows * 3 / 4) * 4)]
+    ctx, gl = names_page(browser, 'gl', view)
+    gl.evaluate(ATLAS_SIZE, size)
+    for camera in tour:
+        state = names_at(gl, camera)
+    last = names_picture(gl)
+    stats = state['names']
+    ctx.close()
+    ctx, fresh = names_page(browser, 'gl', view)
+    fresh.evaluate(ATLAS_SIZE, size)
+    names_at(fresh, tour[-1])
+    other = names_picture(fresh)
+    ctx.close()
+    numbers['names: atlas tour'] = {'size': size, 'largest frame rows': rows, **{k: stats[k] for k in ('evicted', 'pageResets', 'dropped', 'pages', 'cells')}}
+    record('Names: a tour of every sector and the 20 largest roadmaps on a small atlas evicts (>= 1), drops nothing, and draws the last camera as a fresh page',
+           stats['evicted'] >= 1 and stats['dropped'] == 0 and np.array_equal(last, other), numbers['names: atlas tour'])
+    # Overflow: a page of 0.6 x the roadmap's rows.
+    ctx, gl = names_page(browser, 'gl', view)
+    rows = names_at(gl, setup['cameras']['roadmap'])['names']['rows']
+    small = [2048, int(np.ceil(rows * .6 / 4) * 4)]
+    gl.evaluate(ATLAS_SIZE, small)
+    state = names_at(gl, setup['cameras']['roadmap'])
+    over = names_picture(gl)
+    ctx.close()
+    ctx, fresh = names_page(browser, 'gl', view)
+    names_at(fresh, setup['cameras']['roadmap'])
+    normal = names_picture(fresh)
+    numbers['names: atlas overflow'] = {'size': small, 'pages': state['names']['pages'], 'dropped': state['names']['dropped']}
+    record('Names: a frame whose cells overflow a page takes a second page, drops nothing, and draws as with the default atlas',
+           state['names']['pages'] >= 2 and state['names']['dropped'] == 0 and np.array_equal(over, normal), numbers['names: atlas overflow'])
+    # The context lost and restored; the fonts' loadingdone: the same picture, and for the fonts the counters up.
+    before = names_picture(fresh)
+    fresh.evaluate("() => { window.__lose = TauExplorer.graph.gl.getExtension('WEBGL_lose_context'); window.__lose.loseContext(); }"); settle(fresh, 300)
+    fresh.evaluate("() => window.__lose.restoreContext()"); settle(fresh, 1200)
+    after = names_picture(fresh)
+    record('Names: after the context is lost and comes back the names\' picture is byte-equal to before', np.array_equal(before, after), int(np.abs(before - after).max()))
+    g0 = fresh.evaluate("() => { const g = TauExplorer.graph; return [g.debugState().gl.names.atlasGeneration, g.fontsVersion, g.debugState().labelBoxes]; }")
+    fresh.evaluate("() => document.fonts.dispatchEvent(new Event('loadingdone'))"); settle(fresh, 400)
+    g1 = fresh.evaluate("() => { const g = TauExplorer.graph; return [g.debugState().gl.names.atlasGeneration, g.fontsVersion, g.debugState().labelBoxes]; }")
+    after = names_picture(fresh)
+    record('Names: the fonts\' loadingdone resets the atlas and widths, with the same boxes and picture', g1[0] > g0[0] and g1[1] > g0[1] and g1[2] == g0[2] and np.array_equal(before, after),
+           {'generation': [g0[0], g1[0]], 'fonts': [g0[1], g1[1]], 'boxes same': g1[2] == g0[2]})
+    # The pixel ratio changed at run time: the atlas reset, the picture byte-equal to a fresh page at that ratio.
+    cdp = fresh.context.new_cdp_session(fresh)
+    gen = fresh.evaluate("() => TauExplorer.graph.debugState().gl.names.atlasGeneration")
+    cdp.send('Emulation.setDeviceMetricsOverride', {'width': 1440, 'height': 900, 'deviceScaleFactor': 1.5, 'mobile': False})
+    fresh.evaluate("() => TauExplorer.graph.resize()"); settle(fresh, 600)
+    names_at(fresh, setup['cameras']['roadmap'])
+    changed = names_picture(fresh)
+    gen2 = fresh.evaluate("() => TauExplorer.graph.debugState().gl.names.atlasGeneration")
+    ctx.close()
+    ctx, fresh = names_page(browser, 'gl', view, 1.5)
+    names_at(fresh, setup['cameras']['roadmap'])
+    other = names_picture(fresh)
+    ctx.close()
+    record('Names: the pixel ratio changed at run time resets the atlas, and the picture is byte-equal to a fresh page at that ratio', gen2 > gen and changed.shape == other.shape and np.array_equal(changed, other),
+           {'generation': [gen, gen2], 'max': int(np.abs(changed - other).max()) if changed.shape == other.shape else 'shape'})
 
 
 # ----- names' pixels (step G2b, DESIGN-V2-G2B.md 7.2) -------------------------------------------------------------------
@@ -1341,7 +1740,7 @@ RING_BOXES = """() => { const box = TauExplorer.graph.chartBox(); return [...doc
 RING_LIMITS = dict(NAME_LIMITS)
 
 
-def namepix(browser):
+def namepix_rings(browser):
     (ctx_svg, svg), (ctx_gl, gl) = marks_page(browser, {'width': 1440, 'height': 900})
     # Ring labels: the SVG's shown (marks_page hides them with the other layers), every other name hidden on both.
     svg.add_style_tag(content='svg.tau-graph text.tau-ring-label { display: inline !important; } svg.tau-above { display: none !important; }')
@@ -1360,6 +1759,109 @@ def namepix(browser):
     control = ink_metrics(da, db, boxes, ratio)
     record('Names: control, the SVG ring labels hidden fail the light', bool(ink_failures(control, RING_LIMITS)), control)
     ctx_svg.close(); ctx_gl.close()
+
+
+# The SVG page for the names' pixels: the layers GL does not draw yet hidden, its names shown.
+HIDE_SVG_G2B = HIDE_SVG_G2A.replace(',\n  svg.tau-above {', ' {')
+SVG_NAMES = 'svg.tau-above'
+NAME_KINDS = ('emptysector', 'core', 'field', 'galaxy', 'constellation', 'star', 'artefact')
+
+
+def namepix_page(browser, viewport, ratio=1):
+    pages = []
+    for renderer in ('svg', 'gl'):
+        ctx, page = open_page(browser, renderer, viewport=viewport, device_scale_factor=ratio)
+        page.add_style_tag(content=HIDE_CONTROLS + (HIDE_SVG_G2B if renderer == 'svg' else ''))
+        page.evaluate("() => TauExplorer.graph.setLanded({})")
+        home(page)
+        page.mouse.move(2, 2)
+        pages.append((ctx, page))
+    return pages
+
+
+def kind_light(da, db, boxes, ratio):
+    """Light GL/SVG over each kind's boxes (CSS px), and over the active names' ('active')."""
+    out = {}
+    H, W = da.shape[:2]
+    groups = {}
+    for b in boxes:
+        groups.setdefault(b['kind'], []).append(b)
+        if b.get('active'):
+            groups.setdefault('active', []).append(b)
+    for kind, group in groups.items():
+        mask = np.zeros((H, W), bool)
+        for b in group:
+            x0, y0 = max(0, int((b['x'] - 2) * ratio)), max(0, int((b['y'] - 2) * ratio))
+            mask[y0:min(H, int(np.ceil((b['y'] + b['h'] + 2) * ratio))), x0:min(W, int(np.ceil((b['x'] + b['w'] + 2) * ratio)))] = True
+        ls, lg = float(np.abs(da[mask]).sum()) / 3, float(np.abs(db[mask]).sum()) / 3
+        out[kind] = round(lg / ls, 4) if ls else None
+    return out
+
+
+def name_pix(name, svg, gl, selected=None, svg_extra=None, limits=None, record_it=True):
+    """The names' own part on both pages at their present camera: the metrics of 7.2, per kind light too."""
+    limits = limits or NAME_LIMITS
+    svg.evaluate(SVG_SETTLE)
+    ratio = gl.evaluate("() => window.devicePixelRatio")
+    boxes = svg.evaluate("() => TauExplorer.graph.debugState().labelBoxes")
+    if selected:
+        for b in boxes:
+            b['active'] = b['nodeId'] == selected
+    da, db, a, b = name_shots(svg, gl, SVG_NAMES, 'names', svg_extra)
+    m = ink_metrics(da, db, [(x['x'], x['y'], x['w'], x['h']) for x in boxes], ratio)
+    m['kinds'] = kind_light(da, db, boxes, ratio)
+    fails = ink_failures(m, limits) + ['light ' + k for k, v in m['kinds'].items() if v is not None and abs(v - 1) > limits['light']]
+    if record_it:
+        numbers['namepix ' + name] = m
+        record('Namepix %s: the names within %s, light per kind too (%d names)' % (name, json.dumps(limits), m['names']), not fails and m['names'] > 0, {**m, 'fails': fails})
+        if shots:
+            shots.mkdir(parents=True, exist_ok=True)
+            slug = 'namepix-' + name.lower().replace(' ', '-').replace(',', '').replace('.', '')
+            Image.fromarray(a.astype(np.uint8)).save(shots / (slug + '-svg.png'), optimize=True)
+            Image.fromarray(b.astype(np.uint8)).save(shots / (slug + '-gl.png'), optimize=True)
+            Image.fromarray(np.clip(np.abs(da - db) * 4, 0, 255).astype(np.uint8)).save(shots / (slug + '-diff.png'), optimize=True)
+    return m, fails
+
+
+def namepix(browser):
+    namepix_rings(browser)
+    view = {'width': 1440, 'height': 900}
+    for ratio in (1, 1.25, 1.5, 2):
+        (ctx_svg, svg), (ctx_gl, gl) = namepix_page(browser, view, ratio)
+        setup = svg.evaluate(NAME_CAMERAS)
+        cams = setup['cameras']
+        wanted = ('overview', 'largest sector', 'area', 'roadmap', 'edge left') if ratio == 1 else ('overview', 'roadmap')
+        for label in wanted:
+            for page in (svg, gl):
+                names_at(page, cams[label])
+            name_pix('%s ratio %g' % (label, ratio), svg, gl)
+            if ratio == 1 and label == 'overview':
+                m, fails = name_pix('control svg hidden', svg, gl, svg_extra=SVG_NAMES + ' { display: none !important; }', record_it=False)
+                record('Namepix: control, the SVG names hidden fail (light)', 'light' in fails, m)
+                for looks, want in (({'shift': 1}, 'offset median'), ({'halo': 0}, 'light')):
+                    gl.evaluate("l => { const g = TauExplorer.graph; g.testNameLooks = l; g.quadsKey = null; g.textAtlas.reset(); g.render(); }", looks)
+                    m, fails = name_pix('control', svg, gl, record_it=False)
+                    gl.evaluate("() => { const g = TauExplorer.graph; g.testNameLooks = null; g.quadsKey = null; g.textAtlas.reset(); g.render(); }")
+                    record('Namepix: control, GL testNameLooks %s fails (%s)' % (json.dumps(looks), want), any(f.startswith(want) for f in fails), {**m, 'fails': fails})
+            if ratio == 1 and label == 'roadmap':
+                gl.evaluate("() => { const g = TauExplorer.graph, row = TauGLNameStyles.ROWS[TauGLNameStyles.ROW.star]; g.__weight = row.weight; row.weight = 400; g.textAtlas.reset(); g.measure.clear(); g.fontsVersion++; g.render(); }")
+                m, fails = name_pix('control weight', svg, gl, record_it=False)
+                gl.evaluate("() => { const g = TauExplorer.graph, row = TauGLNameStyles.ROWS[TauGLNameStyles.ROW.star]; row.weight = g.__weight; g.textAtlas.reset(); g.measure.clear(); g.fontsVersion++; g.render(); }")
+                record('Namepix: control, the layers\' name weight changed in GL\'s table fails (light)', any(f.startswith('light') for f in fails), {**m, 'fails': fails})
+            if ratio == 1.25 and label == 'overview':
+                gl.evaluate("() => { const g = TauExplorer.graph; g.alignCanvas = false; g.resize(); }"); settle(gl, 300)
+                m, fails = name_pix('control align', svg, gl, record_it=False)
+                gl.evaluate("() => { const g = TauExplorer.graph; g.alignCanvas = true; g.resize(); }"); settle(gl, 300)
+                record('Namepix: control, at 1.25 the canvas alignment off fails (sharpness)', 'sharpness' in fails, {**m, 'fails': fails})
+        if ratio == 1:
+            for page in (svg, gl):
+                names_at(page, cams['area'], setup['roadmapId'])
+            name_pix('roadmap selected ratio 1', svg, gl, selected=setup['roadmapId'])
+        ctx_svg.close(); ctx_gl.close()
+    for size in ((390, 844), (568, 320)):
+        (ctx_svg, svg), (ctx_gl, gl) = namepix_page(browser, {'width': size[0], 'height': size[1]})
+        name_pix('overview %dx%d' % size, svg, gl)
+        ctx_svg.close(); ctx_gl.close()
 
 
 # ----- export and print through the SVG renderer (D11) ----------------------------------------------------------------------
@@ -1399,6 +1901,10 @@ FINGERPRINT = """() => { const u = TauExplorer.getUniverse(), seen = new Set(u.b
 GL_VIEW = "() => { const d = TauExplorer.graph.debugState(); delete d.gl; return JSON.stringify(d); }"
 
 
+# Name hit boxes allowed to differ in the export (same_file); re-measured with the GL renderer's widths handed over (G2b).
+LABEL_HIT_BOXES = 3
+
+
 def same_file(name, a, b):
     """Element by element: the same elements in the same order, and where an attribute differs, which. Declared:
     a link's hit path (tau-link-hit) is cut at each end by a clearance that reads the end roadmap's `resolved` flag, which
@@ -1406,8 +1912,9 @@ def same_file(name, a, b):
     earlier camera), so the page's long-lived SVG graph and a fresh one can cut a hit path whose end is out of view
     differently; unseen (a transparent stroke). And a name's hit box (tau-label-hit, its width and so its x): graph.js's
     widthCache is keyed by font size and text but not style (inventory 7.13), so the page's graph, which measured that
-    text earlier as another kind of name, keeps that width, while a fresh graph measures it for this one; the GL renderer
-    has no names of its own yet to hand over (D1). A few such boxes are allowed."""
+    text earlier as another kind of name, keeps that width, while a fresh graph measures it for this one; and the GL
+    renderer hands its hidden graph its own widths (measureText, DESIGN-V2-G2B.md 3.3), which differ from
+    getComputedTextLength's by a fraction of a pixel. A few such boxes are allowed (LABEL_HIT_BOXES, measured)."""
     import xml.etree.ElementTree as ET
     ea, eb = list(ET.fromstring(normalise(a).encode('utf-8')).iter()), list(ET.fromstring(normalise(b).encode('utf-8')).iter())
     differing = []
@@ -1420,8 +1927,8 @@ def same_file(name, a, b):
             differing.append({'tag': x.tag.split('}')[-1], 'class': x.get('class'), 'attributes': keys})
     declared = [d for d in differing if (d.get('class') == 'tau-link-hit' and d.get('attributes') == ['d']) or (d.get('class') == 'tau-label-hit' and d.get('attributes') in (['width'], ['width', 'x']))]
     numbers[name + ': element differences'] = {'elements': [len(ea), len(eb)], 'differing': len(differing), 'declared': declared, 'other': [d for d in differing if d not in declared][:10]}
-    ok = len(ea) == len(eb) and len(declared) == len(differing) and sum(d.get('class') == 'tau-label-hit' for d in declared) <= 3
-    record(name + ": GL's file is the SVG renderer's for the same state, element by element, but for the declared differences (ids' graph number, stale link-hit cuts, up to 3 name hit boxes)",
+    ok = len(ea) == len(eb) and len(declared) == len(differing) and sum(d.get('class') == 'tau-label-hit' for d in declared) <= LABEL_HIT_BOXES
+    record(name + ": GL's file is the SVG renderer's for the same state, element by element, but for the declared differences (ids' graph number, stale link-hit cuts, up to %d name hit boxes)" % LABEL_HIT_BOXES,
            ok, numbers[name + ': element differences'])
     return ok
 

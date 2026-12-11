@@ -8,7 +8,6 @@
   const VERTEX = `#version 300 es
 precision highp float;
 uniform vec2 u_buffer;
-uniform vec2 u_slide;
 in vec2 a_corner;
 in vec4 a_rect;
 in vec2 a_uv;
@@ -18,7 +17,7 @@ out vec2 v_uv;
 out vec4 v_fill;
 out vec4 v_halo;
 void main() {
-  vec2 c = (a_corner + 1.) * .5, at = a_rect.xy + u_slide + c * a_rect.zw;
+  vec2 c = (a_corner + 1.) * .5, at = a_rect.xy + c * a_rect.zw;
   v_uv = a_uv + c * a_rect.zw; v_fill = a_fill; v_halo = a_halo;
   gl_Position = vec4(at.x / u_buffer.x * 2. - 1., 1. - at.y / u_buffer.y * 2., 0., 1.);
 }`;
@@ -37,7 +36,7 @@ void main() {
   const STRIDE = 32;
 
   function create(gl) {
-    const prog = TauGL.program(gl, 'names', VERTEX, FRAGMENT, ['a_corner', 'a_rect', 'a_uv', 'a_fill', 'a_halo'], ['u_buffer', 'u_slide', 'u_page']);
+    const prog = TauGL.program(gl, 'names', VERTEX, FRAGMENT, ['a_corner', 'a_rect', 'a_uv', 'a_fill', 'a_halo'], ['u_buffer', 'u_page']);
     // A group: its vertex array and buffer, its instances' bytes (grown as needed) and how many of them are on each page.
     function group() {
       const vao = gl.createVertexArray(), buffers = [], buffer = gl.createBuffer();
@@ -74,14 +73,13 @@ void main() {
         gl.bindBuffer(gl.ARRAY_BUFFER, g.buffer);
         gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(g.bytes, 0, i * STRIDE), gl.DYNAMIC_DRAW);
       },
-      // Draws a group: textures, the pages; slide, the names' offset while a drag slides (whole device pixels, 3.7).
-      draw(frame, name, textures, slide) {
+      // Draws a group: textures, the pages.
+      draw(frame, name, textures) {
         const g = groups[name];
         if (!g.count) return 0;
         const u = prog.uniforms;
         gl.useProgram(prog.program);
         gl.uniform2f(u.u_buffer, frame.buffer[0], frame.buffer[1]);
-        gl.uniform2f(u.u_slide, slide ? slide[0] : 0, slide ? slide[1] : 0);
         gl.uniform1i(u.u_page, 0); gl.activeTexture(gl.TEXTURE0);
         gl.bindVertexArray(g.vao); gl.bindBuffer(gl.ARRAY_BUFFER, g.buffer);
         let first = 0, draws = 0;

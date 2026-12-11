@@ -18,13 +18,20 @@
         if (graph.destroyed) return;
         graph.transform = d3.event.transform;
         const source = d3.event.sourceEvent;
-        // A drag holds the names in their spots until the gesture ends (graph.js, letGo); kept for the names' step.
-        if (source && (source.type === 'mousemove' || source.type === 'touchmove')) graph.holding = true;
+        // A drag holds the sectors' fallback names in their spots until the gesture ends (graph.js, letGo; DESIGN-V2-G2B.md
+        // 3.4); a camera set without a gesture (a travel, zoomTo, restoreCamera) lets the names choose afresh.
+        if (!source) graph.nameMemory = null;
+        else if (source.type === 'mousemove' || source.type === 'touchmove') graph.holding = true;
         graph.mirrorZoom();
         graph.scheduleRender();
         graph.scheduleFocus();
       });
-    graph.letGo = () => { graph.holding = false; };
+    // The gesture's end, by any way: if any solve placed the names while they were held, they are placed afresh once.
+    graph.letGo = () => {
+      graph.holding = false;
+      if (!graph.heldUsed) return;
+      graph.heldUsed = false; graph.nameMemory = null; graph.scheduleRender();
+    };
     graph.zoom.on('end.hold', graph.letGo);
     // A gesture cut off by the window losing focus or the tab being hidden lets go too (graph.js, panLost).
     window.addEventListener('blur', graph.letGo); document.addEventListener('visibilitychange', graph.letGo);
