@@ -206,6 +206,12 @@ test('hitAt: the last box taking the pointer that holds the point', () => {
   assert.equal(G.TauGLNames.hitAt(hits, 13, 13), null, 'b takes no pointer');
   assert.equal(G.TauGLNames.hitAt(hits, 20, 20), null);
   assert.equal(G.TauGLNames.hitAt([], 0, 0), null);
+  // The stroke band (DESIGN-V2-G2C.md 2.3): half a chart px round each box, times the box's fit.
+  assert.equal(G.TauGLNames.hitAt(hits, -.4, 5), null, 'no band by default');
+  assert.equal(G.TauGLNames.hitAt(hits, -.4, 5, .5).id, 'a');
+  assert.equal(G.TauGLNames.hitAt(hits, -.6, 5, .5), null);
+  assert.equal(G.TauGLNames.hitAt(hits, 12.45, 12.45, .5).id, 'c');
+  assert.equal(G.TauGLNames.hitAt(hits, 12.55, 12.45, .5), null);
 });
 
 // ----- the hold rules on hand-made candidates (names.js, place: placeNames, holdFallbacks, searchFallbacks) -----------

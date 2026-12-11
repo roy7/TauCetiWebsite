@@ -844,7 +844,9 @@ class Run:
     def details(self, export=False, records=None, only=None):
         """Where the two pages differ now, field by field, from their digests and then their texts. With
         --past-structure, the texts are those the digests were made from (records: a step's digests, already taken;
-        only: the fields to look at)."""
+        only: the fields to look at). GL mode: none (its records are compared whole, snap_neutral)."""
+        if RENDERERS:
+            return []
         try:
             a, b = records or self.both(lambda side: side.page.evaluate(DIGESTS, [HIT_GRID, export, self.past]))
             fields = ['state'] if a['state'] != b['state'] else []

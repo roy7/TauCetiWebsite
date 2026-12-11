@@ -53,6 +53,7 @@ on the machine's GPU (ANGLE over its GL driver) instead of SwiftShader, in the C
 else Playwright's own); the thresholds are those measured in software, so this is for looking, not for passing.
 Needs a WebGL2 context: headless Chromium gives one through SwiftShader (--enable-unsafe-swiftshader)."""
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -2592,6 +2593,260 @@ def navigation_and_errors(browser):
     ctx.close()
 
 
+
+# ----- step G2c: picking (DESIGN-V2-G2C.md 9.3) --------------------------------------------------------------------------
+# The pick on a 24 px grid, at the edges of every disc tier and of the names, screenOf and tooltipOf, on both renderers at
+# the same camera; first, on the SVG page alone, the stroke band of pointer-events: all (1.2) measured by bisection.
+PICK_GRID = """step => { const g = TauExplorer.graph, b = g.chartBox(), out = [];
+  for (let y = step / 2; y < b.height; y += step) for (let x = step / 2; x < b.width; x += step) { const p = g.pick(x, y); out.push([x, y, p ? [p.id, p.tier] : null]); }
+  return out; }"""
+PICKS = """points => { const g = TauExplorer.graph; return points.map(([x, y]) => { const p = g.pick(x, y); return p ? [p.id, p.tier] : null; }); }"""
+# The SVG page's name hit rects that take the pointer (box px, in drawing order), and the GL page's (nameHits).
+NAME_RECTS = """() => { const g = TauExplorer.graph, b = g.chartBox();
+  if (g.gl) return g.nameHits.filter(h => h.takesPointer).map(h => [h.x, h.y, h.w, h.h, h.id]);
+  return [...g.container.querySelectorAll('g.tau-label')].map(el => [el, el.querySelector('rect.tau-label-hit')]).filter(([el, r]) => r && getComputedStyle(r).pointerEvents === 'all')
+    .map(([el, r]) => { const q = r.getBoundingClientRect(); return [q.left - b.left, q.top - b.top, q.width, q.height, el.getAttribute('data-label-for')]; }); }"""
+# The GL page's own hit discs in box px (pick.js's formulas on its last frame): { tier: [[id, cx, cy, R]] }, the n of each
+# tier nearest the box's middle whose centre is in the box; and every disc (for the points near another's edge).
+GL_DISCS = """n => { const g = TauExplorer.graph, I = g.pickInput, P = TauGLPick, t = I.camera, f = I.fit, kf = t.k * f.fit, band = (I.test && I.test.band !== undefined) ? I.test.band : P.BAND;
+  const at = (x, y) => [f.x + (x * t.k + t.x) * f.fit, f.y + (y * t.k + t.y) * f.fit], all = [], out = { roadmap: [], star: [], artefact: [], core: [] };
+  const m = I.roadmaps, s = I.stars, a = I.artefacts, off = I.offsets;
+  I.lists.roadmaps.forEach(j => { const resolved = !!(I.flags[(off.roadmaps + j) * 2] & 2), r = m.r[j], un = !!m.unmapped[j];
+    const R = Math.max(P.roadmapHitR(r, m.spacing[j], resolved, t.k, I.coarse) + band, resolved ? 0 : P.roadmapBeaconR(r, un, false, t.k) + (un ? 1 : 1.1) / t.k / 2) * kf;
+    all.push(['roadmap', I.ids.roadmaps[j], ...at(m.x[j], m.y[j]), R]); });
+  I.lists.stars.forEach(j => { const r = s.r[j], w = s.progress[j] ? 1 : 1.3; all.push(['star', I.ids.stars[j], ...at(s.x[j], s.y[j]), Math.max(P.starHitR(r, s.nearest[j], t.k, I.coarse) + band, r + w / (2 * kf)) * kf]); });
+  I.lists.artefacts.forEach(j => all.push(['artefact', I.ids.artefacts[j], ...at(a.x[j], a.y[j]), ((I.coarse ? 14 : 10) + band) * f.fit]));
+  if (I.sun && I.disk) all.push(['core', I.sun.id, ...at(I.sun.x, I.sun.y), (I.sun.r * 2.1 + band) * kf]);
+  const [W, H] = I.box;
+  all.filter(d => d[2] >= 0 && d[3] >= 0 && d[2] < W && d[3] < H).sort((p, q) => Math.hypot(p[2] - W / 2, p[3] - H / 2) - Math.hypot(q[2] - W / 2, q[3] - H / 2)).forEach(d => { if (out[d[0]].length < n) out[d[0]].push(d.slice(1)); });
+  return { tiers: out, all: all.map(d => d.slice(1)) }; }"""
+# The stroke band measured on the SVG page (1.2): the boundary of an object's pick along a ray from its centre, by
+# bisection between lo and hi px (pick there must be the object at lo and not at hi), to 0.01 px.
+BOUNDARY = """([id, cx, cy, dx, dy, lo, hi]) => { const g = TauExplorer.graph, is = d => { const p = g.pick(cx + dx * d, cy + dy * d); return !!p && p.id === id; };
+  if (!is(lo) || is(hi)) return null;
+  for (let i = 0; i < 40 && hi - lo > .005; i++) { const mid = (lo + hi) / 2; if (is(mid)) lo = mid; else hi = mid; }
+  return (lo + hi) / 2; }"""
+# The SVG renderer's own hit radius of an object now, in box px (graph.js's formulas on its data, as it draws them).
+SVG_HIT = """id => { const g = TauExplorer.graph, u = g.universe, n = u.byId.get(id) || (u.core && u.core.id === id ? u.core : null), t = g.transform, f = g.boxFit(), k = t.k;
+  if (!n) return null; const c = [f.x + (n.x * k + t.x) * f.fit, f.y + (n.y * k + t.y) * f.fit];
+  if (u.core && id === u.core.id) return { c, R: n.r * 2.1 * k * f.fit, unit: k * f.fit };
+  if (n.level === 'constellation') return { c, R: TauGLPick.roadmapHitR(n.r, n.spacing, !!n.resolved, k, g.isCoarse) * k * f.fit, unit: k * f.fit };
+  if (n.level === 'star') return { c, R: TauGLPick.starHitR(n.r, n.nearest, k, g.isCoarse) * k * f.fit, unit: k * f.fit };
+  return null; }"""
+
+
+def picking_pages(browser, viewport, coarse=False, ratio=1):
+    pages = []
+    for renderer in ('svg', 'gl'):
+        ctx, page = open_page(browser, renderer, viewport=viewport, device_scale_factor=ratio, **({'is_mobile': True, 'has_touch': True} if coarse else {}))
+        page.evaluate("() => TauExplorer.graph.setLanded({})")
+        home(page)
+        page.mouse.move(1, 1)
+        pages.append((ctx, page))
+    return pages
+
+
+def picking_at(svg, gl, camera, selected=None):
+    for page in (svg, gl):
+        page.evaluate("([c, s]) => { const g = TauExplorer.graph; g.hoveredId = null; g.select(s); g.restoreCamera(c); }", [camera, selected])
+    settle(svg, 250); settle(gl, 250)
+    svg.evaluate(SVG_SETTLE); settle(svg, 50)
+    gl.evaluate("() => TauExplorer.graph.render()")
+
+
+def near_edge(x, y, rects, margin):
+    """Whether (x, y) lies within margin of a name rect's edge (grown by the band) on either page."""
+    for (rx, ry, w, h, _) in rects:
+        if rx - margin - .5 <= x <= rx + w + margin + .5 and ry - margin - .5 <= y <= ry + h + margin + .5:
+            inside = rx + margin + .5 < x < rx + w - margin - .5 and ry + margin + .5 < y < ry + h - margin - .5
+            if not inside:
+                return True
+    return False
+
+
+def picking_compare(name, svg, gl, test=None, record_it=True):
+    """The pick on the 24 px grid (points within 1.2 px of a name's edge on either page skipped and counted), at the
+    edges of the disc tiers (the GL radius -+ .3 px, 8 directions, up to 40 objects a tier; points within .3 px of
+    another disc's edge skipped), and GL's name boxes against themselves. Returns the problems."""
+    if test is not None:
+        gl.evaluate("t => { const g = TauExplorer.graph; g.testPick = t; g.render(); }", test)
+    rects = svg.evaluate(NAME_RECTS) + gl.evaluate(NAME_RECTS)
+    grid_s, grid_g = svg.evaluate(PICK_GRID, 24), gl.evaluate(PICK_GRID, 24)
+    problems, skipped, compared = [], 0, 0
+    for (x, y, a), (_, _, b) in zip(grid_s, grid_g):
+        if near_edge(x, y, rects, 1.2):
+            skipped += 1; continue
+        compared += 1
+        if a != b: problems.append(['grid', x, y, a, b])
+    discs = gl.evaluate(GL_DISCS, 40)
+    edge_points, edge_skipped = [], 0
+    for tier, items in discs['tiers'].items():
+        for id_, cx, cy, R in items:
+            for d in range(8):
+                ang = d * math.pi / 4 + .1
+                for delta in (-.3, .3):
+                    px, py = cx + math.cos(ang) * (R + delta), cy + math.sin(ang) * (R + delta)
+                    if any(o[0] != id_ and abs(math.hypot(px - o[1], py - o[2]) - o[3]) < .3 for o in discs['all']) or near_edge(px, py, rects, .3):
+                        edge_skipped += 1; continue
+                    edge_points.append([px, py, tier, id_, delta])
+    pts = [[p[0], p[1]] for p in edge_points]
+    edge_s, edge_g = (svg.evaluate(PICKS, pts), gl.evaluate(PICKS, pts)) if pts else ([], [])
+    for p, a, b in zip(edge_points, edge_s, edge_g):
+        if a != b: problems.append(['edge', *p, a, b])
+    # Names, GL against itself: inside its own boxes (with the band) .3 px from each edge, the name; outside, not it.
+    own = gl.evaluate(NAME_RECTS)
+    name_points = []
+    for rx, ry, w, h, id_ in own:
+        b = .5
+        for inside, (px, py) in ((True, (rx - b + .3, ry + h / 2)), (False, (rx - b - .3, ry + h / 2)), (True, (rx + w + b - .3, ry + h / 2)), (False, (rx + w + b + .3, ry + h / 2)),
+                                 (True, (rx + w / 2, ry - b + .3)), (False, (rx + w / 2, ry - b - .3)), (True, (rx + w / 2, ry + h + b - .3)), (False, (rx + w / 2, ry + h + b + .3))):
+            name_points.append((px, py, inside, id_))
+    W, H = gl.evaluate("() => { const b = TauExplorer.graph.chartBox(); return [b.width, b.height]; }")
+    name_points = [p for p in name_points if 0 <= p[0] < W and 0 <= p[1] < H]
+    got = gl.evaluate(PICKS, [[p[0], p[1]] for p in name_points]) if name_points else []
+    for (px, py, inside, id_), g_ in zip(name_points, got):
+        # Inside: the name (no tier is above the names in G2c); outside: not it.
+        is_it = bool(g_) and g_[0] == id_ and g_[1] == 'name'
+        if is_it != inside: problems.append(['name edge', px, py, id_, inside, g_])
+    counts = {'grid compared': compared, 'grid skipped near a name edge': skipped, 'edge points': len(edge_points), 'edge points skipped': edge_skipped,
+              'edge points per tier': {t: sum(1 for p in edge_points if p[2] == t) for t in discs['tiers']}, 'name edge points': len(name_points)}
+    if test is not None:
+        gl.evaluate("() => { const g = TauExplorer.graph; g.testPick = null; g.render(); }")
+    if record_it:
+        numbers['picking ' + name] = {**counts, 'problems': len(problems)}
+        record('Picking %s: GL pick equals SVG pick on the 24 px grid and at the disc edges (R -+ .3 px), and GL names hold their own boxes (%d grid, %d edge points)' % (name, compared, len(edge_points)),
+               not problems and compared > 0, {'problems': problems[:10], **counts})
+    return problems
+
+
+def screen_and_tooltips(name, svg, gl):
+    ids = gl.evaluate("() => { const v = TauExplorer.graph.visibleIds(), u = TauExplorer.getUniverse(); return [].concat(u.core ? [u.core.id] : [], v.roadmaps, v.stars, v.artefacts); }")
+    get = "ids => ids.map(id => [TauExplorer.graph.screenOf(id), TauExplorer.graph.tooltipOf(id)])"
+    a, b = svg.evaluate(get, ids), gl.evaluate(get, ids)
+    bad = []
+    for id_, (sa, ta), (sb, tb) in zip(ids, a, b):
+        same_screen = (sa is None) == (sb is None) and (sa is None or all(abs(sa[k] - sb[k]) <= 1e-6 * max(1, abs(sa[k])) for k in 'xyr'))
+        if not same_screen or ta != tb: bad.append([id_, sa, sb, ta, tb])
+    record('Picking %s: screenOf and tooltipOf equal for every object drawn (%d)' % (name, len(ids)), not bad and len(ids) > 0, bad[:5])
+
+
+def stroke_band(svg, setup, cams):
+    """1.2: the measured boundary of SVG's pick against its hit radius R and R + .5 user unit (px): roadmaps and layers
+    at scale 900, the sun at the overview and at scale 900, names at the overview. Returns whether the band is counted."""
+    out = {}
+    W, H = svg.evaluate("() => [TauExplorer.graph.width, TauExplorer.graph.height]")
+    def measure(label, id_):
+        hit = svg.evaluate(SVG_HIT, id_)
+        found = []
+        for d in range(8):
+            ang = d * math.pi / 4 + .2
+            dx, dy = math.cos(ang), math.sin(ang)
+            lo, hi = max(.5, hit['R'] - max(3, hit['unit'] * .4)), hit['R'] + max(3, hit['unit'] * 1.0)
+            b = svg.evaluate(BOUNDARY, [id_, hit['c'][0], hit['c'][1], dx, dy, lo, hi])
+            if b is not None: found.append(b)
+        if found:
+            found.sort(); m = found[len(found) // 2]
+            out[label] = {'id': id_, 'measured px (median of %d rays)' % len(found): round(m, 3), 'R px': round(hit['R'], 3), 'R + half a unit px': round(hit['R'] + hit['unit'] / 2, 3), 'unit px': round(hit['unit'], 4),
+                          'band seen': abs(m - (hit['R'] + hit['unit'] / 2)) < abs(m - hit['R'])}
+        else:
+            out[label] = {'id': id_, 'no ray found a clean boundary': True}
+    # Scale 900 on the setup roadmap and on its first layer: the camera centred on the object (the boundary is R*900 px
+    # away: off the box for most): instead the box middle on the hit's edge along one ray, then that ray only.
+    for label, id_ in (('layer at scale 900', setup['star']), ('roadmap at scale 900', setup['id']), ('sun at scale 900', setup['core'])):
+        if not id_: continue
+        x, y, r = svg.evaluate("id => { const u = TauExplorer.graph.universe, n = u.byId.get(id) || u.core; return [n.x, n.y, n.r]; }", id_)
+        # Set the scale first so that resolved and hit radii are those of scale 900, then put the edge at the box middle.
+        camera_to(svg, {'x': W / 2 - x * 900, 'y': H / 2 - y * 900, 'k': 900, 'width': W, 'height': H}); settle(svg, 150)
+        hit = svg.evaluate(SVG_HIT, id_)
+        Rm = hit['R'] / hit['unit']
+        rays = []
+        for d in range(8):
+            ang = d * math.pi / 4 + .2
+            ex, ey = x + math.cos(ang) * (Rm + .25), y + math.sin(ang) * (Rm + .25)
+            camera_to(svg, {'x': W / 2 - ex * 900, 'y': H / 2 - ey * 900, 'k': 900, 'width': W, 'height': H}); settle(svg, 100)
+            hit = svg.evaluate(SVG_HIT, id_)
+            b = svg.evaluate(BOUNDARY, [id_, hit['c'][0], hit['c'][1], math.cos(ang), math.sin(ang), hit['R'] - .4 * hit['unit'], hit['R'] + .9 * hit['unit']])
+            if b is not None: rays.append((b, hit['R'], hit['unit']))
+        if rays:
+            rays.sort(); b, R, unit = rays[len(rays) // 2]
+            out[label] = {'id': id_, 'rays with a clean boundary': len(rays), 'measured - R (map units)': round((b - R) / unit, 4), 'band seen': abs(b - (R + unit / 2)) < abs(b - R)}
+        else:
+            out[label] = {'id': id_, 'no ray found a clean boundary': True}
+    camera_to(svg, cams['overview']); settle(svg, 200); svg.evaluate(SVG_SETTLE)
+    if setup['core']:
+        measure('sun at the overview', setup['core'])
+    # Names: from a name rect's middle to the right, the boundary against the rect's right edge and + .5 px.
+    rects = svg.evaluate(NAME_RECTS)
+    name_found = []
+    for rx, ry, w, h, id_ in rects[:6]:
+        b = svg.evaluate(BOUNDARY, [id_, rx + w / 2, ry + h / 2, 1, 0, w / 2 - 1, w / 2 + 3])
+        if b is not None: name_found.append(round(b - w / 2, 3))
+    out['names at the overview: measured past the rect edge, px'] = name_found
+    numbers['stroke band'] = out
+    seen = [v.get('band seen') for v in out.values() if isinstance(v, dict) and 'band seen' in v]
+    print('stroke band', json.dumps(out), flush=True)
+    return seen
+
+
+def picking(browser):
+    (ctx_svg, svg), (ctx_gl, gl) = picking_pages(browser, {'width': 1440, 'height': 900})
+    setup = svg.evaluate(MARK_SETUP)
+    for page in (svg, gl):
+        page.evaluate("p => TauExplorer.graph.setProgress(p)", setup['progress'])
+        page.evaluate(PAPERS, setup['id'])
+    cams = svg.evaluate(MARK_CAMERAS, setup)
+    setup['star'] = svg.evaluate("id => TauExplorer.getUniverse().byId.get(id).starIds[0]", setup['id'])
+    setup['core'] = svg.evaluate("() => { const u = TauExplorer.getUniverse(); return u.core && u.disk ? u.core.id : null; }")
+    record('Picking: the GL page draws with GL', drawing(gl) == 'gl')
+    # 1.2 first: the stroke band as the SVG page has it, which pick.js's BAND must match.
+    seen = stroke_band(svg, setup, cams)
+    band = gl.evaluate("() => TauGLPick.BAND")
+    record('Picking: the stroke band (1.2) measured on the SVG page matches pick.js\'s BAND (%s)' % band, bool(seen) and all(s == (band > 0) for s in seen), numbers['stroke band'])
+    for label, camera in (('overview', cams['overview']), ('area', cams['area']), ('roadmap', cams['roadmap']), ('scale 900 on a layer', cams['solid']), ('resolve threshold', cams['over'])):
+        picking_at(svg, gl, camera)
+        picking_compare(label, svg, gl)
+        screen_and_tooltips(label, svg, gl)
+    # Controls (each must fail): larger radii; no band at scale 900 (only if the band is counted); the first of two
+    # overlapping papers winning; roadmaps tested before layers; the page's controls not covering.
+    picking_at(svg, gl, cams['roadmap'])
+    record('Picking control, testPick radius 1.05 fails', bool(picking_compare('control radius', svg, gl, {'radius': 1.05}, False)))
+    if band > 0:
+        picking_at(svg, gl, cams['solid'])
+        record('Picking control, testPick band 0 at scale 900 fails', bool(picking_compare('control band', svg, gl, {'band': 0}, False)))
+    picking_at(svg, gl, cams['over'])
+    overlap = gl.evaluate("""() => { const I = TauExplorer.graph.pickInput, a = I.artefacts, L = I.lists.artefacts, f = I.fit.fit, t = I.camera, R = ((I.coarse ? 14 : 10) + TauGLPick.BAND) * f;
+      for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) { const d = Math.hypot(a.x[L[i]] - a.x[L[j]], a.y[L[i]] - a.y[L[j]]) * t.k * f; if (d < R) return [L[i], L[j], d]; } return null; }""")
+    record('Picking: a camera where two papers\' hits overlap (for the firstWins control)', overlap is not None, overlap)
+    if overlap is not None:
+        record('Picking control, testPick firstWins fails', bool(picking_compare('control firstWins', svg, gl, {'firstWins': True}, False)))
+    picking_at(svg, gl, cams['roadmap'])
+    record('Picking control, testPick order roadmap before star fails', bool(picking_compare('control order', svg, gl, {'order': ['roadmap', 'star']}, False)))
+    # Cover: a roadmap put under .graph-tools; its middle picks nothing on SVG and on GL, and something with cover off.
+    spot = svg.evaluate("""() => { const g = TauExplorer.graph, b = g.chartBox(), tools = document.querySelector('.graph-tools'); if (!tools) return null; const r = tools.getBoundingClientRect();
+      return r.width > 0 ? [r.left + r.width / 2 - b.left, r.top + r.height / 2 - b.top] : null; }""")
+    record('Picking: the page has controls over the map (.graph-tools)', spot is not None)
+    if spot:
+        cam = svg.evaluate("([id, x, y]) => { const g = TauExplorer.graph, n = g.universe.byId.get(id), k = g.transform.k; return { x: x - n.x * k, y: y - n.y * k, k, width: g.width, height: g.height }; }", [setup['id'], spot[0], spot[1]])
+        picking_at(svg, gl, cam)
+        got = [svg.evaluate(PICKS, [spot]), gl.evaluate(PICKS, [spot])]
+        gl.evaluate("() => { const g = TauExplorer.graph; g.testPick = { cover: false }; g.render(); }")
+        uncovered = gl.evaluate(PICKS, [spot])
+        gl.evaluate("() => { const g = TauExplorer.graph; g.testPick = null; g.render(); }")
+        record('Picking: under .graph-tools both pick nothing; control cover off picks the roadmap there', got[0] == got[1] == [None] and uncovered[0] is not None, {'svg, gl': got, 'cover off': uncovered})
+    ctx_svg.close(); ctx_gl.close()
+    # The phone (coarse), a chart under 160 px tall (a roadmap open beside it), a chart with H < 330.
+    for label, viewport, coarse, open_roadmap in (('phone 390x844 coarse', {'width': 390, 'height': 844}, True, False), ('568x320 roadmap open', {'width': 568, 'height': 320}, False, True), ('1440x320', {'width': 1440, 'height': 320}, False, False)):
+        (ctx_svg, svg), (ctx_gl, gl) = picking_pages(browser, viewport, coarse)
+        if open_roadmap:
+            for page in (svg, gl):
+                page.evaluate("id => TauExplorer.openItem(id)", setup['id']); settle(page, 1200)
+            numbers['picking %s fit' % label] = gl.evaluate("() => TauExplorer.graph.boxFit()")
+        camera = svg.evaluate("() => TauExplorer.graph.captureCamera()")
+        picking_at(svg, gl, camera, svg.evaluate("() => TauExplorer.graph.selectedId"))
+        picking_compare(label, svg, gl)
+        screen_and_tooltips(label, svg, gl)
+        ctx_svg.close(); ctx_gl.close()
+
 with sync_playwright() as p:
     browser = p.chromium.launch(headless=True, args=LAUNCH, **({'executable_path': chrome} if gpu and chrome else {}))
     probe = browser.new_page()
@@ -2599,7 +2854,7 @@ with sync_playwright() as p:
     probe.close()
     numbers['context'] = info
     record('A WebGL2 context is available', bool(info), info)
-    for part, run in (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks), ('names', names), ('namepix', namepix), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors)):
+    for part, run in (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks), ('names', names), ('namepix', namepix), ('picking', picking), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors)):
         if only in (None, part):
             profile_mark(part)
             run(browser)

@@ -207,7 +207,7 @@
         if (event.target !== canvas) return;
         const box = this.container.getBoundingClientRect(), hit = this.pick(event.clientX - box.left, event.clientY - box.top);
         if (hit && hit.tier === 'core') { if (Date.now() >= this.suppressClicksUntil) this.toggleDisk(); return; }
-        this.select(null, true);
+        if (!hit) this.select(null, true);
       };
       canvas.addEventListener('click', this.onClick);
       // A pinch is a camera gesture: the click a browser may synthesise after it is ignored for 700 ms (graph.js). These
@@ -278,6 +278,9 @@
       if (over && !this.isCoarse && this.diskState === 'closed') this.setDisk('peek');
       else if (!over && this.diskState === 'peek') this.setDisk('closed');
     }
+
+    // The geometry alone (the last frame's, pick.js): whether the sun's hit is what a point of the box reaches.
+    sunUnder(x, y) { const hit = this.pickInput && TauGLPick.at(this.pickInput, x, y); return !!hit && hit.tier === 'core'; }
 
     // A camera gesture under way (d3-zoom keeps it on the box until its end event): a drag, a wheel's run, a pinch, a travel.
     gesturing() { return !!this.container.__zooming; }
@@ -428,6 +431,7 @@
       this.markColours();
       const marks = this.markPass(frame);
       this.namesPass(frame);
+      this.pickFrame();
       const activeNode = this.universe.byId.get(this.activeId()), area = activeNode && activeNode.level === 'galaxy' ? this.scene.strokes.galaxyIndex.get(activeNode.id) : undefined;
       let draws = p.field.draw(frame);
       draws += p.polar.draw(frame, 'guides', table);
@@ -528,25 +532,26 @@
         widthOf: r => { let w = 0; for (let i = 0; i < r.lines.length; i++) w = Math.max(w, m.width(r.face, r.lines[i])); return w; }, holding, rooms: this.testNameRooms, reversed: !!this.testNameOrder }, holding ? this.nameMemory : null, out);
       if (this.holding) this.heldUsed = true;
       this.nameMemory = out.memory; this.solveKey[12] = out.memory;
+      // The camera and fit the names were placed for: their hit boxes are given in it (nameHits), whatever the camera now.
+      this.solvedAt = { t, fit: this.boxFit() };
       this.solveVersion = (this.solveVersion || 0) + 1;
       return true;
     }
-    // For G2c's picking (5): each name shown, in drawing order, its hit box in the box's px (graph.js's tau-label-hit: at
-    // the name's point, w × h, from -h + 3 above it or -font below), node id, kind, and whether it takes the pointer (an
-    // area's or a field's name that is not a fallback).
-    // G2c note: cached by solveVersion only, while hitsOf reads the live transform and boxFit at the first read after a
-    // solve; G2c must capture the transform and fit at solve time (or key on them) before picking relies on it.
+    // For picking (DESIGN-V2-G2C.md 2.3): each name shown, in drawing order, its hit box in the box's px (graph.js's
+    // tau-label-hit: at the name's point, w × h, from -h + 3 above it or -font below), node id, kind, whether it takes the
+    // pointer (an area's or a field's name that is not a fallback), and the box's fit (for the stroke band, pick.js). In
+    // the camera and fit of the solve that placed them (solvedAt), so cached by solveVersion.
     get nameHits() {
       if (this.hitsVersion !== this.solveVersion) { this.hitsVersion = this.solveVersion; this.hitsList = this.nameState && this.namePlacement ? this.hitsOf(this.nameState, this.namePlacement) : []; }
       return this.hitsList;
     }
     hitsOf(st, p) {
-      const out = [], t = this.transform, fit = this.boxFit();
+      const out = [], at = this.solvedAt || { t: this.transform, fit: this.boxFit() }, t = at.t, fit = at.fit;
       p.order.forEach(i => {
         if (!p.shown[i]) return;
         const r = st.records[i], w = p.w[i], h = p.h[i], a = p.anchor[i];
         const x = p.x[i] * t.k + t.x - (a === 1 ? w / 2 : a === 2 ? w : 0), y = p.y[i] * t.k + t.y + (p.above[i] ? -h + 3 : -r.font);
-        out.push({ x: fit.x + x * fit.fit, y: fit.y + y * fit.fit, w: w * fit.fit, h: h * fit.fit, id: r.nodeId, kind: r.kind, takesPointer: (r.kind === 'galaxy' || r.kind === 'field') && !p.fallback[i] });
+        out.push({ x: fit.x + x * fit.fit, y: fit.y + y * fit.fit, w: w * fit.fit, h: h * fit.fit, fit: fit.fit, id: r.nodeId, kind: r.kind, takesPointer: (r.kind === 'galaxy' || r.kind === 'field') && !p.fallback[i] });
       });
       return out;
     }
@@ -830,36 +835,99 @@
       const t = this.transform, k = t.k, x0 = -t.x / k, y0 = -t.y / k, w = this.width / k, h = this.height / k;
       return { x: x0 - w * margin, y: y0 - h * margin, w: w * (1 + 2 * margin), h: h * (1 + 2 * margin) };
     }
-    // What takes the pointer at a point of the box: in this step only the sun, where it opens the disk (graph.js: its hit,
-    // a disc of 2.1 radii, drawn only with a disk), { id, kind: 'core', tier: 'core' }; the background is null. Roadmaps,
-    // names and the other tiers come with their marks (step G2).
-    // As graph.js's, nothing is found where something outside the box lies over the point (the page's controls over the
-    // map, a dialog) or where the point is outside the browser's viewport.
-    pick(x, y) {
-      if (!this.sunUnder(x, y)) return null;
-      const box = this.container.getBoundingClientRect(), top = document.elementFromPoint(box.left + x, box.top + y);
-      return top && this.container.contains(top) ? { id: this.scene.sun.id, kind: 'core', tier: 'core' } : null;
+    // ----- picking (DESIGN-V2-G2C.md 2) -----------------------------------------------------------------------
+    // The drawn frame as picking reads it (pick.js, at): its camera and fit, its lists and flags, the marks' arrays, the
+    // names as placed, made anew for every frame (pickVersion counts them). The marks' ids and the layers' progress flags
+    // are kept per scene and progress.
+    pickFrame() {
+      const scene = this.scene, marks = scene.marks, pass = marks.pass;
+      let base = this.pickBase;
+      if (!base || base.scene !== scene) {
+        base = this.pickBase = { scene, ids: { roadmaps: marks.roadmaps.map(d => d.id), stars: marks.stars.map(d => d.id), artefacts: marks.artefacts.map(d => d.id) },
+          index: new Map([].concat(marks.roadmaps.map((d, i) => [d.id, ['roadmap', i]]), marks.stars.map((d, i) => [d.id, ['star', i]]), marks.artefacts.map((d, i) => [d.id, ['artefact', i]]))) };
+      }
+      if (base.progressVersion !== this.progressVersion) { base.progressVersion = this.progressVersion; base.starProgress = Uint8Array.from(marks.stars, s => hasProgress({ progress: this.progressOf(s) }) ? 1 : 0); }
+      const t = this.transform, [bw, bh] = this.box || [0, 0];
+      this.pickInput = {
+        camera: { x: t.x, y: t.y, k: t.k }, fit: this.boxFit(), box: bw > 0 && bh > 0 ? [bw, bh] : [this.width, this.height], coarse: this.isCoarse,
+        lists: this.visibleMarks, flags: this.state.bytes, offsets: pass.offsets, roadmaps: pass.roadmaps,
+        stars: { x: pass.stars.x, y: pass.stars.y, r: pass.stars.r, nearest: pass.stars.nearest, progress: base.starProgress }, artefacts: pass.artefacts,
+        ids: base.ids, sun: scene.sun, disk: !!this.universe.disk, names: this.nameHits, test: this.testPick || null
+      };
+      this.pickVersion = (this.pickVersion || 0) + 1;
     }
-    // The geometry alone: whether the sun's hit (with a disk) covers a point of the box.
-    sunUnder(x, y) {
-      const sun = this.scene && this.scene.sun, [width, height] = this.box || [this.width, this.height];
-      if (!sun || !this.universe.disk || !(x >= 0 && y >= 0 && x < width && y < height)) return false;
-      const [mx, my] = this.mapPoint(x, y);
-      return Math.hypot(mx - sun.x, my - sun.y) <= sun.r * 2.1;
+    // What takes the pointer at a point of the box (CSS px, its corner at 0, 0), from the last drawn frame (pick.js), as
+    // graph.js's pick finds it: { id, kind, tier, index }, or null. As graph.js's, nothing is found where something
+    // outside the box lies over the point (the page's controls, a dialog; testPick.cover false, a control, skips that).
+    // The page's layout is read only where the geometry found something. Kept for the same point and frame.
+    pickAt(x, y) {
+      const input = this.pickInput;
+      if (!input || this.destroyed) return null;
+      const cache = this.pickCache;
+      if (cache && cache.x === x && cache.y === y && cache.version === this.pickVersion) return cache.hit;
+      const started = performance.now();
+      let hit = TauGLPick.at(input, x, y);
+      if (hit && !(this.testPick && this.testPick.cover === false)) {
+        const box = this.container.getBoundingClientRect(), top = document.elementFromPoint(box.left + x, box.top + y);
+        if (!top || !this.container.contains(top)) hit = null;
+      }
+      this.pickMs = performance.now() - started;
+      this.pickCache = { x, y, version: this.pickVersion, hit };
+      return hit;
     }
-    // Where an object's mark is drawn, { x, y, r } in the box's pixels: the sun's disc while its corona is within the
-    // view and 15% round it (graph.js, screenOf, with its cull); null for every other object, whose marks come later.
+    pick(x, y) { const hit = this.pickAt(x, y); return hit ? { id: hit.id, kind: hit.kind, tier: hit.tier } : null; }
+    // Where an object's mark is drawn, { x, y, r } in the box's pixels (graph.js, screenOf): the sun's disc while its
+    // corona is within the view and 15% round it; a roadmap's disc (1.12 r) once resolved, else its beacon; a layer's
+    // disc; a paper's diamond (6 px to its points); null when the last frame did not draw it.
     screenOf(id) {
-      const sun = this.scene && this.scene.sun;
-      if (!sun || id == null || id !== sun.id) return null;
-      const t = this.transform, k = t.k, fit = this.boxFit(), rect = this.visibleRect(.15), reach = sun.r * 2.1;
-      if (!(sun.x + reach > rect.x && sun.x - reach < rect.x + rect.w && sun.y + reach > rect.y && sun.y - reach < rect.y + rect.h)) return null;
-      return { x: fit.x + (sun.x * k + t.x) * fit.fit, y: fit.y + (sun.y * k + t.y) * fit.fit, r: sun.r * k * fit.fit };
+      const u = this.universe, scene = this.scene;
+      if (!u || !scene || id == null) return null;
+      const t = this.transform, k = t.k, fit = this.boxFit(), at = (x, y, r) => ({ x: fit.x + (x * k + t.x) * fit.fit, y: fit.y + (y * k + t.y) * fit.fit, r: r * fit.fit });
+      const sun = scene.sun;
+      if (sun && id === sun.id) {
+        const rect = this.visibleRect(.15), reach = sun.r * 2.1;
+        return sun.x + reach > rect.x && sun.x - reach < rect.x + rect.w && sun.y + reach > rect.y && sun.y - reach < rect.y + rect.h ? at(sun.x, sun.y, sun.r * k) : null;
+      }
+      const drawn = this.drawnMark(id);
+      if (!drawn) return null;
+      const node = u.byId.get(id);
+      if (drawn.tier === 'roadmap') return at(node.x, node.y, drawn.resolved ? node.r * 1.12 * k : TauGLPick.roadmapBeaconR(node.r, !!node.unmapped, false, k) * k);
+      if (drawn.tier === 'star') return at(node.x, node.y, node.r * k);
+      return at(node.x, node.y, 6);
+    }
+    // An object's mark as the last frame drew it: { tier, index, resolved }, or null.
+    drawnMark(id) {
+      const base = this.pickBase, input = this.pickInput, where = base && base.scene === this.scene && base.index.get(id);
+      if (!where || !input) return null;
+      const [tier, index] = where, off = input.offsets[tier === 'roadmap' ? 'roadmaps' : tier === 'star' ? 'stars' : 'artefacts'], flag = input.flags[(off + index) * 2];
+      return flag & TauGLPass.SHOWN ? { tier, index, resolved: !!(flag & TauGLPass.RESOLVED) } : null;
+    }
+    // A paper's or roadmap's progress words as given with its progress ({ progress, progressLabel }), else its own
+    // (graph.js's setProgress writes progressLabel only for an object value).
+    progressLabelOf(node) {
+      const value = this.progressValues.get(node.id);
+      return value && typeof value === 'object' ? value.progressLabel : node.progressLabel;
+    }
+    // What an object is called (its mark's aria-label) and its tooltip (its <title>), kept per id for the progress known
+    // now (pick.js, labelOf, titleOf).
+    textsOf(id) {
+      if (this.textsVersion !== this.progressVersion || this.textsUniverse !== this.universe) { this.texts = new Map(); this.textsVersion = this.progressVersion; this.textsUniverse = this.universe; }
+      let texts = this.texts.get(id);
+      if (!texts) {
+        const node = this.universe.byId.get(id), progress = this.progressOf(node), label = this.progressLabelOf(node), normalize = TauGLNameStyles.normalizeText;
+        texts = { label: TauGLPick.labelOf(node, progress, label, normalize), title: TauGLPick.titleOf(node, progress, label, normalize) };
+        this.texts.set(id, texts);
+      }
+      return texts;
     }
     tabStops() { return []; }
-    // The sun's tooltip (graph.js: its hit's <title>) while it is drawn and opens a disk. Shown on the page in step G2.
+    // The text the browser shows over an object as its tooltip (graph.js, tooltipOf): a roadmap's, layer's or paper's
+    // drawn in the last frame, the sun's while there is a disk; else null.
     tooltipOf(id) {
-      return this.universe && this.universe.disk && this.screenOf(id) ? 'Mathlib: click to open its key definitions and theorems, each as far from the centre as the Mathlib needed to state and prove it. Click again to close.' : null;
+      const u = this.universe;
+      if (!u || id == null) return null;
+      if (u.core && id === u.core.id) return u.disk ? TauGLPick.SUN_TITLE : null;
+      return this.drawnMark(id) ? this.textsOf(id).title : null;
     }
 
     // The same shape as TauGraph's captureState (graph.js): camera, selection, hover, references, disk, landed counts,

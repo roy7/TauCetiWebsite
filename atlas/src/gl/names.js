@@ -436,10 +436,11 @@
     return out;
   }
 
-  // The name under a point of the box (G2c's picking; 5): the last box in drawing order that takes the pointer and holds
-  // it. hits: [{ x, y, w, h, id, kind, takesPointer }] in box px.
-  function hitAt(hits, x, y) {
-    for (let i = hits.length - 1; i >= 0; i--) { const h = hits[i]; if (h.takesPointer && x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h) return h; }
+  // The name under a point of the box (G2c's picking; DESIGN-V2-G2C.md 2.3): the last box in drawing order that takes the
+  // pointer and holds it, grown by band on each side (the stroke band of its pointer-events: all rect, half a chart px:
+  // band = .5 times the box's fit). hits: [{ x, y, w, h, id, kind, takesPointer }] in box px. pick.js tests the same.
+  function hitAt(hits, x, y, band = 0) {
+    for (let i = hits.length - 1; i >= 0; i--) { const h = hits[i]; if (h.takesPointer && x >= h.x - band && x <= h.x + h.w + band && y >= h.y - band && y <= h.y + h.h + band) return h; }
     return null;
   }
 

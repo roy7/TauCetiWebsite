@@ -239,8 +239,8 @@
   // in the universe's order, each area's roadmaps in its order, each roadmap's papers and layers in theirs. Every mark
   // has an index in the renderer's state texture (context.js, stateTexture): roadmaps from 0, then layers, then papers.
   // For the per-frame pass (pass.js), in doubles: each area's place and reach and its roadmaps' range; each roadmap's
-  // place, radius, whether it is unmapped and its layers' and papers' ranges; each layer's place and room; each paper's
-  // place. A roadmap listed by two areas, or without a place, is left out (graph.js draws it from the first area).
+  // place, radius, whether it is unmapped, its spacing (0 where none: picking's fallbacks apply, pick.js) and its layers'
+  // and papers' ranges; each layer's place, room, radius and nearest neighbour (0 where none); each paper's place. A roadmap listed by two areas, or without a place, is left out (graph.js draws it from the first area).
   function layoutMarks(universe) {
     const byId = universe.byId, seen = new Set(), roadmaps = [], stars = [], artefacts = [], areas = [];
     const placed = o => o && [o.x, o.y].every(Number.isFinite);
@@ -260,8 +260,8 @@
     const R = roadmaps.length, S = stars.length, A = artefacts.length, G = areas.length;
     const pass = {
       areas: { x: new Float64Array(G), y: new Float64Array(G), reach: new Float64Array(G), first: new Int32Array(G), count: new Int32Array(G) },
-      roadmaps: { x: new Float64Array(R), y: new Float64Array(R), r: new Float64Array(R), unmapped: new Uint8Array(R), starFirst: new Int32Array(R), starCount: new Int32Array(R), artFirst: new Int32Array(R), artCount: new Int32Array(R) },
-      stars: { x: new Float64Array(S), y: new Float64Array(S), room: new Float64Array(S) },
+      roadmaps: { x: new Float64Array(R), y: new Float64Array(R), r: new Float64Array(R), unmapped: new Uint8Array(R), spacing: new Float64Array(R), starFirst: new Int32Array(R), starCount: new Int32Array(R), artFirst: new Int32Array(R), artCount: new Int32Array(R) },
+      stars: { x: new Float64Array(S), y: new Float64Array(S), room: new Float64Array(S), r: new Float64Array(S), nearest: new Float64Array(S) },
       artefacts: { x: new Float64Array(A), y: new Float64Array(A) },
       offsets: { roadmaps: 0, stars: R, artefacts: R + S }, total: R + S + A
     };
@@ -270,10 +270,10 @@
     });
     roadmaps.forEach((d, i) => {
       const p = pass.roadmaps, c = d.node;
-      p.x[i] = c.x; p.y[i] = c.y; p.r[i] = c.r; p.unmapped[i] = c.unmapped ? 1 : 0;
+      p.x[i] = c.x; p.y[i] = c.y; p.r[i] = c.r; p.unmapped[i] = c.unmapped ? 1 : 0; p.spacing[i] = c.spacing || 0;
       p.starFirst[i] = d.starFirst; p.starCount[i] = d.starCount; p.artFirst[i] = d.artFirst; p.artCount[i] = d.artCount;
     });
-    stars.forEach((s, i) => { pass.stars.x[i] = s.x; pass.stars.y[i] = s.y; pass.stars.room[i] = s.room; });
+    stars.forEach((s, i) => { pass.stars.x[i] = s.x; pass.stars.y[i] = s.y; pass.stars.room[i] = s.room; pass.stars.r[i] = s.r; pass.stars.nearest[i] = s.nearest || 0; });
     artefacts.forEach((a, i) => { pass.artefacts.x[i] = a.x; pass.artefacts.y[i] = a.y; });
     const roadmapIndex = new Map(roadmaps.map((d, i) => [d.node.id, i]));
     // Each layer's and paper's roadmap, as an index (their marks show while it is resolved).
