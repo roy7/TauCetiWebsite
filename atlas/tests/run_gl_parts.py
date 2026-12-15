@@ -12,7 +12,7 @@ failed or did not finish.
 
 A part named equivalence-gl:SEQ (DESIGN-V2-G2C.md 9.3) runs the equivalence checker's GL mode for one sequence instead:
 validate_equivalence_browser.py --renderers svg,gl --site SITE --scope g2c --only SEQ [--gpu], SITE the folder that
-holds the page's atlas/ (from the page URL in SUITE ARGS). --parts equivalence-gl runs every G2c sequence.
+holds the page's atlas/ (from the page URL in SUITE ARGS), with --gpu and --chrome PATH passed on. --parts equivalence-gl runs every G2c sequence.
 """
 import json
 import os
@@ -38,7 +38,8 @@ def command(part, args):
     page = next((a for a in args if not a.startswith('--') and ('index.html' in a or a.startswith('file:'))), None)
     site = Path(page.replace('file://', '')).resolve().parents[1] if page else HERE.parents[1]
     return [sys.executable, str(HERE / 'validate_equivalence_browser.py'), '--renderers', 'svg,gl', '--site', str(site), '--scope', 'g2c',
-            '--only', part.split(':', 1)[1], *(['--gpu'] if '--gpu' in args else [])]
+            '--only', part.split(':', 1)[1], *(['--gpu'] if '--gpu' in args else []),
+            *(['--chrome', args[args.index('--chrome') + 1]] if '--gpu' in args and '--chrome' in args else [])]
 
 
 def main():

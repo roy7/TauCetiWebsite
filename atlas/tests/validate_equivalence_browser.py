@@ -591,9 +591,9 @@ NO_LINKS = """(() => { let kept;
   Object.defineProperty(window, 'TauGraph', { configurable: true, get: () => kept, set: cls => { kept = cls; if (cls && cls.prototype && cls.prototype.indexEdges) cls.prototype.indexEdges = empty; } }); })();"""
 # The SVG page with every shown name measured (G2b's helper: placed again until none is due), so that its width
 # estimates move no name, hit or hover; the GL page's stops at rest. Then both settle (SETTLE). true when done.
-REST = """async () => { const g = TauExplorer.graph, frame = () => new Promise(r => requestAnimationFrame(r));
+REST = """async (drag) => { const g = TauExplorer.graph, frame = () => new Promise(r => requestAnimationFrame(r));
   if (typeof g.settlePan === 'function') { g.settlePan(true); for (let i = 0; i < 16; i++) { g.settleNames = true; g.render(); if (!g.labelsDue) break; } if (g.labelsDue) return false; }
-  else for (let i = 0; i < 120; i++) { const s = g.debugState().gl.stops; if (!s || !s.pending) break; await new Promise(r => setTimeout(r, 50)); if (i === 119) return false; }
+  else if (!drag) for (let i = 0; i < 120; i++) { const s = g.debugState().gl.stops; if (!s || !s.pending) break; await new Promise(r => setTimeout(r, 50)); if (i === 119) return false; }
   return true; }"""
 # One step's record, read through the query API only (no DOM of the chart but the focused element's attributes and,
 # for the cursor, the element at the pointer). [grid, mouse [x, y] or null, tip, scope].
@@ -620,10 +620,19 @@ NEUTRAL = """async ([grid, mouse, tip, scope]) => { const g = TauExplorer.graph,
   for (let y = grid / 2; y < box.height; y += grid) for (let x = grid / 2; x < box.width; x += grid) { const p = g.pick(x, y); reach.push([Math.round(box.left + x) + ',' + Math.round(box.top + y), p ? p.id : null, p ? p.tier : null]); }
   let pointer = null;
   if (mouse) { const e = document.elementFromPoint(mouse[0], mouse[1]), p = g.pick(mouse[0] - box.left, mouse[1] - box.top), tipEl = document.querySelector('.tau-gl-tooltip');
-    pointer = { cursor: e ? getComputedStyle(e).cursor : null, pick: p ? [p.id, p.tier] : null, tooltip: p ? g.tooltipOf(p.id) : null,
+    pointer = { coarse: !!g.isCoarse, cursor: e ? getComputedStyle(e).cursor : null, pick: p ? [p.id, p.tier] : null, tooltip: p ? g.tooltipOf(p.id) : null,
       shown: tip && tipEl && tipEl.style.display !== 'none' ? tipEl.textContent : null }; }
   const tooltips = {}; reach.forEach(([, id]) => { if (id !== null && !(id in tooltips)) tooltips[id] = g.tooltipOf(id); });
-  return { state, query, stops, joinOrder, reach, pointer, tooltips, drawn, renderer: TauExplorer.renderer.drawing }; }"""
+  return { state, query, stops, joinOrder, reach, pointer, tooltips, drawn, renderer: TauExplorer.renderer.drawing, box: [box.left, box.top],
+    suppress: g.suppressClicksUntil === Infinity ? 'held' : (g.suppressClicksUntil || 0) }; }"""
+# Scope g2c, at a step that differs: the SVG page's widthCache given the GL page's widths for its frame's name lines
+# ([key, width], nameWidths, first in placement order wins as seedWidths has it) and the names placed again; UNSEED puts
+# its own widths back and places them again. Run.measured compares the page so placed.
+SEED = """(widths) => { const g = TauExplorer.graph; window.__ownWidths = new Map(g.widthCache); const seen = new Set();
+  for (const [k, w] of widths) { if (seen.has(k)) continue; seen.add(k); g.widthCache.set(k, w); }
+  g.labelsDue = true; g.render(); for (let i = 0; i < 16 && g.labelsDue; i++) g.render(); return seen.size; }"""
+UNSEED = """() => { const g = TauExplorer.graph, own = window.__ownWidths; if (!own) return false; g.widthCache.clear(); own.forEach((w, k) => g.widthCache.set(k, w));
+  window.__ownWidths = null; g.labelsDue = true; g.render(); for (let i = 0; i < 16 && g.labelsDue; i++) g.render(); return true; }"""
 # The head's pick() at each point a probe gave on the base: [[id, tier] or null].
 PICKS_AT = """(points) => { const g = TauExplorer.graph, b = g.chartBox(); return points.map(([x, y]) => { const p = g.pick(x - b.left, y - b.top); return p ? [p.id, p.tier] : null; }); }"""
 
@@ -641,10 +650,28 @@ def near(a, b, tol):
     return abs(a - b) <= tol
 
 
-def neutral_diff(a, b, tip=False, focus_head=None):
+def name_edge(point, side, record):
+    """Whether a grid point ['x,y', id, tier] that one page picks as a name lies on the edge strip of that name's box on
+    that page: within the boxes' width tolerance (1.1 px) of a side edge, the ½ px band included, and inside it
+    vertically. There the two renderers' widths, equal within that tolerance, may put it in or out."""
+    if point[2] != 'name': return False
+    x, y = (int(v) for v in point[0].split(','))
+    x, y = x - record['box'][0], y - record['box'][1]
+    for l in side:
+        if l['nodeId'] == point[1] and l['y'] - .6 <= y <= l['y'] + l['h'] + .6:
+            if abs(x - (l['x'] - .5)) <= 1.2 or abs(x - (l['x'] + l['w'] + .5)) <= 1.2: return True
+    return False
+
+
+def neutral_diff(a, b, tip=False, focus_head=None, notes=None, drag=False):
     """What differs between two neutral records of the same step (GL mode), most telling first: [text]. focus_head:
-    the head's own expected focus at a step where it may differ from the base's (DESIGN-V2-G2C.md 9.1)."""
+    the head's own expected focus at a step where it may differ from the base's (DESIGN-V2-G2C.md 9.1). notes: a list
+    that gets a line for each difference left out as declared (scope g2c: names while the disk is open or peeks, grid
+    points on a name's edge strip; for names placed apart by text measurement see Run.measured). drag: a step taken with the button held in a drag,
+    where the GL page's stops wait for the drag's end (DESIGN-V2-G2C.md 5.2: a drag gives no refresh until it ends), so
+    the stops are not compared."""
     out = []
+    excused = []
     sa, sb = dict(a['state']), dict(b['state'])
     if focus_head is not None:
         if sb['focus'] != focus_head: out.append(f'state.focus: head {sb["focus"]}, expected {focus_head}')
@@ -653,11 +680,35 @@ def neutral_diff(a, b, tip=False, focus_head=None):
         p, x, y = json_diff(sa, sb)
         out.append(f'state{p}: {both_at(x, y)}')
     qa, qb = dict(a['query']), dict(b['query'])
+    # GL mode: the clicks' suppression after a pinch (700 ms) is compared by whether a deadline is set, not by the flag
+    # at the time each page was read, since the GL page comes to rest later.
+    if RENDERERS and 'suppress' in a and 'suppress' in b:
+        da, db = a['suppress'], b['suppress']
+        # Both set by a pinch's end (a number), or both the same: equal. The pages' pinches end apart by however long
+        # the two browsers took to take its touches (up to 0.6 s seen under load), so the deadlines are not compared;
+        # that the tap in the window did nothing is (selectedId).
+        if da == db or (isinstance(da, (int, float)) and isinstance(db, (int, float)) and da and db):
+            qa.pop('clicksSuppressed', None); qb.pop('clicksSuppressed', None)
     # By id, as G2b's checks compare them (the order collected differs between the renderers: the SVG's DOM order).
     la, lb = sorted(qa.pop('labelBoxes'), key=lambda x: x['id']), sorted(qb.pop('labelBoxes'), key=lambda x: x['id'])
+    boxes_a, boxes_b = la, lb
+    names_out = None  # scope g2c: why the names are not compared at this step, or None
+    if SCOPE == 'g2c':
+        disk = {sa.get('disk'), sb.get('disk')} - {None, 'closed'}
+        if disk:
+            # The disk open or peeking: the SVG page names its items and sectors (G4), which moves the other names.
+            names_out = f'names not compared: the disk is {"/".join(sorted(disk))} (its items\' names are G4)'
+        elif drag:
+            # Mid-drag: the checker's rest settles the SVG page's sliding pan and places its names as at a release, while
+            # the GL page holds its names through the drag; names are compared at the release's step.
+            names_out = 'names not compared mid-drag (compared at the release)'
+        if names_out:
+            excused.append(names_out)
+            la, lb = [], []
+            for q in (qa, qb): q['visible'] = {k: v for k, v in q['visible'].items() if k != 'labels'}
     if qa != qb:
         p, x, y = json_diff(qa, qb)
-        out.append(f'debugState(){p}: {both_at(x, y)}')
+        out.append(f'debugState(){p}: {both_at(x, y)}' + (f' (clicks suppressed until: base {a.get("suppress")} / head {b.get("suppress")})' if 'clicksSuppressed' in p else ''))
     if len(la) != len(lb):
         out.append(f'labelBoxes: {len(la)} names / {len(lb)}: base {clip([x["id"] for x in la])} / head {clip([x["id"] for x in lb])}')
     else:
@@ -666,6 +717,8 @@ def neutral_diff(a, b, tip=False, focus_head=None):
             if not same or not (near(x['x'], y['x'], 1.1) and near(x['w'], y['w'], 1.1) and near(x['y'], y['y'], .01) and near(x['h'], y['h'], .01)):
                 out.append(f'labelBoxes[{i}]: base {clip(x)} / head {clip(y)}'); break
     st_a, st_b = a['stops'], b['stops']
+    if drag:
+        st_a = st_b = []
     if a['joinOrder'] or b['joinOrder']:
         if sorted(map(tuple, st_a)) != sorted(map(tuple, st_b)):
             out.append(f'tab stops (as a set, join order): {len(st_a)}/{len(st_b)}; only base {clip(sorted(set(map(tuple, st_a)) - set(map(tuple, st_b)))[:3])} / only head {clip(sorted(set(map(tuple, st_b)) - set(map(tuple, st_a)))[:3])}')
@@ -676,12 +729,21 @@ def neutral_diff(a, b, tip=False, focus_head=None):
     if SCOPE == 'g2c':  # disk items left out on both sides: points where either page reaches one
         keep = [i for i in range(min(len(ra), len(rb))) if ra[i][2] != 'disk' and rb[i][2] != 'disk']
         ra, rb = [ra[i] for i in keep] + ra[len(rb):], [rb[i] for i in keep] + rb[len(ra):]
+        # Points on a name's edge strip, and names at all where they are not compared (above).
+        edge = [i for i in range(min(len(ra), len(rb))) if ra[i] != rb[i] and (name_edge(ra[i], boxes_a, a) or name_edge(rb[i], boxes_b, b))]
+        if edge: excused.append(f'{len(edge)} grid point(s) on a name\'s edge strip left out, first base {ra[edge[0]]} / head {rb[edge[0]]}')
+        loose = [i for i in range(min(len(ra), len(rb))) if names_out and ra[i] != rb[i] and 'name' in (ra[i][2], rb[i][2]) and i not in edge]
+        drop = set(edge) | set(loose)
+        if drop:
+            ra, rb = [x for i, x in enumerate(ra) if i not in drop], [x for i, x in enumerate(rb) if i not in drop]
     if ra != rb:
         diffs = [(x, y) for x, y in zip(ra, rb) if x != y]
         out.append(f'pick() on the grid: {len(diffs) or "length"} points differ; first: base {clip(diffs[0][0]) if diffs else len(ra)} / head {clip(diffs[0][1]) if diffs else len(rb)}')
     pa, pb = a['pointer'], b['pointer']
     if pa and pb:
-        for k in ('cursor', 'pick', 'tooltip'):
+        # The cursor is not compared on a coarse (touch) page: there is none to see, and after a tap Chrome sends the
+        # page a mouseleave (at 0,0), on which the GL canvas lets its cursor go while an SVG mark's CSS cursor stays.
+        for k in ('pick', 'tooltip') if pa.get('coarse') and pb.get('coarse') else ('cursor', 'pick', 'tooltip'):
             if pa[k] != pb[k]: out.append(f'at the pointer, {k}: base {clip(pa[k])} / head {clip(pb[k])}')
         # On a `tip` step each GL page's tooltip element shows the SVG page's tooltipOf (native tooltips are not read).
         if tip and 'svg' in RENDERERS:
@@ -694,6 +756,8 @@ def neutral_diff(a, b, tip=False, focus_head=None):
     if ta != tb:
         k = next(k for k in ta if ta[k] != tb.get(k))
         out.append(f'tooltipOf({k}): base {clip(ta[k])} / head {clip(tb[k])}')
+    if notes is not None and excused:
+        notes.extend(excused)
     return out
 
 
@@ -865,7 +929,7 @@ class Run:
         except (Differs, CheckError, Precondition) as e:
             return [f'(the pages could not be compared further: {e})']
 
-    def snap(self, name, wait=150, export=False, tip=False, pointer=True, focus_head=None):
+    def snap(self, name, wait=150, export=False, tip=False, pointer=True, focus_head=None, drag=False):
         # Under reduced motion, wait until both pages are idle (IDLE); with motion, for the time given. Then at least
         # 150 ms more: the chart's focus timer (scheduleFocus, 90 ms after the camera or the pointer settles) sets
         # graph.lastFocus and the app's view. Recorded before it fires, the same build differs from itself between two
@@ -882,7 +946,7 @@ class Run:
         self.where = f'at step {self.count + 1}, "{name}"'
         self.both(rest)
         if RENDERERS:
-            return self.snap_neutral(name, tip, pointer, focus_head)
+            return self.snap_neutral(name, tip, pointer, focus_head, drag)
         a, b = self.both(lambda side: side.page.evaluate(DIGESTS, [HIT_GRID, export, self.past]))
         self.count += 1
         differs = [k for k in a['digests'] if a['digests'][k] != b['digests'][k]] + (['state'] if a['state'] != b['state'] else [])
@@ -905,19 +969,58 @@ class Run:
             self.equal += 1
         self.where = f'after step {self.count}, "{name}"'
 
-    def snap_neutral(self, name, tip, pointer, focus_head):
+    def measured(self, a, b, problems, tip, pointer, focus_head, drag):
+        """Scope g2c: whether a step's differences all come from text measurement. The renderers measure names apart
+        (SVG getComputedTextLength into a widthCache keyed by font and text only, GL measureText by style: widths within
+        the boxes' 1.1 px, more where the SVG key held another style's width: declared, DESIGN-V2 D6, inventory 7.13), and
+        a name at the edge of a free spot goes one way or the other. The SVG page is given the GL page's widths and places
+        its names again (SEED); if its record then equals the GL page's, the step passes with a note; its own widths are
+        put back (UNSEED) either way. Returns the problems left (the original ones when the seeded record differs too)."""
+        def one(side, js, arg=None):
+            box = side.submit(lambda s_: s_.page.evaluate(js, arg))
+            if not box['done'].wait(600): raise CheckError('a browser did not answer within 600 s')
+            if 'error' in box: raise CheckError(f'{side.label} page: {type(box["error"]).__name__}: {str(box["error"])[:600]}')
+            return box.get('value')
+        widths = one(self.head, "() => TauExplorer.graph.nameWidths()")
+        try:
+            one(self.base, SEED, widths)
+            one(self.base, SETTLE)
+            a2 = one(self.base, NEUTRAL, [HIT_GRID, self.mouse if pointer else None, tip, SCOPE])
+        finally:
+            one(self.base, UNSEED); one(self.base, SETTLE)
+        # Only what the names decide is taken from the page so placed: their boxes and count, the grid's picks, the pick
+        # and cursor at the pointer, the tooltips; the rest stays as first recorded (a later read differs in timing).
+        seeded, a2 = a2, json.loads(json.dumps(a))
+        a2['query']['labelBoxes'] = seeded['query']['labelBoxes']
+        a2['query']['visible'] = {**a2['query']['visible'], 'labels': seeded['query']['visible'].get('labels')}
+        a2['reach'], a2['tooltips'] = seeded['reach'], seeded['tooltips']
+        if a2.get('pointer') and seeded.get('pointer'):
+            a2['pointer'] = {**a2['pointer'], 'pick': seeded['pointer']['pick'], 'cursor': seeded['pointer']['cursor'], 'tooltip': seeded['pointer']['tooltip']}
+        extra = []
+        left = neutral_diff(a2, b, tip, focus_head, extra, drag)
+        if left:
+            return problems
+        self.notes.extend(extra)
+        self.notes.append(f'names differ by text measurement only (with the GL page\'s widths the SVG page places them as GL does): {clip(problems[0], 240)}')
+        return []
+
+    def snap_neutral(self, name, tip, pointer, focus_head, drag=False):
         """GL mode's record of a step (NEUTRAL), after the SVG page's names are measured and the GL page's stops are at
         rest (REST), compared with its tolerances (neutral_diff). pointer False: no pointer record at a step whose events
         were dispatched by script (the checker's mouse is elsewhere). tip: the GL tooltip is read too (after a rest)."""
         def record(side):
-            if not side.page.evaluate(REST):
+            if not side.page.evaluate(REST, drag):
                 raise Precondition('the page did not come to rest (names still due, or stops still pending)')
             if side.page.evaluate(SETTLE) == -1:
                 raise Precondition('the page did not settle: a frame was still pending after 120 frames')
             return side.page.evaluate(NEUTRAL, [HIT_GRID, self.mouse if pointer else None, tip, SCOPE])
         a, b = self.both(record)
         self.count += 1
-        problems = neutral_diff(a, b, tip, focus_head)
+        before = len(self.notes)
+        problems = neutral_diff(a, b, tip, focus_head, self.notes, drag)
+        if problems and SCOPE == 'g2c' and RENDERERS == ('svg', 'gl'):
+            problems = self.measured(a, b, problems, tip, pointer, focus_head, drag)
+        self.notes[before:] = [f'step {self.count}: {n}' for n in self.notes[before:]]
         if VERBOSE:
             st = a['state']
             print(f'     {self.count:3d} {name}  [hovered {st["hoveredId"]}, selected {st["selectedId"]}, focus {st["focus"]}, stops {len(a["stops"])}]'
@@ -1437,7 +1540,12 @@ def seq_click_across(r):
     """Clicks whose press and release are on different objects (1.4.5, 3.2), then a held-button drag across objects
     (hover and disk recorded after each move), then a script's click on the bare map."""
     r.off('loaded')
+    overview = lambda: r.ev("() => { const t = TauExplorer.graph.transform; return [t.x, t.y, t.k]; }")
+    home = overview()
     for a, b, what in (('roadmap', 'roadmap', 'nothing'), ('roadmap', 'bare', 'cleared'), ('name', 'roadmap', 'nothing'), ('bare', 'name', 'cleared')):
+        # Back to the overview where a click before moved the camera (the selection travels), so every pair is looked for there.
+        if overview() != home:
+            r.do("() => TauExplorer.graph.fitAll(false)"); r.snap('the overview again', 400)
         pts = r.ev(ACROSS, [b, a] if a == 'bare' else [a, b])
         if not pts:
             r.notes.append(f'press on a {a}, release on a {b}: no such pair under 6 px'); continue
@@ -1446,13 +1554,15 @@ def seq_click_across(r):
         r.move(*p); r.page.mouse.down(); r.move(*q); r.page.mouse.up()
         r.snap(f'press on a {a}, release on a {b} ({what})', 600)
     r.do("() => TauExplorer.graph.select(null)"); r.snap('cleared', 300)
+    if overview() != home:
+        r.do("() => TauExplorer.graph.fitAll(false)"); r.snap('the overview again', 400)
     picks = r.ev(PICK, ['constellation', 2, False]); names = r.ev(NAMES, 'galaxy'); sun = r.ev(SUN); bare = r.ev(BARE, [.03, .97])
     need(len(picks) >= 2 and names and bare, 'not enough objects for the drag')
     route = [bare, [picks[0]['x'], picks[0]['y']], [picks[1]['x'], picks[1]['y']], [names[0]['x'], names[0]['y']]] + ([sun] if sun else []) + [bare]
     r.move(*route[0]); r.page.mouse.down()
     for (x0, y0), (x1, y1) in zip(route, route[1:]):
         for i in (1, 2, 3, 4):
-            r.move(x0 + (x1 - x0) * i / 4, y0 + (y1 - y0) * i / 4); r.snap('drag', 100)
+            r.move(x0 + (x1 - x0) * i / 4, y0 + (y1 - y0) * i / 4); r.snap('drag', 100, drag=True)
     r.page.mouse.up(); r.snap('the drag released', 400)
     r.do("() => TauExplorer.graph.select(TauExplorer.getUniverse().constellations[0].id)"); r.snap('a selection to clear', 400)
     bare = r.ev(BARE, [.03, .97])
