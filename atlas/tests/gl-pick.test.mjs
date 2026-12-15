@@ -111,7 +111,7 @@ test('touch adjustment (Blink\'s): a tap that picks nothing goes to the best-sco
   assert.deepEqual([P.adjust(f, 705, 700).x, P.adjust(f, 705, 700).y], [705, 700], 'in its box: the events stay where they are');
   // The score, not the distance alone: a resolved roadmap's box 1 px away but mostly outside the square loses to a
   // small roadmap's box 1.7 px away, nearly all inside it.
-  const two = over => frame({roadmaps: {x: [494, 568.2], y: [494, 500], r: [5, 60], unmapped: [0, 0], spacing: [10, 400]}, ...over});
+  const two = over => frame({roadmaps: {x: [494, 565.8], y: [494, 500], r: [5, 60], unmapped: [0, 0], spacing: [10, 400]}, ...over});
   assert.equal(P.at(two(), 500, 500), null);
   assert.equal(P.adjust(two(), 500, 500).hit.id, 'c:a');
   assert.equal(P.adjust(two({test: {touchNearest: true}}), 500, 500).hit.id, 'c:b', 'a control: the distance alone picks the nearer box');

@@ -95,16 +95,18 @@
   };
 
   // ----- touch adjustment (Blink, touch_adjustment.cc) -----
-  // A tap's mouse events on the SVG page go to the element Blink's touch adjustment chooses: of the innermost elements
-  // that respond to a tap (the marks' groups, the sun's hit, the names that take the pointer) and meet the tap's touch
-  // area (a square TOUCH px wide, Blink's least, since a tap's own is smaller), the one with the lowest score
+  // A tap's mouse events on the SVG page are moved by Blink's touch adjustment: of the innermost elements that respond
+  // to a tap (the marks' groups, the sun's hit) and meet the tap's touch area (a square TOUCH px wide, Blink's least,
+  // since a tap's own is smaller), the one with the lowest score
   //   (1 - area of its box within the square / the most it could have) + (its box's distance from the tap)² / (¼ the square's diagonal²)
-  // over its bounding box; the events land at the tap if its box holds it, else at the middle of the box's part in the
-  // square. The canvas is one element, so the GL page does that itself for a tap's events (graph-gl.js, touchPick).
-  // Boxes as the groups' (their hit circle, or the drawn mark if larger; no stroke band), each met only if its shape
-  // (circle or rect) meets the square.
+  // over its bounding box; the events then land at the tap if that box holds it, else at the middle of the box's part
+  // in the square, and are hit-tested there as usual. The canvas is one element, so the GL page does that itself for a
+  // tap's events (graph-gl.js, eventPick). Boxes: the hit circle's (no stroke band), each met only if the circle meets
+  // the square. Measured on the SVG page (phone, 1370 taps on a grid at the overview and a roadmap, G2c): the rule holds
+  // for marks; names (an area's, a field's) never drew a tap, so they are not candidates here.
   const TOUCH = 20;
-  // input as at(); x, y the tap in box px. Returns { hit (as at's), x, y (where its events land) } or null.
+  // input as at(); x, y the tap in box px. Returns { hit (the element chosen, as at's), x, y (where its events land:
+  // what they act on is at's answer there) } or null.
   // input.test (checks only): touchSize (another square), touchNearest (the distance alone scores: a control).
   function adjust(input, x, y, size) {
     const test = input.test || {}, nearest = !!test.touchNearest;
@@ -120,16 +122,14 @@
       if (score < bestScore) { bestScore = score; best = { hit, x: dx === 0 && dy === 0 ? x : Math.round((il + ir) / 2), y: dx === 0 && dy === 0 ? y : Math.round((it + ib) / 2) }; }
     };
     const circle = (hit, mx, my, rad) => { const cx = sx(mx), cy = sy(my); consider(hit, cx - rad, cy - rad, cx + rad, cy + rad, true); };
-    const names = input.names || [];
-    for (let i = names.length - 1; i >= 0; i--) { const n = names[i]; if (n.takesPointer) consider({ id: n.id, kind: n.kind, tier: 'name', index: -1 }, n.x, n.y, n.x + n.w, n.y + n.h, false); }
     const a = input.artefacts, la = input.lists.artefacts, ar = (input.coarse ? 14 : 10) * f;
     for (let j = la.length - 1; j >= 0; j--) { const i = la[j]; circle({ id: input.ids.artefacts[i], kind: 'artefact', tier: 'artefact', index: i }, a.x[i], a.y[i], ar); }
     const s = input.stars, ls = input.lists.stars;
-    for (let j = ls.length - 1; j >= 0; j--) { const i = ls[j]; circle({ id: input.ids.stars[i], kind: 'star', tier: 'star', index: i }, s.x[i], s.y[i], Math.max(starHitR(s.r[i], s.nearest[i], k, input.coarse), s.r[i]) * k * f); }
+    for (let j = ls.length - 1; j >= 0; j--) { const i = ls[j]; circle({ id: input.ids.stars[i], kind: 'star', tier: 'star', index: i }, s.x[i], s.y[i], starHitR(s.r[i], s.nearest[i], k, input.coarse) * k * f); }
     const m = input.roadmaps, lr = input.lists.roadmaps, flags = input.flags, base = input.offsets.roadmaps;
     for (let j = lr.length - 1; j >= 0; j--) {
       const i = lr[j], resolved = !!(flags[(base + i) * 2] & RESOLVED), r = m.r[i];
-      circle({ id: input.ids.roadmaps[i], kind: 'constellation', tier: 'roadmap', index: i }, m.x[i], m.y[i], Math.max(roadmapHitR(r, m.spacing[i], resolved, k, input.coarse), resolved ? r * 1.12 : roadmapBeaconR(r, !!m.unmapped[i], false, k)) * k * f);
+      circle({ id: input.ids.roadmaps[i], kind: 'constellation', tier: 'roadmap', index: i }, m.x[i], m.y[i], Math.max(roadmapHitR(r, m.spacing[i], resolved, k, input.coarse), resolved ? 0 : roadmapBeaconR(r, !!m.unmapped[i], false, k)) * k * f);
     }
     const sun = input.sun;
     if (sun && input.disk) circle({ id: sun.id, kind: 'core', tier: 'core', index: -1 }, sun.x, sun.y, sun.r * 2.1 * k * f);

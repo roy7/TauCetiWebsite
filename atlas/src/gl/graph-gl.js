@@ -371,16 +371,17 @@
       return p && Math.abs(p[0] - event.clientX) < 1 && Math.abs(p[1] - event.clientY) < 1 ? p : [event.clientX, event.clientY];
     }
     // A mouse event's place and pick: { at (client px), hit }. A tap's events (from touch: sourceCapabilities.firesTouchEvents)
-    // whose place picks nothing go where Blink's touch adjustment sends them on the SVG page (pick.js, adjust): to the
-    // object it chooses, at the place it moves them to (kept as the mouse's place, hitAt, for the frames after). Mouse and
-    // pen events are picked where they are.
+    // whose place picks nothing go where Blink's touch adjustment moves them on the SVG page (pick.js, adjust), and are
+    // picked there (that place kept as the mouse's, hitAt, for the frames after). Mouse and pen events are picked where
+    // they are.
     eventPick(event) {
       const at = this.exactOf(event), hit = this.pickClient(at[0], at[1]);
       const caps = event.sourceCapabilities, input = this.pickInput;
+      // Blink adjusts every tap, but one that picks something stayed on it in all but 1 of 1370 measured taps.
       if (hit || !(caps && caps.firesTouchEvents) || !input || (this.testPick && this.testPick.noTouchAdjust)) return { at, hit };
       const rect = this.frameRect || this.container.getBoundingClientRect(), adj = TauGLPick.adjust(input, at[0] - rect.left, at[1] - rect.top);
       if (!adj) return { at, hit };
-      return { at: [adj.x + rect.left, adj.y + rect.top], hit: this.covered(adj.x, adj.y) ? null : adj.hit };
+      return { at: [adj.x + rect.left, adj.y + rect.top], hit: this.pickAt(adj.x, adj.y) };
     }
     pickClient(clientX, clientY) {
       const rect = this.frameRect || this.container.getBoundingClientRect();
