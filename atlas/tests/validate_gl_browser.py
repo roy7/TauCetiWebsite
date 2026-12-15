@@ -3412,6 +3412,27 @@ LINK_CAMERAS = """([id, layer]) => { const g = TauExplorer.graph, u = TauExplore
       if (d > 1e-6 && (!crossing || d < crossing.d)) crossing = { d, x: a.bx, y: a.by, k: Math.min(900, 1.5 / d) }; }));
     return { roadmap, related, crossing };
   } }"""
+# A crossing made for the controls 'arrows after all strokes' and 'arrow exclusion off' (no real camera had an arrowhead
+# under a later link's stroke: those controls changed no pixel there): two edges added after the roadmap's own, to a
+# roadmap X and to a roadmap Y whose curve from the active one passes nearest X's centre (the first link's arrowhead
+# tip) in its middle (t .3 to .7). Returns the camera on that tip at the scale that puts the curve 2 px from it (at
+# most 900), or null.
+CROSSING_EDGES = """id => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), R = u.byId.get(id), W = g.width, H = g.height;
+  let made = (u.constellationEdges || []).filter(e => e.test === 'crossing');
+  if (!made.length) {
+    const cs = u.constellations.filter(c => !c.unmapped && c.id !== id && Number.isFinite(c.x)), on = (Y, t) => { const ax = R.x, ay = R.y, dx = Y.x - ax, dy = Y.y - ay, len = Math.max(1, Math.hypot(dx, dy)), bend = Math.min(60, len * .1);
+      const mx = (ax + Y.x) / 2 - dy / len * bend, my = (ay + Y.y) / 2 + dx / len * bend, v = 1 - t; return [v * v * ax + 2 * v * t * mx + t * t * Y.x, v * v * ay + 2 * v * t * my + t * t * Y.y]; };
+    let best = null;
+    for (const Y of cs) for (let i = 0; i <= 40; i++) { const t = .3 + .4 * i / 40, [px, py] = on(Y, t);
+      for (const X of cs) { if (X === Y) continue; const d = Math.hypot(px - X.x, py - X.y); if (!best || d < best.d) best = { d, X, Y, t }; } }
+    if (!best) return null;
+    for (let i = -100; i <= 100; i++) { const t = best.t + i / 4000, [px, py] = on(best.Y, t), d = Math.hypot(px - best.X.x, py - best.X.y); if (d < best.d) best = { ...best, d, t }; }
+    made = [{ source: id, target: best.X.id, count: 1, test: 'crossing', d: best.d }, { source: id, target: best.Y.id, count: 1, test: 'crossing' }];
+    u.constellationEdges = (u.constellationEdges || []).concat(made);
+    g.setUniverse(u, { camera: g.captureCamera() });
+  }
+  const X = u.byId.get(made[0].target), k = Math.min(900, 2 / Math.max(made[0].d, 1e-9));
+  return { x: W / 2 - X.x * k, y: H / 2 - X.y * k, k, width: W, height: H, d: made[0].d, X: made[0].target, Y: made[1].target }; }"""
 LINK_TESTS = [('width x1.3', {'width': 1.3}), ('arrowheads off', {'noArrows': True}), ('arrowhead size x1.15', {'headSize': 1.15}), ('arrow exclusion off', {'noExclusion': True}),
               ('dashes off', {'noDash': True}), ('dash phase +4 px', {'dashShift': 4}), ('bend x1.1', {'bend': 1.1}), ('opacity .7', {'opacity': .7}),
               ('the others at .6 while one is selected', {'others': .6}), ('hovered width 2.4', {'hovered': 2.4}), ('selected colour ACCENT', {'selectedColour': '#dfc186'}),
@@ -3450,6 +3471,10 @@ def links_part(browser):
     cams = svg.evaluate(LINK_CAMERAS, [roadmap, layer])
     # The long link at scale 900 on its curve's middle (the chord's middle lies off the curve by its bend, off the chart).
     gl.evaluate(LINK_STATE, [cams['overview'], roadmap, None, None, False])
+    crossings = [page.evaluate(CROSSING_EDGES, roadmap) for page in (svg, gl)]
+    numbers['links crossing'] = crossings
+    if crossings[0]:
+        cams['crossing'] = {key: crossings[0][key] for key in ('x', 'y', 'k', 'width', 'height')}
     cams['long link'] = gl.evaluate("""() => { const g = TauExplorer.graph, st = g.linkState, L = TauGLLinks; if (!st || !st.links.length) return null;
       const l = st.links.slice().sort((a, b) => Math.hypot(b.c[4] - b.c[0], b.c[5] - b.c[1]) - Math.hypot(a.c[4] - a.c[0], a.c[5] - a.c[1]))[0], p = L.point(l, .5);
       return { x: g.width / 2 - p[0] * 900, y: g.height / 2 - p[1] * 900, k: 900, width: g.width, height: g.height }; }""")
@@ -3858,6 +3883,8 @@ def fbo_identity(browser):
 # design 13 as such, but over 10% of light: reported for a look); at ratio 2 and the phone mean 1.2-3.6 -> 10.4 and .58.
 LIMITS.update({'Live': {'light': .01, 'mean': 1.4}, 'Small live': {'light': .58, 'mean': 10.4}})
 LIVE_KIND = ('canvas.tau-live-canvas', ['live'])
+# One open star on every mapped roadmap with layers (the z-order control's test universe of stars).
+LIVE_MANY = """() => TauExplorer.getUniverse().constellations.filter(c => !c.unmapped && (c.starIds || []).length).map((c, i) => ({ key: (93000 + i) + '@' + c.id, roadmapId: c.id, number: 93000 + i, title: 'Check ' + i, url: 'https://example.invalid/m' + i, user: 'checker', state: 'open', fresh: false }))"""
 LIVE_STATE = "() => TauExplorer.graph.debugState().live.map(s => [s.key, s.state, +s.opacity.toFixed(3), +s.scale.toFixed(3), +s.group.toFixed(3)])"
 LIVE_CONTROLS = [('halo x1.1', {'halo': 1.1}), ('open stars\' phase ignored', {'noPhase': True}), ('nova peak scale 2.0', {'novaPeak': 2.0}), ('core colour #ffffff', {'coreColour': '#ffffff'}),
                  ('linear easing', {'linear': True}), ('a merged star drawn as closed', {'mergedAsClosed': True}), ('the group fade on the halo only', {'groupHaloOnly': True})]
@@ -3935,8 +3962,11 @@ def live_part(browser):
         # Names over a star (z-order): a star whose halo meets a name's box; the names drawn before the stars must fail.
         gl.evaluate("() => { const g = TauExplorer.graph; g.testNames = undefined; g.render(); }")
         overlap = None
-        for zcam in (framed, overview):  # the first camera with a star under a name's box
-            live_at(svg, gl, items, [1000, 3100, 500, 2000], zcam)
+        # The first camera with a star under a name's box; with the part's four stars none was found (G3 run), so then
+        # one open star on every mapped roadmap with layers at the overview (a test universe of stars: some lie under names).
+        many = svg.evaluate(LIVE_MANY)
+        for zitems, zcam in ((items, framed), (items, overview), (many, overview)):
+            live_at(svg, gl, zitems, [1000 + 137 * i % 4000 for i in range(len(zitems))] if zitems is many else [1000, 3100, 500, 2000], zcam)
             gl.evaluate("() => { const g = TauExplorer.graph; g.testNames = undefined; g.render(); }")
             overlap = gl.evaluate("""() => { const d = TauExplorer.graph.debugState(); for (const s of d.live) for (const b of d.labelBoxes) if (s.x + s.r > b.x && s.x - s.r < b.x + b.w && s.y + s.r > b.y && s.y - s.r < b.y + b.h) return [s.key, b.id]; return null; }""")
             if overlap: break
@@ -3950,6 +3980,15 @@ def live_part(browser):
                 c = shot(gl)
                 gl.evaluate("() => { const g = TauExplorer.graph; g.testLive = null; g.render(); }")
                 record('Live control, names drawn before the stars changes the picture where they meet', float(np.abs(c - b).sum()) > 0)
+                # The order itself: round the star, GL's picture is nearer the SVG page's with the names over the stars
+                # than with the names under them (the control).
+                star = gl.evaluate("key => { const s = TauExplorer.graph.debugState().live.find(q => q.key === key); return s ? [s.x, s.y, s.r] : null; }", overlap[0])
+                if star:
+                    ratio = a.shape[1] / gl.evaluate("() => TauExplorer.graph.chartBox().width")
+                    x0, y0, x1, y1 = (int(max(0, (star[0] - star[2] - 2) * ratio)), int(max(0, (star[1] - star[2] - 2) * ratio)), int((star[0] + star[2] + 2) * ratio) + 1, int((star[1] + star[2] + 2) * ratio) + 1)
+                    near_b, near_c = float(np.abs(b[y0:y1, x0:x1] - a[y0:y1, x0:x1]).sum()), float(np.abs(c[y0:y1, x0:x1] - a[y0:y1, x0:x1]).sum())
+                    numbers['live z-order'] = {'star': overlap, 'normal vs svg': near_b, 'names first vs svg': near_c}
+                    record('Live z-order: names over the star as on the SVG page (nearer it than names first)', near_b < near_c, numbers['live z-order'])
         ctx_svg.close(); ctx_gl.close()
 
 
