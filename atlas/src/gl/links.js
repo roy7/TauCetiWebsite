@@ -43,10 +43,11 @@
 
   // The active object's links, in graph.js's order (DESIGN-V2-G3.md 1.1). k enters only through a paper link's gap. An
   // edge with an end missing from the universe is skipped (graph.js would throw; the data never has one). test (checks
-  // only, graph.testLinks): { bend } a factor on every bend, { gap } a paper link's gap in px (11).
+  // only, graph.testLinks): { bend } a factor on every bend, { gap } a paper link's gap in px (11), { none } no links at
+  // all (the parts of steps G1-G2c, whose SVG pages draw none: NO_LINKS, or the link layer hidden).
   function list(universe, edgeIndex, activeId, k, showReferences, test) {
     const out = [], byId = universe.byId, node = activeId == null ? null : byId.get(activeId), T = test || {}, B = T.bend || 1, GAP = T.gap || 11;
-    if (!node) return out;
+    if (!node || T.none) return out;
     const at = (edges, kind) => (edgeIndex[kind].get(node.id) || []).map(i => [edges[i], i]);
     const ends = edge => { const a = byId.get(edge.source), b = byId.get(edge.target); return a && b ? [a, b] : null; };
     if (node.level === 'star') at(universe.starEdges || [], 'star').forEach(([edge, i]) => {

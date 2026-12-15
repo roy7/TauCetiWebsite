@@ -152,6 +152,10 @@
   // the square. Measured on the SVG page (phone, 1370 taps on a grid at the overview and a roadmap, G2c): the rule holds
   // for marks; names (an area's, a field's) never drew a tap, so they are not candidates here.
   const TOUCH = 20;
+  // A link's box for touch adjustment: its cut curve's grown by 7 px (its hit path's half stroke). Measured (G3, rh-b,
+  // phone at a roadmap selected with 124 links and 5 live stars, 1044 taps on the chart): taps equal to the SVG page's
+  // 1030 with marks only, 1032 with links' curve boxes, 1035 with boxes grown by 7 and the live stars in (no links: 1025).
+  const LINK_TOUCH_PAD = 7;
   // input as at(); x, y the tap in box px. Returns { hit (the element chosen, as at's), x, y (where its events land:
   // what they act on is at's answer there) } or null.
   // input.test (checks only): touchSize (another square), touchNearest (the distance alone scores: a control).
@@ -170,10 +174,16 @@
       if (score < bestScore) { bestScore = score; bestTier = tier; bestIndex = index; bestX = dx === 0 && dy === 0 ? x : Math.round((il + ir) / 2); bestY = dx === 0 && dy === 0 ? y : Math.round((it + ib) / 2); }
     };
     const circle = (tier, index, mx, my, rad) => { const cx = sx(mx), cy = sy(my); consider(tier, index, cx - rad, cy - rad, cx + rad, cy + rad, true); };
+    // G3: the open pull requests' stars (topmost of the marks; box px, nominal radius, only while visible) and the links
+    // (under the stars and papers, over the roadmaps; a link's hit path's box: the cut curve's, grown by test.touchLinkPad).
+    const live = input.live;
+    if (live && !test.touchNoLive) for (let j = live.stars.length - 1; j >= 0; j--) { const st = live.stars[j]; if (live.visible(st.key)) consider('live', j, st.x - st.r, st.y - st.r, st.x + st.r, st.y + st.r, true); }
+    const links = test.touchNoLinks ? null : input.links, pad = test.touchLinkPad === undefined ? LINK_TOUCH_PAD : test.touchLinkPad;
     const a = input.artefacts, la = input.lists.artefacts, ar = (input.coarse ? 14 : 10) * f;
     for (let j = la.length - 1; j >= 0; j--) { const i = la[j]; circle('artefact', i, a.x[i], a.y[i], ar); }
     const s = input.stars, ls = input.lists.stars;
     for (let j = ls.length - 1; j >= 0; j--) { const i = ls[j]; circle('star', i, s.x[i], s.y[i], starHitR(s.r[i], s.nearest[i], k, input.coarse) * k * f); }
+    if (links) for (let n = links.length - 1; n >= 0; n--) { const bx = links[n].box; consider('link', n, sx(bx[0]) - pad, sy(bx[1]) - pad, sx(bx[2]) + pad, sy(bx[3]) + pad, false); }
     const m = input.roadmaps, lr = input.lists.roadmaps, flags = input.flags, base = input.offsets.roadmaps;
     for (let j = lr.length - 1; j >= 0; j--) {
       const i = lr[j], resolved = !!(flags[(base + i) * 2] & RESOLVED), r = m.r[i];
@@ -182,6 +192,8 @@
     const sun = input.sun;
     if (sun && input.disk) circle('core', -1, sun.x, sun.y, sun.r * 2.1 * k * f);
     if (bestTier === null) return null;
+    if (bestTier === 'live') { const st = live.stars[bestIndex]; return { hit: { id: st.key, kind: 'live', tier: 'live', index: bestIndex, url: st.url }, x: bestX, y: bestY }; }
+    if (bestTier === 'link') { const link = links[bestIndex]; return { hit: { id: link.id, kind: 'link', tier: 'link', index: bestIndex, source: link.source, target: link.target }, x: bestX, y: bestY }; }
     const ids = bestTier === 'roadmap' ? input.ids.roadmaps : bestTier === 'star' ? input.ids.stars : bestTier === 'artefact' ? input.ids.artefacts : null;
     return { hit: { id: ids ? ids[bestIndex] : sun.id, kind: KIND[bestTier], tier: bestTier, index: bestIndex }, x: bestX, y: bestY };
   }

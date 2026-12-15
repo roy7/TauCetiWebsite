@@ -339,6 +339,10 @@ def same_but_clocks(first, again):
 def round_trip(page, scope):
     result = page.evaluate(ROUND_TRIP)
     before, after, first, again = drawn_only(result['before'], result['drawn']), drawn_only(result['after'], result['drawn']), result['first'], result['again']
+    # debugState().live (G3) holds the stars' looks at the time read, which run on between the two reads (700 ms): the
+    # stars drawn are compared by key, state and place.
+    for d in (before, after):
+        d['live'] = [[s['key'], s['state'], round(s['x'], 3), round(s['y'], 3)] for s in d.get('live') or []]
     differs = sorted(key for key in set(before) | set(after) if before.get(key) != after.get(key))
     record(scope + ': restoreState after a move gives back the captured picture (debugState)', result['moved'] and not differs,
            {'moved': result['moved'], 'differs': differs, 'before': {k: before.get(k) for k in differs}, 'after': {k: after.get(k) for k in differs}})
@@ -411,6 +415,9 @@ G3_QUERIES = """() => { const g = TauExplorer.graph, d = g.debugState(), box = g
       if (!b || Math.abs(b.left - box.left - e.box.x) > .6 || Math.abs(b.top - box.top - e.box.y) > .6) out.bad.push(['card end', e.id]); });
     out.card = { caption: d.card.caption, prefixes: d.card.ends.map(e => e.prefix) }; }
   out.live = d.live.length;
+  // For a failure's report: the stars placed (box px), the box, whether plain stars (forced colours, print) are on.
+  { const t = g.transform, f = g.boxFit ? g.boxFit() : { fit: 1, x: 0, y: 0 }; out.placed = [...g.layers.live.node().children].filter(s => s.__data__).map(s => [s.__data__.key, s.__state, Math.round(f.x + (s.__data__.x * t.k + t.x) * f.fit), Math.round(f.y + (s.__data__.y * t.k + t.y) * f.fit)]);
+    out.box = g.box; out.plain = !!(g.plainStars && g.plainStars.matches); out.items = g.liveItems.length; }
   d.live.forEach(s => { const sc = g.screenOf(s.key); if (!sc || Math.abs(sc.x - s.x) > .01 || Math.abs(sc.y - s.y) > .01) out.bad.push(['live place', s.key]); });
   const canvas = document.querySelector('canvas.tau-live-canvas'); if (d.live.length && (!canvas || canvas.style.display === 'none')) out.bad.push(['live canvas hidden']);
   return out; }"""
@@ -419,9 +426,11 @@ G3_QUERIES = """() => { const g = TauExplorer.graph, d = g.debugState(), box = g
 TEST_CLOCK = """async () => { const g = TauExplorer.graph, wait = ms => new Promise(done => setTimeout(done, ms));
   // The CSS animations (nova, appear, fade) run on the document's timeline, which testClock does not move: paused (10.3).
   const anims = g.layers.live.node().getAnimations({ subtree: true }); anims.forEach(x => x.pause());
+  // A pause takes hold at the animation's next ready (a frame later): until then its time still runs.
+  await Promise.all(anims.map(x => x.ready));
   g.testClock = performance.now(); const a = JSON.stringify(g.debugState().live); await wait(500); const b = JSON.stringify(g.debugState().live); anims.forEach(x => x.play());
   const target = g.universe.constellations.find(c => !c.unmapped), before = g.captureCamera(); g.zoomTo(target.id, true); await wait(1600);
-  const after = g.captureCamera(), busy = g.busy; g.testClock = null; return { still: a === b, stars: JSON.parse(a).length, moved: JSON.stringify(before) !== JSON.stringify(after), busy }; }"""
+  const after = g.captureCamera(), busy = g.busy; g.testClock = null; return { still: a === b, stars: JSON.parse(a).length, ...(a === b ? {} : { a: JSON.parse(a), b: JSON.parse(b) }), moved: JSON.stringify(before) !== JSON.stringify(after), busy }; }"""
 
 
 ROADMAP = """() => { const u = TauExplorer.getUniverse(), g = TauExplorer.graph, links = new Map();
@@ -499,10 +508,18 @@ with sync_playwright() as p:
     page.mouse.move(found[0]['x'] - 20, found[0]['y'] - 20)
     page.mouse.move(found[0]['x'], found[0]['y'], steps=4)
     young_stars(page, roadmap, 99900)
+    # At this zoom the roadmap's cloud is wider than the chart and its new stars may all lie off it: the camera is moved
+    # (same scale) to put the first of them at the chart's centre.
+    page.evaluate("""() => { const g = TauExplorer.graph, s = [...g.layers.live.node().children].find(e => e.__data__ && e.__data__.number === 99900);
+      if (!s) return; const t = g.transform; g.restoreCamera({ x: g.width / 2 - s.__data__.x * t.k, y: g.height / 2 - s.__data__.y * t.k, k: t.k }); }""")
+    settle(page, 600)
     q = page.evaluate(G3_QUERIES)
     record('G3 queries: debugState().live agrees with screenOf, the canvas drawn', not q['bad'] and q['live'] > 0, q)
     clock = page.evaluate(TEST_CLOCK)
     record('testClock: the stars\' looks stand still, a travel started meanwhile completes', clock['still'] and clock['stars'] > 0 and clock['moved'] and not clock['busy'], clock)
+    # The G3 checks above took over 2 s: young stars again, so that the round trip finds a new, a closed and a merged
+    # star within their animations (as before G3).
+    young_stars(page, roadmap, 99910)
     round_trip(page, 'Layer hovered')
     point_at(page, 'Layer', 'star', hover=False)
     home(page)

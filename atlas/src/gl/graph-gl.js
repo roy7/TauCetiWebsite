@@ -1120,15 +1120,17 @@
       this.showReferences = !!settings.showReferences;
       this.progressVersion = (this.progressVersion || 0) + 1;
       if (universe.disk) this.diskState = this.diskState || 'closed';
-      // Landed counts given before the universe came are placed on it now (graph.js, setUniverse: drawLanded).
-      this.landedOwners = this.landedOwnerCounts();
+      // Landed counts given before the universe came are placed on it now (graph.js, setUniverse: drawLanded). With no
+      // counts graph.js's drawLanded returns before it writes landedOwners: the last owners stay (the open pull requests'
+      // stars are placed round them; G3 picking-live found it), so here too.
+      if (this.landedCounts.size) this.landedOwners = this.landedOwnerCounts();
       this.scene = null; this.nameMemory = null; this.solveKey = null;
       // The sector rules start where this universe's guides and the disk's state put them, without a tween.
       const guides = universe.guides;
       this.ruleTween = null;
       this.ruleInner = guides ? (this.diskState === 'open' && universe.disk ? Math.max(guides.inner, universe.disk.outer) : guides.inner) : undefined;
       this.scene = TauGLScene.pack(universe, node => this.progressOf(node));
-      this.scene.landed = TauGLScene.packLanded(universe, this.landedOwners);
+      this.scene.landed = TauGLScene.packLanded(universe, this.landedCounts.size ? this.landedOwnerCounts() : new Map());
       this.marksVersion = this.progressVersion; this.visibleMarks = null;
       this.scene.markData = TauGLScene.packMarks(this.scene.marks, node => this.progressOf(node), node => this.unlockedOf(node));
       // The names' inputs (scene.js, packNames), their lines interned in the renderer's Measure, and their state (names.js).
@@ -1161,8 +1163,9 @@
     // Open pull requests on a cloud's outskirts move at the next setLive or setUniverse, as in graph.js (inventory 7.16).
     setLanded(counts) {
       this.landedCounts = counts instanceof Map ? counts : new Map(Object.entries(counts || {}));
-      this.landedOwners = this.landedOwnerCounts();
-      if (this.scene) { this.scene.landed = TauGLScene.packLanded(this.universe, this.landedOwners); if (!this.lost) this.programs.landed.upload(this.scene); }
+      // As graph.js's drawLanded: no counts, no clouds, and the owners (where stars are placed) left as they were.
+      if (this.landedCounts.size) this.landedOwners = this.landedOwnerCounts();
+      if (this.scene) { this.scene.landed = TauGLScene.packLanded(this.universe, this.landedCounts.size ? this.landedOwners : new Map()); if (!this.lost) this.programs.landed.upload(this.scene); }
       this.scheduleRender();
       return this;
     }
@@ -1196,7 +1199,7 @@
     placeLive() {
       if (!this.universe) return;
       const byId = this.universe.byId, children = this.umbrellaChildren(), now = this.now(), clocks = new Map();
-      this.liveStars = TauGLLiveStars.place(this.liveItems, this.universe, this.landedOwners, children, TauGLNameStyles.normalizeText);
+      this.liveStars = TauGLLiveStars.place(this.liveItems, this.universe, this.landedOwners || new Map(), children, TauGLNameStyles.normalizeText);
       this.liveVersion = (this.liveVersion || 0) + 1;
       this.liveItems.forEach(item => {
         let node = byId.get(item.roadmapId);

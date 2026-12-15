@@ -181,6 +181,24 @@ test('touch adjustment: ties go to the object drawn last (papers, then layers, t
   assert.equal(P.adjust(weigh, 600, 600).hit.id, 'a:1');
 });
 
+test('touch adjustment (G3): live stars (visible, nominal radius) and links (cut box grown by 7 px) are candidates', () => {
+  // A live star at 900, 200 (box px, r 5.5); a tap 3 px outside its disc picks nothing and goes to it.
+  const live = (visible = true) => ({stars: [{key: 'k1', x: 900, y: 200, r: 5.5, url: 'u'}], keys: new Set(['k1']), visible: () => visible});
+  const f = frame({live: live()});
+  assert.equal(P.at(f, 900, 208.5), null);
+  assert.equal(P.adjust(f, 900, 208.5).hit.id, 'k1');
+  assert.equal(P.adjust(frame({live: live(false)}), 900, 208.5), null, 'a faded star is no candidate');
+  assert.equal(P.adjust(frame({live: live(), test: {touchNoLive: true}}), 900, 208.5), null, 'a control: no live candidates');
+  // A link whose cut box is 600..700 x 300..302 (grown: 293..309): a tap at 308, inside the grown box, stays there.
+  const links = [{id: 'roadmap:1', source: 'c:a', target: 'c:b', box: [600, 300, 700, 302]}];
+  const a = P.adjust(frame({links}), 650, 308);
+  assert.equal(a.hit.id, 'roadmap:1'); assert.deepEqual([a.x, a.y], [650, 308]);
+  const b = P.adjust(frame({links, test: {touchLinkPad: 0}}), 650, 311);
+  assert.equal(b.hit.id, 'roadmap:1', 'pad 0: the 20 px square still meets the curve box');
+  assert.deepEqual([b.x, b.y], [650, 302], 'pad 0: its events land at the middle of the box\'s part in the square');
+  assert.equal(P.adjust(frame({links, test: {touchNoLinks: true}}), 650, 308), null, 'a control: no link candidates');
+});
+
 test('present: the removal rule reads the frame', () => {
   const f = frame(), hit = P.at(f, 100, 100);
   assert.ok(P.present(f, hit));

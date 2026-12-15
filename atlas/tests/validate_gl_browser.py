@@ -68,6 +68,8 @@ from playwright.sync_api import sync_playwright, Page
 # settle), screenshots, evaluate (page scripts, frames waited for in them), comparison (numpy) and the rest. Each moment
 # counts once, for the innermost of these it is in. Printed at the end ("timing") and kept in numbers['timing'].
 import time as _time
+# Step G3's parts (run_gl_parts.py PARTS_G3): their GL pages keep the links.
+G3_PARTS = ('linkmeasure', 'links', 'picking-links', 'card', 'stops-links', 'liveclock', 'fboidentity', 'live', 'livetiming', 'picking-live')
 PROFILE = {'stack': [], 'part': 'start', 'parts': {}, 'checks': [], 'since': {}, 'last': None}
 
 
@@ -245,8 +247,12 @@ def open_page(browser, renderer, record_errors=True, init=None, **context):
     page.evaluate('() => TauExplorer.lazy.all()')
     # GL draws names from step G2b on: the parts before it compare other layers, with the SVG's names hidden (HIDE_SVG):
     # there GL draws none either (graph-gl.js, testNames). The names' own parts set it as they need.
-    if renderer == 'gl' and PROFILE['part'] not in ('names', 'namepix', 'picking'):
+    if renderer == 'gl' and PROFILE['part'] not in ('names', 'namepix', 'picking', 'picking-links', 'picking-live'):
         page.evaluate("() => { const g = TauExplorer.graph; if (g && g.render) { g.testNames = false; g.scheduleRender(); } }")
+    # The parts of steps G1-G2c compare GL with SVG pages that draw no links (NO_LINKS, or the link layer hidden): GL
+    # draws and picks none there either (testLinks.none), as before G3. G3's own parts (PARTS_G3) have them.
+    if renderer == 'gl' and PROFILE['part'] not in G3_PARTS:
+        page.evaluate("() => { const g = TauExplorer.graph; if (g && g.render) { g.testLinks = { none: true }; g.scheduleRender(); } }")
     settle(page, 800)
     return ctx, page
 
@@ -3277,10 +3283,12 @@ def link_measure(browser):
     settle(svg, 1200)
     first = svg.evaluate("() => { const p = document.querySelector('#graph path.tau-link'); return p ? p.__data__.id : null; }")
     record('Link measure: the selected roadmap has links', first is not None)
-    # Press focus first (the page as the user has it).
-    point = svg.evaluate("id => TauExplorer.graph.linkPoints(id, [.5])[0]", first)
-    box = svg.evaluate("() => TauExplorer.graph.chartBox()")
-    svg.mouse.move(box['left'] + point[0], box['top'] + point[1])
+    # Press focus first (the page as the user has it), at a point where a link's hit path is the topmost element (a
+    # point of the first link may lie off the chart, under the open roadmap's panel).
+    point = svg.evaluate("""() => { const b = TauExplorer.graph.chartBox(); for (let y = b.top + 10; y < b.top + b.height - 10; y += 6) for (let x = b.left + 10; x < b.left + b.width - 10; x += 6) {
+      const e = document.elementFromPoint(x, y); if (e && e.classList.contains('tau-link-hit')) return [x, y]; } return null; }""")
+    record('Link measure: a link\'s hit path is topmost somewhere on the chart', point is not None)
+    svg.mouse.move(*point)
     svg.mouse.down()
     focused = svg.evaluate("() => { const a = document.activeElement; return a ? a.getAttribute('class') : null; }")
     svg.mouse.up()
@@ -3289,39 +3297,52 @@ def link_measure(browser):
     svg.mouse.move(2, 2)
     svg.evaluate("() => { TauExplorer.graph.selectedLinkId = null; TauExplorer.graph.render(); }")
     svg.add_style_tag(content=LINKS_ONLY_SVG)
-    # The arrowhead: the picture with the marker less the one without, along the tangent at the tip and across it.
+    # Only the measured link shown: the selected roadmap's links all end at its rim, where their arrowheads lie on one
+    # another (one taken away changes no pixel).
+    svg.evaluate("id => { for (const p of document.querySelectorAll('#graph path.tau-link')) p.style.visibility = p.__data__.id === id ? '' : 'hidden'; }", first)
+    # The arrowhead alone (the path's stroke made transparent, its marker kept), less the picture with the link hidden:
+    # its extent along the tangent (the most light across it, within 10 px, at each step back from the tip) and its width
+    # near the base. (With the stroke shown, the stroke hides the arrowhead's narrow tip from a with-less-without diff.)
     sizes = {}
+    PATH = "id => [...document.querySelectorAll('#graph path.tau-link')].find(e => e.__data__.id === id)"
     for k in (1, 60, 900):
         at = svg.evaluate(LINK_AT, [first, 1, k])
         camera_to(svg, at['camera']); settle(svg, 400)
-        sw = svg.evaluate("id => +[...document.querySelectorAll('#graph path.tau-link')].find(e => e.__data__.id === id).getAttribute('stroke-width')", first)
-        with_head = shot(svg)
-        svg.evaluate("id => [...document.querySelectorAll('#graph path.tau-link')].find(e => e.__data__.id === id).setAttribute('marker-end', 'none')", first)
-        settle(svg, 100)
-        without = shot(svg)
-        svg.evaluate("() => TauExplorer.graph.render()")
-        diff = np.abs(with_head - without).max(axis=2)
-        along = lit_profile(np.stack([diff] * 3, axis=2), at['centre'], at['dir'], 40)
+        sw = svg.evaluate(f"id => +({PATH})(id).getAttribute('stroke-width')", first)
+        svg.evaluate(f"id => {{ ({PATH})(id).style.stroke = 'transparent'; }}", first); settle(svg, 100)
+        head = shot(svg)
+        svg.evaluate(f"id => {{ ({PATH})(id).style.visibility = 'hidden'; }}", first); settle(svg, 100)
+        bare = shot(svg)
+        svg.evaluate(f"id => {{ const p = ({PATH})(id); p.style.visibility = ''; p.style.stroke = ''; }}", first); settle(svg, 100)
+        diff = np.stack([np.abs(head - bare).max(axis=2)] * 3, axis=2)
+        along = [max(v) for v in zip(*[lit_profile(diff, at['centre'], at['dir'], 40, across=a) for a in range(-10, 11)])]
         lit = [i - 40 for i, v in enumerate(along) if v > 8]
-        widths = [sum(1 for v in lit_profile(np.stack([diff] * 3, axis=2), [at['centre'][0] - at['dir'][0] * d, at['centre'][1] - at['dir'][1] * d], [-at['dir'][1], at['dir'][0]], 20) if v > 8) for d in (1, 2, 3)]
-        sizes[k] = {'sw': sw, 'length': (max(lit) - min(lit) + 1) if lit else 0, 'tip': max(lit) if lit else None, 'width near base': max(widths)}
+        base = (min(lit) if lit else 0) + 1
+        width = sum(1 for v in lit_profile(diff, [at['centre'][0] + at['dir'][0] * base, at['centre'][1] + at['dir'][1] * base], [-at['dir'][1], at['dir'][0]], 20) if v > 8)
+        sizes[k] = {'sw': sw, 'length': (max(lit) - min(lit) + 1) if lit else 0, 'tip': max(lit) if lit else None, 'width near base': width, 'want': [round(16 / 3 * sw, 2), round(14 / 3 * sw, 2)]}
     out['arrowhead'] = sizes
     record('Link measure: the arrowhead is 5.33 sw long on screen at scales 1, 60 and 900 (within 1.5 px; believed, 1.2)',
            all(abs(v['length'] - 16 / 3 * v['sw']) <= 1.5 for v in sizes.values()), sizes)
-    # Group opacity: under the arrowhead's middle (the stroke there too) against an arrowhead pixel off the stroke.
+    # Group opacity: a pixel on the centre line inside the arrowhead (3 px back from the tip), with the stroke shown and
+    # with it transparent: equal if the path's opacity applies to stroke and marker as one group; brighter with the
+    # stroke if each is faded alone (the stroke's .6 under the arrowhead's .6).
     at = svg.evaluate(LINK_AT, [first, 1, 60])
     camera_to(svg, at['camera']); settle(svg, 400)
-    image = shot(svg)
-    d, n, c = at['dir'], [-at['dir'][1], at['dir'][0]], at['centre']
-    on = image[int(round(c[1] - d[1] * 4)), int(round(c[0] - d[0] * 4))].tolist()
-    off = image[int(round(c[1] - d[1] * 5 + n[1] * 1.6)), int(round(c[0] - d[0] * 5 + n[0] * 1.6))].tolist()
-    out['group opacity: on the stroke, off it'] = [on, off]
+    with_stroke = shot(svg)
+    svg.evaluate(f"id => {{ ({PATH})(id).style.stroke = 'transparent'; }}", first); settle(svg, 100)
+    no_stroke = shot(svg)
+    svg.evaluate(f"id => {{ ({PATH})(id).style.stroke = ''; }}", first); settle(svg, 100)
+    d, c = at['dir'], at['centre']
+    px = int(round(c[1] - d[1] * 3)), int(round(c[0] - d[0] * 3))
+    on, off = with_stroke[px].tolist(), no_stroke[px].tolist()
+    out['group opacity: under the arrowhead with the stroke, without'] = [on, off]
     record('Link measure: the stroke under its arrowhead does not add light (the path\'s opacity is a group; believed, 1.2)', max(abs(a - b) for a, b in zip(on, off)) <= 6, [on, off])
     # Dashes: references on, a related link through the centre at scale 1, its light sampled along it.
     svg.evaluate("() => { TauExplorer.graph.setReferences(true); }"); settle(svg, 400)
     related = svg.evaluate("() => { const p = [...document.querySelectorAll('#graph path.tau-link')].find(e => e.__data__.reference); return p ? p.__data__.id : null; }")
     out['related link'] = related
     if related:
+        svg.evaluate("id => { for (const p of document.querySelectorAll('#graph path.tau-link')) p.style.visibility = p.__data__.id === id ? '' : 'hidden'; }", related)
         at = svg.evaluate(LINK_AT, [related, .5, svg.evaluate("() => TauExplorer.graph.transform.k")])
         camera_to(svg, at['camera']); settle(svg, 400)
         image = shot(svg)
@@ -3425,7 +3446,10 @@ def links_part(browser):
         states = [page.evaluate("() => TauExplorer.graph.debugState().links") for page in (svg, gl)]
         record('Links %s: debugState().links equal (looks)' % name, states[0] == states[1], states)
         label = 'Links ' + name
-        result = mark_compare(label, svg, gl, kind=LINK_KIND, own=True)
+        try:
+            result = mark_compare(label, svg, gl, kind=LINK_KIND, own=True)
+        except ValueError as error:  # no pixel of the links' own (numpy: an empty mask): recorded, the next camera goes on
+            record('Links %s: the links have pixels of their own on the SVG page' % name, False, str(error)[:200]); continue
         record(within(label), passes(result, 'Links'), result)
         da, db, _, _ = mark_shots(svg, gl, kind=LINK_KIND)
         heads = heads_light(svg, gl, da, db)
