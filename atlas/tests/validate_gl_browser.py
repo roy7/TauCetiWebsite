@@ -1389,6 +1389,22 @@ def stops(browser):
     before = gl.evaluate("() => { const g = TauExplorer.graph, n = g.stops.layer.children.length, s = g.tabStops().length, d = g.debugState().gl.stops; return [n, s, d.refreshes, document.activeElement && document.activeElement.localName]; }")
     after = gl.evaluate("() => { const g = TauExplorer.graph, s = g.tabStops().length, d = g.debugState().gl.stops; return [g.stops.layer.children.length, s, d.refreshes, document.activeElement && document.activeElement.localName]; }")
     record('Stops: the layer\'s element count equals tabStops().length at rest, and a second call changes nothing', before[0] == before[1] and before == after, [before, after])
+    # A camera set and Tab (or tabStops()) in the same task, before its frame is drawn: the stops are the new camera's
+    # (the pending frame is drawn first, flushStops), not the last frame's. From the roadmap to the overview.
+    camera_to(gl, cams['overview']); stops_rest(gl)
+    settled = gl.evaluate(TAB_STOPS)
+    flushed = []
+    for how in ('tabStops', 'Tab', 'none'):
+        camera_to(gl, cams['roadmap']); stops_rest(gl)
+        flushed.append(gl.evaluate("""([c, how]) => { const g = TauExplorer.graph; g.restoreCamera(c); const pending = g.renderScheduled, kinds = """ + STOP_KINDS + """;
+          if (how === 'Tab') document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+          const list = how === 'tabStops' ? g.tabStops() : g.stops.list();
+          return [pending, list.filter(s => kinds.includes(s.kind)).map(s => [s.id, s.kind, s.label])]; }""", [cams['overview'], how]))
+    record('Stops: a camera set and tabStops() or Tab before its frame: the new camera\'s stops (the frame drawn first)',
+           all(p and lst == settled for p, lst in flushed[:2]) and len(settled) > 0, {'settled': len(settled), 'flushed': [[p, len(lst), lst == settled] for p, lst in flushed]})
+    # Control: the layer read with no flush right after the camera set still lists the roadmap's stops.
+    record('Control Stops: the layer read before the frame, with no flush, differs', flushed[2][1] != settled, [len(flushed[2][1]), len(settled)])
+    stops_rest(gl)
     # Control: the order reversed.
     gl.evaluate("() => { const g = TauExplorer.graph; g.testStops = { reversed: true }; g.refreshStops(); }")
     same_stops('reversed order', control=True)
