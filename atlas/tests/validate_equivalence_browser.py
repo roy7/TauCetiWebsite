@@ -1696,10 +1696,11 @@ SEQUENCES = [
     ('tooltips', '/atlas/', DESKTOP, False, True, False, 8, seq_tooltips),
     ('tooltips-phone', '/atlas/', PHONE, True, True, False, 2, seq_tooltips_phone),
 ]
-# --scope g2c (DESIGN-V2-G2C.md 9.1): the sequences run, with their least step counts once the link steps are left out.
+# --scope g2c (DESIGN-V2-G2C.md 9.1): the sequences run, with their least step counts once the link steps are left out
+# (the counts of an svg,svg run, rh-b, 2026-12-15).
 # Not run: disk and disk-active-items (G4), phone (its link taps are required; G3).
-G2C_LEAST = {'overview': 10, 'names': 13, 'stars': 4, 'focus': 9, 'selected': 9, 'tauceti': 3, 'camera': 8, 'coarse-focus-selected': 13, 'same-frame': 7,
-             'hover-travel': 14, 'touch-hits': 30, 'pinch': 4, 'click-across': 12, 'focus-press': 10, 'keys': 10, 'tooltips': 8, 'tooltips-phone': 2}
+G2C_LEAST = {'overview': 12, 'names': 17, 'stars': 6, 'focus': 11, 'selected': 13, 'tauceti': 5, 'camera': 10, 'coarse-focus-selected': 13, 'same-frame': 7,
+             'hover-travel': 32, 'touch-hits': 49, 'pinch': 4, 'click-across': 36, 'focus-press': 12, 'keys': 13, 'tooltips': 11, 'tooltips-phone': 2}
 
 
 # ----- serving, running, reporting -------------------------------------------------------------------------------
