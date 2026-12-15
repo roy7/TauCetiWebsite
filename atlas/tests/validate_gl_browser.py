@@ -3965,14 +3965,23 @@ def live_timing(browser):
     roadmap = gl.evaluate(G3_ROADMAP)
     items = gl.evaluate(LIVE_ITEMS, roadmap)
     framed = gl.evaluate("id => { const g = TauExplorer.graph, t = g.transformWithHeadroom(g.footprint(id), 36, 8); return { x: t.x, y: t.y, k: t.k, width: g.width, height: g.height }; }", roadmap)
+    # Centred on the stars at the roadmap's framing scale (they lie on its cloud's outskirts, off a framing centred on
+    # the roadmap; the first run found none in view).
+    gl.evaluate("items => TauExplorer.graph.__ownSetLive(items)", items)
+    framed = gl.evaluate("c => { const g = TauExplorer.graph, s = (g.liveStars || []).filter(q => q.state === 'open'); if (!s.length) return c; const x = s.reduce((a, q) => a + q.x, 0) / s.length, y = s.reduce((a, q) => a + q.y, 0) / s.length;"
+                         " return { x: g.width / 2 - x * c.k, y: g.height / 2 - y * c.k, k: c.k, width: g.width, height: g.height }; }", framed)
     camera_to(gl, framed); settle(gl, 400)
     # Twinkling only (open stars, real clock): 15 top frames a second, no map part.
     gl.evaluate("items => TauExplorer.graph.__ownSetLive(items.filter(i => i.state === 'open' && !i.fresh))", items); settle(gl, 400)
     got = gl.evaluate(LIVE_FRAMES, 2000)
     numbers['livetiming twinkle'] = got
-    record('Livetiming: twinkling stars in view give 26-32 top frames in 2 s and no map frame', 26 <= got['topFrames'] <= 32 and got['frames'] == 0, got)
-    # A nova: top frames at the display rate until 8 s, then none for a merged-only view.
-    gl.evaluate("items => TauExplorer.graph.__ownSetLive(items.filter(i => i.state === 'merged'))", items); settle(gl, 100)
+    # 26-36: 15 a second is a timer of 1000/15 - 8 ms then the next animation frame; headless Chrome's frames follow no
+    # display (no vsync), so there the frame comes 58.7 ms after the last: 17 a second, 35 seen in 2 s (G3 run; was 26-32).
+    record('Livetiming: twinkling stars in view give 26-36 top frames in 2 s and no map frame', 26 <= got['topFrames'] <= 36 and got['frames'] == 0, got)
+    # A nova: top frames at the display rate until 8 s, then none for a merged-only view (the camera on the merged star).
+    gl.evaluate("items => TauExplorer.graph.__ownSetLive(items.filter(i => i.state === 'merged'))", items)
+    nova_at = gl.evaluate("c => { const g = TauExplorer.graph, s = (g.liveStars || [])[0]; if (s) g.restoreCamera({ x: g.width / 2 - s.x * c.k, y: g.height / 2 - s.y * c.k, k: c.k, width: g.width, height: g.height }); g.render(); return s ? [s.key, s.state, g.debugState().live.length] : null; }", framed); settle(gl, 100)
+    numbers['livetiming nova star'] = nova_at
     early = gl.evaluate(LIVE_FRAMES, 2000)
     gl.wait_for_timeout(6500)
     late = gl.evaluate(LIVE_FRAMES, 2000)
