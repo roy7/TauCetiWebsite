@@ -268,7 +268,8 @@
       this.onCancel = () => { this.pointerHit = null; clearTimeout(this.pressTimer); TauGLHover.cancel(this.hover); this.tooltip.hide(); };
       this.onTooltipHide = () => this.tooltip.hide();
       // Tab flushes a due refresh of the stops before the browser moves focus (5.2), as graph.js's tabKey settles a drag.
-      this.onTabKey = event => { this.tooltip.hide(); if (event.key === 'Tab') this.flushStops(); };
+      // Any key may open something over the resting mouse (a dialog): the remembered cover test (covered) is dropped.
+      this.onTabKey = event => { this.tooltip.hide(); this.coverMemo = null; if (event.key === 'Tab') this.flushStops(); };
       document.addEventListener('keydown', this.onTabKey, true);
       window.addEventListener('mousemove', this.onMouseMove, true);
       // What lies over the resting mouse changed (Chrome's hover update after a layout change sends boundary events): the
