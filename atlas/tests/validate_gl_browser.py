@@ -3379,7 +3379,7 @@ def link_measure(browser):
 # From the software run on v2-g3-4 (rh-b, 2026-12-15; union own-mask), at about 1.8 times the largest measured:
 # 'Links' (whole-chart cameras: overview, area, layer, paper, references, ratio 2, phone, under 160 px): mean <= 13.5,
 # light <= .007 -> mean 24, light .015; heads <= .030 -> .054. 'Near links' (the hovered or selected link, within 7 px
-# of it): mean 17.2 -> 31, light and heads as 'Links'. 'Deep links' (scale 900: the long link, the reference deep; the crossing within 7 px): mean
+# of it): mean 17.2 -> 31, light and heads as 'Links'. 'Deep links' (scale 900: the long link; the crossing within 7 px): mean
 # <= 29.4, light <= .060, heads <= .083 -> 53, .11, .15. (Were .12 / 30 and heads .15, provisional.)
 LIMITS.update({'Links': {'light': .015, 'mean': 24.}, 'Links heads': {'light': .054}, 'Near links': {'light': .015, 'mean': 31.}, 'Near links heads': {'light': .054}, 'Deep links': {'light': .11, 'mean': 53.}, 'Deep links heads': {'light': .15}})
 HIDE_SVG_G3 = HIDE_SVG_G2A.replace('.tau-layer-link, ', '') + '\n#graph svg.tau-above .tau-link-card { display: none !important; }'
@@ -3488,7 +3488,7 @@ def links_part(browser):
         except ValueError as error:  # no pixel of the links' own (numpy: an empty mask): recorded, the next camera goes on
             record('Links %s: the links have pixels of their own on the SVG page' % name, False, str(error)[:200]); continue
         print('VALUES', label, json.dumps(result), flush=True)
-        lim = 'Deep links' if name in ('long link', 'reference deep', 'crossing') else 'Near links' if name in ('roadmap selected', 'roadmap hovered link') else 'Links'
+        lim = 'Deep links' if name in ('long link', 'crossing') else 'Near links' if name in ('roadmap selected', 'roadmap hovered link') else 'Links'
         record('Screenshot %s within the %s thresholds (%s)' % (label, lim, ', '.join('%s <= %s' % item for item in limits(lim).items())), passes(result, lim), result)
         da, db, _, _ = mark_shots(svg, gl, kind=LINK_KIND)
         heads = heads_light(svg, gl, da, db)
