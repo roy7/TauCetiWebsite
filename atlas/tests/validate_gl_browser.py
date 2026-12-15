@@ -4031,10 +4031,13 @@ def live_timing(browser):
     # display (no vsync), so there the frame comes 58.7 ms after the last: 17 a second, 35 seen in 2 s (G3 run; was 26-32).
     record('Livetiming: twinkling stars in view give 26-36 top frames in 2 s and no map frame', 26 <= got['topFrames'] <= 36 and got['frames'] == 0, got)
     # A nova: top frames at the display rate until 8 s, then none for a merged-only view (the camera on the merged star).
-    # A merged pull request never seen before (a new key): a nova plays once per key, from when it is first seen; the
-    # fixture's merged one was seen at the part's start, over 8 s before this step (its nova over: nothing drawn, on
-    # the SVG page too: diag16, G3 run 3).
-    gl.evaluate("items => TauExplorer.graph.__ownSetLive(items.filter(i => i.state === 'merged').map(i => ({ ...i, number: i.number + 10, key: (i.number + 10) + '@' + i.roadmapId })))", items)
+    # A nova plays when a pull request seen open turns merged (its state's change starts it, on both pages); one first
+    # seen merged shows none (the fixture's merged item was first set at the part's start, and a new key first seen
+    # merged is past its flare: nothing drawn on the SVG page either; diag16/diag19, G3 run 3). So: a new key, open, then
+    # merged.
+    gl.evaluate("items => { const i = items.find(x => x.state === 'merged'), n = i.number + 10, it = { ...i, number: n, key: n + '@' + i.roadmapId, state: 'open', fresh: false }; TauExplorer.graph.__ownSetLive([it]); window.__novaItem = it; }", items)
+    settle(gl, 300)
+    gl.evaluate("() => TauExplorer.graph.__ownSetLive([{ ...window.__novaItem, state: 'merged' }])")
     nova_at = gl.evaluate("c => { const g = TauExplorer.graph, s = (g.liveStars || [])[0]; if (s) g.restoreCamera({ x: g.width / 2 - s.x * c.k, y: g.height / 2 - s.y * c.k, k: c.k, width: g.width, height: g.height }); g.render(); return s ? [s.key, s.state, g.debugState().live.length] : null; }", framed); settle(gl, 100)
     numbers['livetiming nova star'] = nova_at
     early = gl.evaluate(LIVE_FRAMES, 2000)
@@ -4066,7 +4069,7 @@ def live_timing(browser):
     gl.evaluate("([items, ages]) => { const g = TauExplorer.graph, stars = {}; items.forEach((it, i) => { const state = it.state === 'merged' ? 'merged' : it.state === 'closed' ? 'closed' : it.fresh ? 'new' : 'open'; stars[it.key] = { state, age: ages[i], born: ages[i] }; }); const st = g.captureState(); st.live = items; st.stars = stars; g.restoreState(st); }", [items, [1000, 1500, 960, 2000]])
     exported = gl.evaluate("""() => { const g = TauExplorer.graph; g.testClock = performance.now(); const live = g.debugState().live, text = g.exportSVG(); g.testClock = null;
       const doc = new DOMParser().parseFromString(text, 'image/svg+xml'), out = [];
-      doc.querySelectorAll('g.tau-live').forEach(el => { const c = el.querySelector('circle.tau-live-halo'), m = /opacity:\\s*([\\d.e-]+)/.exec(c.getAttribute('style') || ''); out.push(m ? +m[1] : null); });
+      doc.querySelectorAll('g.tau-live').forEach(el => { const c = el.querySelector('circle.tau-live-halo'), m = /(?:^|;)\\s*opacity:\\s*([\\d.e-]+)/.exec(c.getAttribute('style') || ''); out.push(m ? +m[1] : null); });
       return { live: live.map(s => [s.key, s.opacity]), exported: out }; }""")
     numbers['livetiming export'] = exported
     ops = sorted(o for _, o in exported['live'])
@@ -4076,7 +4079,7 @@ def live_timing(browser):
     # Reduced motion: no frame in 2 s.
     (ctx_svg, svg), (ctx_gl, gl) = live_pages(browser, {'width': 1440, 'height': 900}, 1, 'reduce')
     ctx_svg.close()
-    camera_to(gl, framed); gl.evaluate("items => TauExplorer.graph.__ownSetLive(items)", items); settle(gl, 400)
+    camera_to(gl, framed); gl.evaluate("items => { const g = TauExplorer.graph; if (!g.__ownSetLive) { g.__ownSetLive = g.setLive; g.setLive = function (list) { return window.__liveHeld ? this : this.__ownSetLive(list); }; } window.__liveHeld = true; g.__ownSetLive(items); }", items); settle(gl, 400)
     got = gl.evaluate(LIVE_FRAMES, 2000)
     record('Livetiming: reduced motion, no frame in 2 s', got['topFrames'] == 0 and got['frames'] == 0, got)
     # Context loss: lost and restored (map, stars and names back, M remade); then lost for over 2 s: the SVG renderer.
