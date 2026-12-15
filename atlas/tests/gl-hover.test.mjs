@@ -242,3 +242,14 @@ test('a frame after a press, over the same owner, takes the new pick and keeps t
   H.release(m, again, true);
   assert.deepEqual(H.click(m, again, false), {select: 'r1'});
 });
+
+test('out: the last place kept when the mouse goes onto something over the chart, dropped when it leaves the box; a press clears the last release; a peek alone is a change', () => {
+  const m = H.create(), g = {hoveredId: null, hoveredLinkId: null, diskState: 'closed', isCoarse: false, pointerAtTravel: null, dragging: false};
+  H.move(m, g, null, 40, 50, always);
+  H.out(m, g, false); assert.deepEqual([...m.lastMouse], [40, 50], 'onto a control over the chart: kept');
+  H.out(m, g, true); assert.equal(m.lastMouse, null, 'out of the box: dropped');
+  H.press(m, R1); H.release(m, R2, true); H.press(m, R1);
+  assert.equal(m.up, undefined, 'a new press clears the last release');
+  const w = H.move(H.create(), g, C, 10, 10, always);
+  assert.equal(w.hoveredId, null); assert.equal(w.disk, 'peek'); assert.equal(w.changed, true, 'the disk asked to peek is a change');
+});

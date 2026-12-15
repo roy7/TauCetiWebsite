@@ -62,3 +62,15 @@ test('the tooltip: after a press, a frame\'s new owner starts no timer; the next
   mock.timers.tick(500); assert.equal(t.state().shown, true); assert.equal(t.state().text, 'S2');
   t.destroy(); mock.timers.reset();
 });
+
+test('the tooltip: the same owner with no title hides it; hide stops a pending one; destroy removes its style', () => {
+  made.length = 0;
+  const T = load(), t = T.create();
+  t.update('star|s1', 'S1', true, 100, 100, false); mock.timers.tick(500); assert.equal(t.state().shown, true);
+  t.update('star|s1', null, false); assert.equal(t.state().shown, false, 'its title gone');
+  t.update('star|s2', 'S2', true, 101, 100, false); assert.equal(t.state().pending, true);
+  t.hide(); mock.timers.tick(1000); assert.equal(t.state().shown, false, 'hidden before it showed: no late show');
+  t.destroy();
+  assert.ok(made.length >= 2 && made.every(n => n.removed), 'the style and the element are removed');
+  mock.timers.reset();
+});
