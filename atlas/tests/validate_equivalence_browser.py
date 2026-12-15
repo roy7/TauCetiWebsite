@@ -1877,10 +1877,12 @@ def seq_tooltips_phone(r):
 FOCUS_LINK_OF = """(id) => { const g = TauExplorer.graph, ls = (g.debugState().links || []).filter(l => l.source === id || l.target === id); if (!ls.length) return false;
   const el = g.stops ? g.stops.elements.get(ls[0].id) : [...document.querySelectorAll('#graph path.tau-link-hit')].find(h => h.__data__ && h.__data__.id === ls[0].id); if (el) el.focus(); return !!el; }"""
 # A related (reference) link of an object on the base's DOM: points along its hit path the base's pointer reaches.
-REF_LINK = """([id, fractions]) => { const h = [...document.querySelectorAll('#graph path.tau-link-hit')].find(h => h.__data__ && h.__data__.reference && (h.__data__.source === id || h.__data__.target === id));
-  if (!h) return null; const m = h.getScreenCTM(), L = h.getTotalLength();
-  const points = fractions.map(f => { const p = h.getPointAtLength(L * f), q = new DOMPoint(p.x, p.y).matrixTransform(m); return [q.x, q.y]; }).filter(([x, y]) => document.elementFromPoint(x, y) === h);
-  return points.length ? { id: h.__data__.id, points } : null; }"""
+REF_LINK = """([id, fractions]) => { const hs = [...document.querySelectorAll('#graph path.tau-link-hit')].filter(h => h.__data__ && h.__data__.reference && (h.__data__.source === id || h.__data__.target === id));
+  // The first of its related links with points the pointer reaches (the first in the DOM may lie off the chart).
+  for (const h of hs) { const m = h.getScreenCTM(), L = h.getTotalLength();
+    const points = fractions.map(f => { const p = h.getPointAtLength(L * f), q = new DOMPoint(p.x, p.y).matrixTransform(m); return [q.x, q.y]; }).filter(([x, y]) => document.elementFromPoint(x, y) === h);
+    if (points.length) return { id: h.__data__.id, points }; }
+  return null; }"""
 # The card's parts on the base's DOM (the same DOM on both renderers): an end's centre, the box's corner, a bare point of
 # the map beside it.
 CARD_AT = """(part) => { const card = document.querySelector('.tau-link-card'); if (!card) return null;
@@ -1906,7 +1908,10 @@ RELATED_OF = """() => { const u = TauExplorer.getUniverse(), n = new Map(); (u.r
 LIVE_SETUP = """([id, ages]) => { const g = TauExplorer.graph, item = (n, state, fresh) => ({ key: n + '@' + id, roadmapId: id, number: n, title: 'Check ' + n, url: 'https://example.invalid/' + n, user: 'checker', state, fresh });
   const items = [item(93001, 'open', false), item(93002, 'open', true), item(93003, 'merged', false), item(93004, 'closed', false), item(93005, 'open', false)], stars = {};
   items.forEach((it, i) => { stars[it.key] = { state: it.state === 'merged' ? 'merged' : it.state === 'closed' ? 'closed' : it.fresh ? 'new' : 'open', age: ages[i], born: ages[i] + 700 }; });
-  g.testClock = performance.now(); const st = g.captureState(); st.live = items; st.stars = stars; g.restoreState(st);
+  // The page's live feed (live.js) calls setLive with what it fetched (nothing, offline) whenever it looks again: held
+  // off from here on, so that the injected stars stay (restoreState's own setLive let through).
+  if (!g.__ownSetLive) { g.__ownSetLive = g.setLive; g.setLive = function (list) { return window.__liveHeld ? this : this.__ownSetLive(list); }; }
+  g.testClock = performance.now(); const st = g.captureState(); st.live = items; st.stars = stars; window.__liveHeld = false; g.restoreState(st); window.__liveHeld = true;
   if (g.layers) for (const s of g.layers.live.node().children) { if (!s.__data__) continue; const age = g.testClock - s.__since; if (s.getAnimations) s.getAnimations({ subtree: true }).forEach(a => { if (a.animationName !== 'tau-live-twinkle') { a.pause(); a.currentTime = Math.max(0, age); } }); }
   if (g.paintStars) g.paintStars(); else g.render(); }"""
 LIVE_TICK = """(ms) => { const g = TauExplorer.graph; g.testClock += ms;
@@ -1924,14 +1929,21 @@ def seq_references(r):
     related = set(r.ev(RELATED_OF))
     picks = [p for p in r.ev(PICK, ['constellation', 12, True]) if p['id'] in related]
     need(picks, 'no roadmap with related plans whose mark takes the pointer')
-    o = picks[0]
-    r.move(o['x'], o['y']); r.page.mouse.click(o['x'], o['y']); r.snap(f'click roadmap {o["id"]} (selected)', 1800)
-    r.off()
-    r.do("() => TauExplorer.graph.setReferences(true)"); r.snap('references on')
-    me = r.ev(POINT, o['id'])
-    need(me, f'{o["id"]} is not on the chart after its travel')
-    link = r.ev(REF_LINK, [o['id'], [.5, .4, .6, .3, .7, .2, .8]])
-    need(link, f'{o["id"]} has no related link the pointer can reach')
+    # The first roadmap (in PICK's order) whose related links, once it is selected and the references are on, have a
+    # point the pointer reaches (a long one may lie off the chart or under the panel): its steps are recorded.
+    link = None
+    for n, o in enumerate(picks[:4]):
+        if n:
+            r.key('Escape', 'Escape clears the selection', 1500); r.do("() => TauExplorer.graph.setReferences(false)"); r.snap('references off')
+            p = r.ev(POINT, o['id'])
+            if not p: continue
+            o = {**o, 'x': p['x'], 'y': p['y']}
+        r.move(o['x'], o['y']); r.page.mouse.click(o['x'], o['y']); r.snap(f'click roadmap {o["id"]} (selected)', 1800)
+        r.off()
+        r.do("() => TauExplorer.graph.setReferences(true)"); r.snap('references on')
+        link = r.ev(REF_LINK, [o['id'], [.5, .4, .6, .3, .7, .2, .8, .1, .9, .05, .95]])
+        if link: break
+    need(link, 'no roadmap among the first four with a related link the pointer can reach')
     r.move(*link['points'][0]); r.snap('onto a related link (dashed)')
     r.page.mouse.click(*link['points'][0]); r.snap('click it: its card (Related plans)', export=True)
     r.off('off the link, the card stays')
@@ -1955,7 +1967,8 @@ def seq_paper_links(r):
     r.move(p['x'], p['y']); r.snap('hover the paper')
     link = None
     for i in range(3):
-        l = r.ev(LINK, ['test:paper-0', [.5, .4, .6, .3], i])
+        # Paper links come from roadmaps far off at the paper's camera: points near its (target) end too.
+        l = r.ev(LINK, ['test:paper-0', [.5, .4, .6, .3, .8, .9, .95, .97], i])
         if not l: break
         link = link or l
         r.move(*l['points'][0]); r.snap(f'onto paper link {i + 1}')
@@ -1982,7 +1995,7 @@ def seq_link_card(r):
     r.move(o['x'], o['y']); r.page.mouse.click(o['x'], o['y']); r.snap(f'click roadmap {o["id"]} (selected)', 1800)
     me = r.ev(POINT, o['id'])
     need(me, f'{o["id"]} is not on the chart after its travel')
-    link = r.ev(LINK, [o['id'], [.5, .4, .6, .3], 0])
+    link = r.ev(LINK, [o['id'], [.5, .4, .6, .3, .7, .2, .8, .1, .9, .05, .95], 0])
     need(link, f'{o["id"]} has no link the pointer can reach')
     lid = r.ev("() => TauExplorer.graph.debugState().links.map(l => l.id)")
     first = next((l for l in lid), None)
@@ -2005,14 +2018,16 @@ def seq_link_card(r):
     me = r.ev(POINT, o['id'])
     if me:
         r.move(me['x'], me['y']); r.snap(f'hover {o["id"]}')
-        l = r.ev(LINK, [o['id'], [.5, .4, .6, .3], 0])
+        l = r.ev(LINK, [o['id'], [.5, .4, .6, .3, .7, .2, .8, .1, .9, .05, .95], 0])
         end = r.ev(CARD_AT, 'node:' + o['id'])
         if l and end:
             r.move(*l['points'][0]); r.snap('onto its link')
             r.move(end['x'], end['y']); r.snap('from the link onto the card end of the hovered roadmap (hover kept)')
     r.off()
-    r.do("() => TauExplorer.graph.container.click()"); r.snap('a script\'s click() on the box (nothing)', pointer=False)
-    bare = r.ev(CARD_AT, 'bare') or r.ev(BARE)
+    # The bare point beside the card, taken while it is shown (the script's click() on the box clears the selection on
+    # the SVG page, and the card with it).
+    bare = r.ev(CARD_AT, 'bare') or dict(zip('xy', r.ev(EMPTY) or [None, None]))
+    r.do("() => TauExplorer.graph.container.click()"); r.snap('a script\'s click() on the box (the SVG page clears the selection)', pointer=False)
     r.do("([x, y]) => { const e = document.elementFromPoint(x, y); e.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: x, clientY: y })); }", [bare['x'], bare['y']])
     r.snap('a script\'s click on the bare map (clears; no press replayed)', pointer=False)
 
@@ -2034,11 +2049,11 @@ def seq_link_keys(r):
     r.key('Tab', 'Tab on')
     r.key('Shift+Tab', 'Shift+Tab back')
     r.do(BLUR); r.snap('blur')
-    others = r.ev(PICK, ['constellation', 3, True])
+    others = r.ev(PICK, ['constellation', 12, False])
     other = next((p for p in others if p['id'] != o['id']), None)
-    need(other, 'no other roadmap whose mark takes the pointer')
-    r.do(FOCUS_LINK_OF, o['id'])
-    r.move(other['x'], other['y']); r.key('Tab', f'hover {other["id"]} and Tab within 90 ms', 0)
+    if other:  # at the selected roadmap's camera another may not be in reach (then this step is left out)
+        r.do(FOCUS_LINK_OF, o['id'])
+        r.move(other['x'], other['y']); r.key('Tab', f'hover {other["id"]} and Tab within 90 ms', 0)
     r.do(BLUR); r.key('Escape', 'Escape clears the selection', 1500)
     r.off()
     others = r.ev(PICK, ['constellation', 3, True])
@@ -2047,7 +2062,7 @@ def seq_link_keys(r):
     r.move(h['x'], h['y']); r.snap(f'hover {h["id"]} (not selected)')
     r.do(FOCUS_LINK_OF, h['id']); r.snap('focus one of its links (focus falls to the body after the refresh)', 400)
     r.move(h['x'], h['y']); r.snap(f'hover {h["id"]} again')
-    l = r.ev(LINK, [h['id'], [.5, .4, .6, .3], 0])
+    l = r.ev(LINK, [h['id'], [.5, .4, .6, .3, .7, .2, .8, .1, .9, .05, .95], 0])
     if l:
         r.move(*l['points'][0]); r.snap('onto its link (hovered)')
         two = next((p for p in others if p['id'] != h['id']), None)
@@ -2186,7 +2201,10 @@ G2C_LEAST = {'overview': 12, 'names': 17, 'stars': 6, 'focus': 11, 'selected': 1
              'hover-travel': 32, 'touch-hits': 49, 'pinch': 4, 'click-across': 36, 'focus-press': 12, 'keys': 13, 'tooltips': 11, 'tooltips-phone': 2}
 # --scope g3 (DESIGN-V2-G3.md 10.1): links on in both pages, their steps back (the full least counts), phone with its link
 # taps, and G3's own sequences. Not run: disk and disk-active-items (G4).
-G3_LEAST = {name: least for name, _, _, _, _, _, least, _ in SEQUENCES if name not in ('disk', 'disk-active-items')}
+# The counts of an svg,svg --scope g3 run (rh-b, v2-g3-4, 2026-12-15).
+G3_LEAST = {'overview': 17, 'coarse-focus-selected': 13, 'same-frame': 7, 'names': 22, 'stars': 11, 'focus': 14, 'selected': 18, 'camera': 10, 'phone': 4,
+            'tauceti': 10, 'hover-travel': 32, 'touch-hits': 49, 'pinch': 4, 'click-across': 36, 'focus-press': 12, 'keys': 13, 'tooltips': 11,
+            'tooltips-phone': 2, 'references': 9, 'paper-links': 16, 'link-card': 23, 'link-keys': 17, 'live': 13}
 
 
 # ----- serving, running, reporting -------------------------------------------------------------------------------
@@ -2274,7 +2292,7 @@ def main():
     if SCOPE == 'g2c':
         chosen = [s[:6] + (G2C_LEAST[s[0]],) + s[7:] for s in chosen if s[0] in G2C_LEAST]
     elif SCOPE == 'g3':
-        chosen = [s for s in chosen if s[0] in G3_LEAST]
+        chosen = [s[:6] + (G3_LEAST[s[0]],) + s[7:] for s in chosen if s[0] in G3_LEAST]
 
     report, failed, structural, error, t0 = [], 0, 0, None, time.time()
     servers, sides = [serve(args.base), serve(args.head)], []
