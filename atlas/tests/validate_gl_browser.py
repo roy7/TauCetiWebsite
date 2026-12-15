@@ -3950,7 +3950,16 @@ def live_part(browser):
                 states = [svg.evaluate(LIVE_STATE), gl.evaluate(LIVE_STATE)]
                 close = len(states[0]) == len(states[1]) and all(a[:2] == b[:2] and all(abs(x - y) <= .01 for x, y in zip(a[2:], b[2:])) for a, b in zip(states[0], states[1]))
                 record(name + ': debugState().live equal (looks within .01)', close and len(states[0]) > 0, states)
-                result = mark_compare(name, svg, gl, kind=LIVE_KIND, own=True)
+                # At the overview the stars are a few px and their own pixels few (550-700): there the SVG software page
+                # was seen to change ~750 pixels all over the chart between its with- and without-stars pictures (its
+                # map, not its stars: G3 run 3, diff picture), which counted as the stars' own and failed the check by
+                # chance. So there only the stars' neighbourhoods are compared: points 5 px apart over each drawn star's
+                # disc (radius r times its scale, + 2 px; each point counts 7 px round it).
+                focus = None
+                if cname == 'overview':
+                    focus = gl.evaluate("""() => { const out = []; TauExplorer.graph.debugState().live.forEach(s => { const R = s.r * s.scale + 2;
+                      for (let dy = -R; dy <= R; dy += 5) for (let dx = -R; dx <= R; dx += 5) if (dx * dx + dy * dy <= R * R) out.push([s.x + dx, s.y + dy]); }); return out; }""")
+                result = mark_compare(name, svg, gl, kind=LIVE_KIND, own=True, focus=focus)
                 print('VALUES', name, json.dumps(result), flush=True)
                 kind = 'Small live' if cname == 'overview' else 'Live'
                 record('Screenshot %s within the %s thresholds (%s)' % (name, kind, ', '.join('%s <= %s' % item for item in limits(kind).items())), passes(result, kind), result)
@@ -4038,7 +4047,7 @@ def live_timing(browser):
     gl.evaluate("items => { const i = items.find(x => x.state === 'merged'), n = i.number + 10, it = { ...i, number: n, key: n + '@' + i.roadmapId, state: 'open', fresh: false }; TauExplorer.graph.__ownSetLive([it]); window.__novaItem = it; }", items)
     settle(gl, 300)
     gl.evaluate("() => TauExplorer.graph.__ownSetLive([{ ...window.__novaItem, state: 'merged' }])")
-    nova_at = gl.evaluate("c => { const g = TauExplorer.graph, s = (g.liveStars || [])[0]; if (s) g.restoreCamera({ x: g.width / 2 - s.x * c.k, y: g.height / 2 - s.y * c.k, k: c.k, width: g.width, height: g.height }); g.render(); return s ? [s.key, s.state, g.debugState().live.length] : null; }", framed); settle(gl, 100)
+    nova_at = gl.evaluate("c => { const g = TauExplorer.graph, s = (g.liveStars || [])[0]; if (s) g.restoreCamera({ x: g.width / 2 - s.x * c.k, y: g.height / 2 - s.y * c.k, k: c.k, width: g.width, height: g.height }); g.render(); const c = s && g.liveClocks.get(s.key); return s ? [s.key, s.state, g.debugState().live.length, c && g.now() - c.since, g.testClock, c && TauGLLiveStars.look(s, c, g.now(), false, {})] : null; }", framed); settle(gl, 100)
     numbers['livetiming nova star'] = nova_at
     early = gl.evaluate(LIVE_FRAMES, 2000)
     gl.wait_for_timeout(6500)
