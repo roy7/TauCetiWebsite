@@ -98,6 +98,25 @@ test('controls change answers: radius, firstWins, order', () => {
   assert.equal(P.at(frame({test: {order: ['roadmap', 'star']}}), 380, 400).id, 'c:b');
 });
 
+test('touch adjustment (Blink\'s): a tap that picks nothing goes to the best-scoring object within 10 px', () => {
+  // A lone paper at 700, 700 (coarse: its hit 14 px, its box 28 px wide).
+  const f = frame({coarse: true, artefacts: {x: [400, 700], y: [470, 700]}});
+  assert.equal(P.at(f, 714.75, 700), null, '.75 px outside the paper\'s hit');
+  const a = P.adjust(f, 714.75, 700);
+  assert.equal(a.hit.id, 'a:2');
+  assert.deepEqual([a.x, a.y], [709, 700], 'its events land at the middle of the box\'s part in the 20 px square');
+  assert.equal(P.adjust(f, 714 + 9.5, 700).hit.id, 'a:2', '9.5 px from its box');
+  assert.equal(P.adjust(f, 714 + 10.5, 700), null, '10.5 px from its box: the square misses it');
+  assert.equal(P.adjust(frame({coarse: true, artefacts: {x: [400, 700], y: [470, 700]}, test: {touchSize: 18}}), 714 + 9.5, 700), null, 'a control: an 18 px square');
+  assert.deepEqual([P.adjust(f, 705, 700).x, P.adjust(f, 705, 700).y], [705, 700], 'in its box: the events stay where they are');
+  // The score, not the distance alone: a resolved roadmap's box 1 px away but mostly outside the square loses to a
+  // small roadmap's box 1.7 px away, nearly all inside it.
+  const two = over => frame({roadmaps: {x: [494, 568.2], y: [494, 500], r: [5, 60], unmapped: [0, 0], spacing: [10, 400]}, ...over});
+  assert.equal(P.at(two(), 500, 500), null);
+  assert.equal(P.adjust(two(), 500, 500).hit.id, 'c:a');
+  assert.equal(P.adjust(two({test: {touchNearest: true}}), 500, 500).hit.id, 'c:b', 'a control: the distance alone picks the nearer box');
+});
+
 test('present: the removal rule reads the frame', () => {
   const f = frame(), hit = P.at(f, 100, 100);
   assert.ok(P.present(f, hit));

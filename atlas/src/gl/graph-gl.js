@@ -224,10 +224,10 @@
       this.onMouseMove = event => {
         if (this.destroyed) return;
         const m = this.hover;
-        m.lastMouse = [event.clientX, event.clientY]; m.hitAt = this.exactOf(event);
-        if (event.target === canvas) {
-          const started = performance.now();
-          this.applyHover(TauGLHover.move(m, this.hoverView(), this.pickClient(m.hitAt[0], m.hitAt[1]), event.clientX, event.clientY, this.presentNow));
+        const started = performance.now(), tap = event.target === canvas ? this.eventPick(event) : null;
+        m.lastMouse = [event.clientX, event.clientY]; m.hitAt = tap ? tap.at : this.exactOf(event);
+        if (tap) {
+          this.applyHover(TauGLHover.move(m, this.hoverView(), tap.hit, event.clientX, event.clientY, this.presentNow));
           this.moveMs = performance.now() - started;
           this.tooltipUpdate(true, event.clientX, event.clientY);
         } else if (m.under) { this.applyHover(TauGLHover.out(m, this.hoverView(), false)); this.tooltip.out(); }
@@ -239,7 +239,7 @@
         if (this.destroyed || event.button) return;
         clearTimeout(this.pressTimer);
         this.tooltip.press();
-        const pick = this.pickClient(...this.exactOf(event));
+        const pick = this.eventPick(event).hit;
         TauGLHover.press(this.hover, pick);
         // A press focuses what it lands on if that has a stop (1.4.6, 5.4); elsewhere the browser's default focuses the body.
         const id = TauGLHover.pressFocus(pick);
@@ -253,7 +253,7 @@
       // comes to the canvas). A release that no click uses is cleared at the next task.
       this.onMouseUp = event => {
         if (this.destroyed || event.button) return;
-        TauGLHover.release(this.hover, event.target === canvas ? this.pickClient(...this.exactOf(event)) : null, event.target === canvas);
+        TauGLHover.release(this.hover, event.target === canvas ? this.eventPick(event).hit : null, event.target === canvas);
         clearTimeout(this.pressTimer);
         this.pressTimer = setTimeout(() => TauGLHover.cancel(this.hover), 0);
       };
@@ -262,7 +262,7 @@
       this.onClick = event => {
         if (this.destroyed || event.target !== canvas) return;
         clearTimeout(this.pressTimer);
-        this.clicked(TauGLHover.click(this.hover, this.pickClient(...this.exactOf(event)), Date.now() < this.suppressClicksUntil));
+        this.clicked(TauGLHover.click(this.hover, this.eventPick(event).hit, Date.now() < this.suppressClicksUntil));
       };
       this.onCancel = () => { clearTimeout(this.pressTimer); TauGLHover.cancel(this.hover); this.tooltip.hide(); };
       this.onTooltipHide = () => this.tooltip.hide();
@@ -369,6 +369,18 @@
     exactOf(event) {
       const p = this.pointerHit;
       return p && Math.abs(p[0] - event.clientX) < 1 && Math.abs(p[1] - event.clientY) < 1 ? p : [event.clientX, event.clientY];
+    }
+    // A mouse event's place and pick: { at (client px), hit }. A tap's events (from touch: sourceCapabilities.firesTouchEvents)
+    // whose place picks nothing go where Blink's touch adjustment sends them on the SVG page (pick.js, adjust): to the
+    // object it chooses, at the place it moves them to (kept as the mouse's place, hitAt, for the frames after). Mouse and
+    // pen events are picked where they are.
+    eventPick(event) {
+      const at = this.exactOf(event), hit = this.pickClient(at[0], at[1]);
+      const caps = event.sourceCapabilities, input = this.pickInput;
+      if (hit || !(caps && caps.firesTouchEvents) || !input || (this.testPick && this.testPick.noTouchAdjust)) return { at, hit };
+      const rect = this.frameRect || this.container.getBoundingClientRect(), adj = TauGLPick.adjust(input, at[0] - rect.left, at[1] - rect.top);
+      if (!adj) return { at, hit };
+      return { at: [adj.x + rect.left, adj.y + rect.top], hit: this.covered(adj.x, adj.y) ? null : adj.hit };
     }
     pickClient(clientX, clientY) {
       const rect = this.frameRect || this.container.getBoundingClientRect();
@@ -1011,13 +1023,16 @@
       if (cache && cache.x === x && cache.y === y && cache.version === this.pickVersion) return cache.hit;
       const started = performance.now();
       let hit = TauGLPick.at(input, x, y);
-      if (hit && !(this.testPick && this.testPick.cover === false)) {
-        const box = this.container.getBoundingClientRect(), top = document.elementFromPoint(box.left + x, box.top + y);
-        if (!top || !this.container.contains(top)) hit = null;
-      }
+      if (hit && this.covered(x, y)) hit = null;
       this.pickMs = performance.now() - started;
       this.pickCache = { x, y, version: this.pickVersion, hit };
       return hit;
+    }
+    // Whether something outside the box lies over its point x, y (CSS px from its corner): the page's controls, a dialog.
+    covered(x, y) {
+      if (this.testPick && this.testPick.cover === false) return false;
+      const box = this.container.getBoundingClientRect(), top = document.elementFromPoint(box.left + x, box.top + y);
+      return !top || !this.container.contains(top);
     }
     pick(x, y) { const hit = this.pickAt(x, y); return hit ? { id: hit.id, kind: hit.kind, tier: hit.tier } : null; }
     // Where an object's mark is drawn, { x, y, r } in the box's pixels (graph.js, screenOf): the sun's disc while its
