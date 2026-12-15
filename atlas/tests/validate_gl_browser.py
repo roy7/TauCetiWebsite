@@ -1210,8 +1210,9 @@ HIGHLIGHT_AT = """id => { const g = TauExplorer.graph, u = TauExplorer.getUniver
   return [f.x + (n.x * t.k + t.x) * f.fit, f.y + (n.y * t.k + t.y) * f.fit, (n.level === 'artefact' ? 11 : n.level === 'star' ? n.r * 2.2 * t.k : n.resolved ? n.r * 1.16 * t.k : Math.max(n.r * .9 * t.k, 7)) * f.fit]; }"""
 
 
-def highlight_diff(svg, gl, ident, where):
-    """Each page's hovered picture less its plain one, and the mask of the active mark's own pixels."""
+def highlight_diff(svg, gl, ident, where, band=False):
+    """Each page's hovered picture less its plain one, and the mask of the active mark's own pixels. band: only the
+    ring's band (6 px either side of it), for a resolved roadmap, whose disc (.12) inside would drown the ring."""
     pics = []
     for page in (svg, gl):
         page.evaluate(HOVER_STATE, None); settle(page, 300); plain = shot(page)
@@ -1225,12 +1226,14 @@ def highlight_diff(svg, gl, ident, where):
         x, y, r = where
         yy, xx = np.mgrid[0:da.shape[0], 0:da.shape[1]]
         mask &= (xx - x * ratio) ** 2 + (yy - y * ratio) ** 2 <= ((r + 6) * ratio) ** 2
+        if band:
+            mask &= (xx - x * ratio) ** 2 + (yy - y * ratio) ** 2 >= (max(r - 6, 0) * ratio) ** 2
     return da, db, mask
 
 
-def highlight_compare(name, svg, gl, ident, whole=False):
+def highlight_compare(name, svg, gl, ident, whole=False, band=False):
     where = None if whole else svg.evaluate(HIGHLIGHT_AT, ident)
-    da, db, mask = highlight_diff(svg, gl, ident, where)
+    da, db, mask = highlight_diff(svg, gl, ident, where, band)
     a, b = da[mask][:, None, :], db[mask][:, None, :]
     if not mask.any():
         record(name + ': the highlight changes some pixels', False, {'where': where})
@@ -1258,7 +1261,9 @@ def highlight(browser):
     # The roadmap at the overview (a beacon, its ring over the beacons before it), resolved (ring and disc .12), a layer
     # with progress, a paper.
     layer = setup['id'] and svg.evaluate("id => TauExplorer.getUniverse().byId.get(id).starIds[0]", setup['id'])
-    cases = (('Highlight roadmap at the overview', cams['overview'], setup['id'], False), ('Highlight roadmap resolved, its ring', cams['roadmap'], setup['id'], False),
+    # The resolved roadmap's ring is measured over its band only: over the whole ring's reach its disc's change (.12, a
+    # ~200 000 px area) carried the light, and a ring 1.5 times wider moved it by 8% only on the GPU (under the .1 limit).
+    cases = (('Highlight roadmap at the overview', cams['overview'], setup['id'], False), ('Highlight roadmap resolved, its ring', cams['roadmap'], setup['id'], 'band'),
              ('Highlight roadmap resolved, its disc', cams['roadmap'], setup['id'], True), ('Highlight layer', cams['roadmap'], layer, False),
              ('Highlight paper', cams['roadmap'], 'test:paper-1', False))
     controls = (('GL ring 1.5 times wider', {'width': 1.5}), ('GL ring off', {'ring': False}), ('GL active disc at .07', {'disc': .07}))
@@ -1266,7 +1271,8 @@ def highlight(browser):
         for page in (svg, gl):
             camera_to(page, camera)
         settle(svg, 500); settle(gl, 500)
-        result = highlight_compare(name, svg, gl, ident, whole)
+        band = whole == 'band'; whole = whole is True
+        result = highlight_compare(name, svg, gl, ident, whole, band)
         record(within(name), passes(result, name), result)
         for label, test in controls:
             if test.get('disc') is not None and not whole:
@@ -1274,7 +1280,7 @@ def highlight(browser):
             if test.get('width') and whole:
                 continue
             gl.evaluate("t => { const g = TauExplorer.graph; g.testHighlight = t; g.render(); }", test)
-            control = highlight_compare('Control %s, %s' % (name, label), svg, gl, ident, whole)
+            control = highlight_compare('Control %s, %s' % (name, label), svg, gl, ident, whole, band)
             gl.evaluate("() => { const g = TauExplorer.graph; g.testHighlight = null; g.render(); }")
             record('Control %s, %s fails the thresholds of its camera' % (name, label), not passes(control, name), control)
     # The sun's focus ring (5.4; declared: 2 px in GL, the SVG's stroke 1 map unit): measured only. SVG: its hit focused
@@ -1517,6 +1523,12 @@ HOVER_FRAMES = """() => { const g = TauExplorer.graph, ids = g.visibleIds().road
   g.hoveredId = null; g.render(); out.sort((a, b) => a - b); return { frames: out.length, median: out[out.length >> 1], max: out[out.length - 1] }; }"""
 
 
+# One move's cost (debugState().gl.pick): the whole move (ms), its pick (pickMs, the geometry and the page's cover test),
+# what it found, and its place in the sequence of moves.
+MOVE_COST = """() => { const g = TauExplorer.graph, p = g.debugState().gl.pick, u = g.hover && g.hover.under;
+  return { ms: p.ms, pickMs: p.pickMs, under: u ? u.tier : null, version: p.version }; }"""
+
+
 def hovercost(browser):
     ctx, gl = open_page(browser, 'gl', viewport={'width': 1440, 'height': 900}, device_scale_factor=1)
     gl.evaluate("() => TauExplorer.graph.setLanded({})")
@@ -1526,14 +1538,18 @@ def hovercost(browser):
     box = gl.evaluate("() => { const b = TauExplorer.graph.chartBox(); return [b.left, b.top, b.width, b.height]; }")
     for name in ('overview', 'area', 'roadmap'):
         camera_to(gl, cams[name]); settle(gl, 500)
-        ms = []
+        moves = []
         for i in range(50):
             gl.mouse.move(box[0] + box[2] * (.2 + .6 * (i % 10) / 9), box[1] + box[3] * (.25 + .5 * (i // 10) / 4))
-            ms.append(gl.evaluate("() => TauExplorer.graph.debugState().gl.pick.ms"))
-        ms = sorted(v for v in ms if v is not None)
+            moves.append(gl.evaluate(MOVE_COST))
+        moves = [m for m in moves if m['ms'] is not None]
+        ms = sorted(m['ms'] for m in moves)
+        steady = sorted(m['ms'] for m in moves[1:])
         frames = gl.evaluate(HOVER_FRAMES)
-        result = {'move ms median': ms[len(ms) // 2] if ms else None, 'move ms max': ms[-1] if ms else None, 'moves': len(ms), 'hover frame (script ms)': frames}
-        numbers['Hover cost at the %s (software)' % name] = result
+        result = {'move ms median': ms[len(ms) // 2] if ms else None, 'move ms max': ms[-1] if ms else None, 'moves': len(ms),
+                  'first move ms (after the camera change)': moves[0]['ms'] if moves else None, 'steady max ms (moves 2-50)': steady[-1] if steady else None,
+                  'slowest moves': sorted(moves, key=lambda m: -m['ms'])[:4], 'hover frame (script ms)': frames}
+        numbers['Hover cost at the %s (%s)' % (name, 'GPU' if gpu else 'software')] = result
         record('Hover cost: a pointer move\'s pick and hover rules at the %s take under 1 ms (median of 50)' % name, bool(ms) and ms[len(ms) // 2] < 1, result)
     ctx.close()
 
@@ -1950,8 +1966,8 @@ def names_cost(gl, setup):
     for label in ('overview', 'roadmap'):
         names_at(gl, setup['cameras'][label])
         cost = gl.evaluate(NAME_COST)
-        numbers['names: cost at the ' + label + ' (software, median of 30 small moves)'] = cost
-        record('Names: at the %s the names pass takes under 1 ms (median, software)' % label, cost['names'] < 1, cost)
+        numbers['names: cost at the %s (%s, median of 30 small moves)' % (label, 'GPU' if gpu else 'software')] = cost
+        record('Names: at the %s the names pass takes under 1 ms (median, %s)' % (label, 'GPU' if gpu else 'software'), cost['names'] < 1, cost)
 
 
 # The text atlas made again with pages of the given size (testAtlasSize, read when the programs are built).
