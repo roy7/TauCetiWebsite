@@ -3522,6 +3522,71 @@ def picking_links(browser):
     ctx_svg.close(); ctx_gl.close()
 
 
+# ----- part card (DESIGN-V2-G3.md 10.2) ----------------------------------------------------------------------------------
+CARD_STATE = "() => TauExplorer.graph.debugState().card"
+
+
+def card_crop(page, card, pad=0):
+    image = shot(page)
+    ratio = image.shape[1] / page.evaluate("() => TauExplorer.graph.chartBox().width")
+    x0, y0 = max(0, int((card['x'] - pad) * ratio)), max(0, int((card['y'] - pad) * ratio))
+    return image[y0:int((card['y'] + card['h'] + pad) * ratio), x0:int((card['x'] + card['w'] + pad) * ratio)]
+
+
+def card_compare(name, svg, gl, control=False):
+    a, b = svg.evaluate(CARD_STATE), gl.evaluate(CARD_STATE)
+    if not a or not b:
+        if not control:
+            record('Card %s: a card on both pages' % name, False, [a, b])
+        return False
+    boxes = [abs(a[k] - b[k]) for k in ('x', 'y', 'w', 'h')] + [abs(ea['box'][k] - eb['box'][k]) for ea, eb in zip(a['ends'], b['ends']) for k in ('x', 'y', 'w', 'h')]
+    same_text = a['caption'] == b['caption'] and [e['prefix'] for e in a['ends']] == [e['prefix'] for e in b['ends']] and [e['label'] for e in a['ends']] == [e['label'] for e in b['ends']]
+    ca, cb = card_crop(svg, a), card_crop(gl, a)
+    h, w = min(ca.shape[0], cb.shape[0]), min(ca.shape[1], cb.shape[1])
+    mean = float(np.abs(ca[:h, :w] - cb[:h, :w]).mean())
+    ok = max(boxes) <= .5 and same_text and mean <= 1
+    numbers['card ' + name] = {'box apart': round(max(boxes), 3), 'text equal': same_text, 'mean': round(mean, 3)}
+    if not control:
+        record('Card %s: boxes within .5 px, caption, prefixes and names equal, picture mean <= 1 level' % name, ok, [numbers['card ' + name], a, b])
+    return ok
+
+
+def card_part(browser):
+    pages = []
+    for renderer in ('svg', 'gl'):
+        ctx, page = open_page(browser, renderer, viewport={'width': 1440, 'height': 900}, device_scale_factor=1)
+        page.add_style_tag(content=HIDE_CONTROLS)
+        page.evaluate("() => TauExplorer.graph.setLanded({})")
+        home(page); page.mouse.move(1, 1)
+        pages.append((ctx, page))
+    (ctx_svg, svg), (ctx_gl, gl) = pages
+    roadmap = svg.evaluate(G3_ROADMAP)
+    for page in (svg, gl):
+        page.evaluate(PAPERS, roadmap); page.evaluate(PAPER_EDGES, roadmap)
+    cams = svg.evaluate(LINK_CAMERAS, [roadmap, None])
+    for name, camera, active, refs in (('roadmap link', cams['roadmap'], roadmap, False), ('reference link', cams['roadmap'], roadmap, True), ('paper link', cams['paper'], 'test:paper-0', False),
+                                       ('overview', cams['overview'], roadmap, False)):
+        ids = svg.evaluate(LINK_STATE, [camera, active, None, None, refs])
+        chosen = next((i for i in ids if i.startswith('related:')), None) if refs else ids[0] if ids else None
+        if not chosen:
+            record('Card %s: a link to select' % name, False, ids); continue
+        for page in (svg, gl):
+            page.evaluate(LINK_STATE, [camera, active, chosen, None, refs])
+        settle(svg, 200); settle(gl, 200)
+        card_compare(name, svg, gl)
+        if name == 'reference link':
+            gl.evaluate("() => { const g = TauExplorer.graph; g.testCard = { arrowPrefix: true }; g.render(); }")
+            record('Card control, the reference prefix → in place of ↔ fails', not card_compare('control prefix', svg, gl, True))
+        if name == 'paper link':
+            gl.evaluate("() => { const g = TauExplorer.graph; g.testCard = { noCount: true }; g.render(); }")
+            record('Card control, the caption\'s count dropped fails', not card_compare('control count', svg, gl, True))
+        if name == 'roadmap link':
+            gl.evaluate("() => { const g = TauExplorer.graph; g.testCard = { shift: 1 }; g.render(); }")
+            record('Card control, the GL card moved 1 px fails', not card_compare('control shift', svg, gl, True))
+        gl.evaluate("() => { const g = TauExplorer.graph; g.testCard = null; g.render(); }")
+    ctx_svg.close(); ctx_gl.close()
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch(headless=True, args=LAUNCH, **({'executable_path': chrome} if gpu and chrome else {}))
     probe = browser.new_page()
@@ -3530,7 +3595,7 @@ with sync_playwright() as p:
     numbers['context'] = info
     record('A WebGL2 context is available', bool(info), info)
     for part, run in (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks), ('names', names), ('namepix', namepix), ('picking', picking), ('highlight', highlight), ('stops', stops), ('hovercost', hovercost), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors),
-                      ('linkmeasure', link_measure), ('links', links_part), ('picking-links', picking_links)):
+                      ('linkmeasure', link_measure), ('links', links_part), ('picking-links', picking_links), ('card', card_part)):
         if only in (None, part):
             profile_mark(part)
             run(browser)

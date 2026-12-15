@@ -93,7 +93,9 @@
       container.appendChild(this.scale);
       // The keyboard stops (stops.js, DESIGN-V2-G2C.md 5), owned by the canvas's group.
       this.stops = TauGLStops.create(container, { focus: (id, el) => this.stopFocus(id, el), blur: id => this.stopBlur(id), key: (id, event) => this.stopKey(id, event) });
-      canvas.setAttribute('aria-owns', this.stops.layer.id);
+      // The selected link's card (card.js, DESIGN-V2-G3.md 4): DOM over the canvas, owned by its group after the stops.
+      this.card = TauGLCard.create(container, id => { this.selectedLinkId = null; const node = this.universe && this.universe.byId.get(id); this.scheduleRender(); if (node && this.options.onSelect) this.options.onSelect(node); });
+      canvas.setAttribute('aria-owns', this.stops.layer.id + ' ' + this.card.svg.id);
       this.stopsStats = { count: 0, refreshes: 0, ms: null }; this.listsVersion = 0;
 
       TauGLCamera.bindZoom(this);
@@ -354,6 +356,10 @@
           this.applyHover(TauGLHover.move(m, this.hoverView(), tap.hit, event.clientX, event.clientY, this.presentNow));
           this.moveMs = performance.now() - started;
           this.tooltipUpdate(true, event.clientX, event.clientY);
+        } else if (this.card && this.card.contains(event.target)) {
+          // Over the link card (4.3): what is under is the card (an end's node, or the card itself), not outside the chart.
+          this.applyHover(TauGLHover.move(m, this.hoverView(), TauGLCard.pickOf(event.target), event.clientX, event.clientY, this.presentNow));
+          this.tooltipUpdate(true, event.clientX, event.clientY);
         } else if (m.under) { this.applyHover(TauGLHover.out(m, this.hoverView(), false)); this.tooltip.out(); }
       };
       this.onMouseLeave = () => { this.pointerHit = null; if (!this.destroyed) { this.applyHover(TauGLHover.out(this.hover, this.hoverView(), true)); this.tooltip.out(); } };
@@ -421,6 +427,21 @@
         const at = this.pointerAtTravel;
         if (!(at && Math.abs(event.clientX - at[0]) < 1.5 && Math.abs(event.clientY - at[1]) < 1.5)) this.pointerAtTravel = null;
       };
+      // A click on the box itself (4.3): its press and release were not both on the canvas or both on the card (the card
+      // over the canvas): the selection is cleared, as the SVG's box listeners do (graph.js 370-381); a script's click on
+      // the box does nothing. Either way the canvas's kept press is let go (hover.js, boxClick).
+      this.onBoxDown = event => { this.boxPressed = event.target; this.boxReleased = null; };
+      this.onBoxUp = event => { this.boxReleased = event.target; };
+      this.onBoxCancel = () => { this.boxPressed = this.boxReleased = null; };
+      this.onBoxClick = event => {
+        const pointed = !!(this.boxPressed || this.boxReleased);
+        this.boxPressed = this.boxReleased = null;
+        if (this.destroyed || event.target !== box) return;
+        clearTimeout(this.pressTimer);
+        this.clicked(TauGLHover.boxClick(this.hover, pointed));
+      };
+      box.addEventListener('pointerdown', this.onBoxDown, true); box.addEventListener('pointerup', this.onBoxUp, true);
+      box.addEventListener('pointercancel', this.onBoxCancel, true); box.addEventListener('click', this.onBoxClick, true);
       box.addEventListener('touchstart', this.onTouchStart, { passive: true, capture: true });
       box.addEventListener('touchend', this.onTouchEnd, { passive: true, capture: true });
       box.addEventListener('touchcancel', this.onTouchEnd, { passive: true, capture: true });
@@ -453,6 +474,8 @@
         canvas.removeEventListener('click', this.onClick); canvas.removeEventListener('mousedown', this.onMouseDown);
         document.removeEventListener('keydown', this.onTabKey, true);
         window.removeEventListener('mousemove', this.onMouseMove, true); window.removeEventListener('mouseover', this.onMouseOver, true); window.removeEventListener('mouseup', this.onMouseUp, true); window.removeEventListener('blur', this.onCancel);
+        box.removeEventListener('pointerdown', this.onBoxDown, true); box.removeEventListener('pointerup', this.onBoxUp, true);
+        box.removeEventListener('pointercancel', this.onBoxCancel, true); box.removeEventListener('click', this.onBoxClick, true);
         box.removeEventListener('mouseleave', this.onMouseLeave); box.removeEventListener('pointercancel', this.onCancel); box.removeEventListener('wheel', this.onTooltipHide);
         box.removeEventListener('touchstart', this.onTouchStart, { capture: true }); box.removeEventListener('touchend', this.onTouchEnd, { capture: true });
         box.removeEventListener('touchcancel', this.onTouchEnd, { capture: true }); box.removeEventListener('pointermove', this.onPointerMove);
@@ -539,7 +562,7 @@
       if (!at || !rect || !input) return;
       const x = at[0] - rect.left, y = at[1] - rect.top, [bw, bh] = this.box && this.box[0] > 0 ? this.box : [this.width, this.height];
       if (!(x >= 0 && y >= 0 && x < bw && y < bh)) return;
-      const geo = TauGLPick.at(input, x, y);
+      const geo = this.cardAt(x, y) || TauGLPick.at(input, x, y);
       if (TauGLHover.key(geo) === TauGLHover.key(m.under) && TauGLPick.present(input, m.under)) return;
       this.applyHover(TauGLHover.frame(m, this.hoverView(), geo ? this.pickAt(x, y, 'resting') : null, this.presentNow));
       this.tooltipUpdate(false);
@@ -563,6 +586,7 @@
       this.width = Math.max(160, box.width || 800); this.height = Math.max(160, box.height || 600); this.box = [box.width, box.height];
       const container = this.container, scale = this.scale, fits = box.width >= 160 && box.height >= 160;
       scale.setAttribute('viewBox', `0 0 ${this.width} ${this.height}`);
+      if (this.card) this.card.view(this.width, this.height);
       if (fits) { delete container.createSVGPoint; delete container.getScreenCTM; }
       else { container.createSVGPoint = () => scale.createSVGPoint(); container.getScreenCTM = () => scale.getScreenCTM(); }
       this.zoom.extent([[0, 0], [this.width, this.height]]);
@@ -703,6 +727,7 @@
       this.markColours();
       const marks = this.markPass(frame);
       const linkCount = this.linkPass(frame);
+      this.cardPass();
       const lit = this.markHighlight(frame);
       this.namesPass(frame);
       this.pickFrame();
@@ -1156,7 +1181,7 @@
         camera: { x: t.x, y: t.y, k: t.k }, fit: this.boxFit(), box: bw > 0 && bh > 0 ? [bw, bh] : [this.width, this.height], coarse: this.isCoarse,
         lists: this.visibleMarks, flags: this.state.bytes, offsets: pass.offsets, roadmaps: pass.roadmaps,
         stars: { x: pass.stars.x, y: pass.stars.y, r: pass.stars.r, nearest: pass.stars.nearest, progress: base.starProgress }, artefacts: pass.artefacts,
-        ids: base.ids, sun: scene.sun, disk: !!this.universe.disk, names: this.nameHits, links: this.linkPicks(), test: this.testPick || null
+        ids: base.ids, sun: scene.sun, disk: !!this.universe.disk, names: this.nameHits, links: this.linkPicks(), card: !!(this.card && this.card.shown), test: this.testPick || null
       };
       this.pickVersion = (this.pickVersion || 0) + 1;
       // The first pointer move on a page took 4.6 ms (software, hovercost; 3.4 of it the pick), the others well under 1:
@@ -1183,7 +1208,8 @@
       if (!input || this.destroyed) return null;
       const cache = this.pickCache;
       if (cache && cache.x === x && cache.y === y && cache.version === this.pickVersion && cache.cover === cover) return cache.hit;
-      const started = performance.now();
+      const started = performance.now(), card = this.cardAt(x, y);
+      if (card) { this.pickMs = performance.now() - started; this.pickCache = { x, y, version: this.pickVersion, cover, hit: card }; return card; }
       let hit = TauGLPick.at(input, x, y);
       if (hit && cover && this.covered(x, y, cover === 'resting')) hit = null;
       this.pickMs = performance.now() - started;
@@ -1203,6 +1229,30 @@
       return covered;
     }
     pick(x, y) { const hit = this.pickAt(x, y); return hit ? { id: hit.id, kind: hit.kind, tier: hit.tier } : null; }
+    // The card at a point of the box (4.3): only inside the card's kept client rect, where the topmost element decides
+    // (graph.js, pickOf: an end's node, or the card); null elsewhere, with no layout read.
+    cardAt(x, y) {
+      const card = this.card, rect = card && card.shown ? card.rect() : null;
+      if (!rect) return null;
+      const box = this.frameRect || this.container.getBoundingClientRect(), cx = box.left + x, cy = box.top + y;
+      if (cx < rect.left || cx > rect.right || cy < rect.top || cy > rect.bottom) return null;
+      const top = document.elementFromPoint(cx, cy);
+      return top && card.contains(top) ? TauGLCard.pickOf(top) : null;
+    }
+    // The selected link's card (card.js; graph.js, renderLinkCard): made again when its content changes, placed beside
+    // the link's middle and kept on the chart (graph.js 2325-2327), removed with no link selected. testCard (checks
+    // only): { shift } px added to its place, { noCount } the caption's count dropped, { arrowPrefix } a reference's
+    // prefix → in place of ↔.
+    cardPass() {
+      const st = this.linkState, id = this.selectedLinkId, i = st && id ? st.links.findIndex(l => l.id === id) : -1, test = this.testCard || {};
+      if (i < 0) { if (this.card.shown) this.card.update(null); return; }
+      const L = TauGLLinks, link = st.links[i], name = nid => { const n = this.universe.byId.get(nid); return (n && (n.label || n.title)) || nid; }, pre = L.prefixes(link);
+      let caption = L.caption(link);
+      if (test.noCount) caption = caption.replace(/ · .*$/, '');
+      const size = this.card.update({ linkId: id, coarse: this.isCoarse, caption, ends: [[link.source, pre[0], name(link.source)], [link.target, test.arrowPrefix && link.reference ? '→ ' : pre[1], name(link.target)]] }, this.fontsVersion);
+      const t = this.transform, sx = link.mid[0] * t.k + t.x, sy = link.mid[1] * t.k + t.y, shift = test.shift || 0;
+      this.card.place(Math.max(4, Math.min(this.width - size.w - 4, sx + 12)) + shift, Math.max(4, Math.min(this.height - size.h - 4, sy + 12)));
+    }
     // Where an object's mark is drawn, { x, y, r } in the box's pixels (graph.js, screenOf): the sun's disc while its
     // corona is within the view and 15% round it; a roadmap's disc (1.12 r) once resolved, else its beacon; a layer's
     // disc; a paper's diamond (6 px to its points); null when the last frame did not draw it.
@@ -1396,7 +1446,7 @@
         labelBoxes,
         diskState: this.diskState || null,
         // DESIGN-V2-G3.md 9: the links drawn (the card and the open pull requests' stars come with their steps).
-        links: this.linksState(),
+        links: this.linksState(), card: this.card ? this.card.state(this.boxFit()) : null,
         gl: { links: this.linkStats(), frames: this.frames, draws: this.draws, frameMs: this.lastFrameMs, passMs: this.passMs === undefined ? null : this.passMs, lost: this.lost, failed: this.failed, buffer: [this.gl.drawingBufferWidth, this.gl.drawingBufferHeight], twinMs: this.twinMs === undefined ? null : this.twinMs, twinLabelsDue: this.twinLabelsDue === undefined ? null : this.twinLabelsDue, routeMs: this.programs && this.programs.strokes ? this.programs.strokes.buildMs : null, keepMs: this.keepMs === undefined ? null : this.keepMs, names: this.nameStats || null, tooltip: this.tooltip ? this.tooltip.state() : null, stops: { count: this.stopsStats.count, pending: !!this.stopsPending, refreshes: this.stopsStats.refreshes, ms: this.stopsStats.ms }, pick: { ms: this.moveMs === undefined ? null : this.moveMs, pickMs: this.pickMs === undefined ? null : this.pickMs, version: this.pickVersion || 0 } }
       };
     }
@@ -1560,7 +1610,7 @@
         if (lose) lose.loseContext();
       }
       this.table = null; this.state = null; this.scene = null;
-      this.canvas.remove(); if (this.scale) this.scale.remove(); if (this.stops) this.stops.destroy(); if (this.tooltip) this.tooltip.destroy();
+      this.canvas.remove(); if (this.scale) this.scale.remove(); if (this.stops) this.stops.destroy(); if (this.card) this.card.destroy(); if (this.tooltip) this.tooltip.destroy();
       if (this.containerPosition !== undefined) this.container.style.position = this.containerPosition;
       if (this.containerOverflow !== undefined) this.container.style.overflow = this.containerOverflow;
     }

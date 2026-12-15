@@ -417,3 +417,8 @@ test('fixture: the link tier equals the SVG page\'s picks at the recorded points
   });
   assert.ok(checked > 100, 'checked ' + checked);
 });
+
+test('card (G3, 4.3): present while a card is shown', () => {
+  assert.ok(P.present(frame({card: true}), {tier: 'card', id: null}));
+  assert.ok(!P.present(frame({card: false}), {tier: 'card', id: 'r1'}));
+});
