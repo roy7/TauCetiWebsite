@@ -122,12 +122,13 @@ void main() {
     let capacity = 1, table = null, tableWidth = 0, tableData = new Float32Array(8);
     return {
       upload() {},
-      // The instances (links.js, build) sent whole; the buffer grown when they do not fit.
-      setInstances(data) {
+      // The instances (links.js, build): the first count sent (all without count); the buffer made the array's size
+      // (its tail's room included) when that does not fit.
+      setInstances(data, count) {
         gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffers[0]);
         const n = data.length / FLOATS;
         if (n > capacity) { capacity = n; gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW); }
-        else gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
+        else if (count === undefined || count > 0) gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, (count === undefined ? n : count) * FLOATS);
       },
       // Instances from `first` on written again (a dashed link clipped, the band's tail).
       writeInstances(first, data, from, count) {

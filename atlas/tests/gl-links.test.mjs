@@ -209,3 +209,99 @@ test('fixture: list and cut equal the SVG page\'s links', {skip: !existsSync(FIX
     });
   });
 });
+
+// ----- Performance (DESIGN-V2-G3.md 11): pieces and hit polylines for a region only; exact boxes -----
+// A region round a random point near a random link (its scale's view grown), the link's parameter range in it.
+function randomRegion(rnd, link) {
+  const t = rnd() * 1.2 - .1, p = L.point(link, t), size = Math.exp(rnd() * 8 - 2) * (1 + link.chord * rnd() * .1);
+  const x0 = p[0] - size * rnd(), y0 = p[1] - size * rnd();
+  return {x0, y0, x1: x0 + size * (.2 + rnd()), y1: y0 + size * (.2 + rnd())};
+}
+const inside = (r, p, e = 0) => p[0] >= r.x0 - e && p[0] <= r.x1 + e && p[1] >= r.y0 - e && p[1] <= r.y1 + e;
+
+test('windowOf: every point of the curve in the region lies within [a, b]; a and b are on the region\'s edge or an end; null only when no point is in', () => {
+  const rnd = random(31);
+  for (let n = 0; n < 3000; n++) {
+    const link = randomLink(rnd), region = randomRegion(rnd, link), w = L.windowOf(link, region, [0, 1]);
+    const span = Math.max(region.x1 - region.x0, region.y1 - region.y0), eps = 1e-9 * (span + Math.abs(region.x0) + Math.abs(region.y0));
+    let any = false;
+    for (let j = 0; j <= 400; j++) {
+      const t = j / 400;
+      if (!inside(region, L.point(link, t))) continue;
+      any = true;
+      assert.ok(w && t >= w[0] - 1e-9 && t <= w[1] + 1e-9, 'sample ' + n + ' at ' + t + ' outside ' + w);
+    }
+    if (!w) { assert.ok(!any, 'null with points in ' + n); continue; }
+    for (const t of w) assert.ok(inside(region, L.point(link, t), eps * 1e3 + 1e-6), 'end ' + n);
+  }
+});
+
+test('build with a region: each piece made equals the whole build\'s piece (the range\'s ends butt), and every piece meeting the region is made', () => {
+  const rnd = random(41), F = L.LINK_FLOATS;
+  for (let n = 0; n < 400; n++) {
+    const links = Array.from({length: 1 + Math.floor(rnd() * 4)}, () => randomLink(rnd));
+    links.forEach((l, i) => { l.id = 'roadmap:' + i; });
+    const scale = Math.pow(2, Math.floor(rnd() * 14) - 3), region = randomRegion(rnd, links[0]);
+    const whole = L.build(links, scale, 0), part = L.build(links, scale, 0, undefined, false, region);
+    assert.deepEqual([...part.n], [...whole.n]);
+    links.forEach((link, slot) => {
+      const nn = whole.n[slot], w = L.windowOf(link, region, [0, 1]);
+      // The whole build's pieces of this link (n of them) start at whole.first[slot]; the region's at part.first[slot].
+      const count = (b, s) => (s + 1 < links.length ? b.first[s + 1] : b.count) - b.first[s] - 1;  // less the arrowhead
+      if (!w) { assert.equal(count(part, slot), 0); return; }
+      const j0 = Math.max(0, Math.min(nn - 1, Math.floor(w[0] * nn))), j1 = Math.max(0, Math.min(nn - 1, Math.ceil(w[1] * nn) - 1));
+      assert.equal(count(part, slot), j1 - j0 + 1, 'pieces ' + n);
+      for (let j = j0; j <= j1; j++) {
+        const a = (whole.first[slot] + j) * F, b = (part.first[slot] + j - j0) * F;
+        for (let f = 0; f < F; f++) {
+          if (f >= 8 && f < 10 && j === j0 && j0 > 0) { assert.equal(part.data[b + f], 0); continue; }  // butt start
+          if (f >= 10 && f < 12 && j === j1 && j1 < nn - 1) { assert.equal(part.data[b + f], 0); continue; }  // butt end
+          assert.equal(part.data[b + f], whole.data[a + f], `link ${n}/${slot} piece ${j} float ${f}`);
+        }
+      }
+      // The arrowhead, after its pieces, as in the whole build.
+      for (let f = 0; f < F; f++) assert.equal(part.data[(part.first[slot] + j1 - j0 + 1) * F + f], whole.data[(whole.first[slot] + nn) * F + f]);
+    });
+  }
+});
+
+test('writeSpans in a window: the band\'s pieces inside it equal the whole band\'s', () => {
+  const rnd = random(43), F = L.LINK_FLOATS;
+  for (let n = 0; n < 500; n++) {
+    const link = randomLink(rnd), m = 1 + Math.floor(rnd() * 300), s = rnd() * .45, t = .55 + rnd() * .45, region = randomRegion(rnd, link), w = L.windowOf(link, region, [0, 1]);
+    const A = new Float32Array((m + 2) * F), B = new Float32Array((m + 2) * F), ia = L.writeSpans(A, 0, link, m, s, t, 3), ib = w ? L.writeSpans(B, 0, link, m, s, t, 3, w) : 0;
+    if (!w || !(Math.min(t, w[1]) >= Math.max(s, w[0]))) continue;
+    const sp = L.spans(m, s, t), lo = Math.max(s, w[0]), hi = Math.min(t, w[1]), first = sp.findIndex(([, b]) => b > lo || (b === lo && lo === hi));
+    assert.ok(ib >= 1 && first >= 0, 'band pieces ' + n);
+    for (let r = 0; r < ib; r++) for (let f = 0; f < F; f++) {
+      if (f >= 8 && f < 12) continue;  // joins: butt at the window's ends
+      assert.equal(B[r * F + f], A[(first + r) * F + f], `band ${n} piece ${r} float ${f}`);
+    }
+  }
+});
+
+test('cutBox: the exact box of the curve cut at [s, t] (every sample inside; each side reached)', () => {
+  const rnd = random(47);
+  for (let n = 0; n < 3000; n++) {
+    const link = randomLink(rnd), s = rnd() * .45, t = .55 + rnd() * .45, box = L.cutBox(link, null, s, t), eps = 1e-9 * (Math.abs(box[0]) + Math.abs(box[1]) + link.chord + 1);
+    let lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
+    for (let j = 0; j <= 2000; j++) { const p = L.point(link, s + (t - s) * j / 2000); for (const a of [0, 1]) { lo[a] = Math.min(lo[a], p[a]); hi[a] = Math.max(hi[a], p[a]); } }
+    for (const a of [0, 1]) {
+      assert.ok(box[a] <= lo[a] + eps && box[2 + a] >= hi[a] - eps, 'contains ' + n);
+      // Tight: the sampled extremes within the sampling's own sag (step (t - s) / 2000 on a curve of this bend).
+      const tol = link.bow * 2 * ((t - s) / 2000) ** 2 + eps;
+      assert.ok(lo[a] - box[a] <= tol && box[2 + a] - hi[a] <= tol, 'tight ' + n);
+    }
+  }
+});
+
+test('hitLine in a window: its points are the whole line\'s at the same parameters', () => {
+  const rnd = random(53);
+  for (let n = 0; n < 500; n++) {
+    const link = randomLink(rnd), m = 1 + Math.floor(rnd() * 400), a = rnd(), b = a + rnd() * (1 - a), whole = L.hitLine(link, m, 0, 1), part = L.hitLine(link, m, a, b);
+    assert.equal(whole.ts.length, m + 1);
+    const j0 = Math.round(part.ts[0] * m);
+    assert.ok(part.ts[0] <= a && part.ts[part.ts.length - 1] >= b);
+    part.ts.forEach((t, r) => { assert.equal(t, whole.ts[j0 + r]); assert.equal(part.poly[2 * r], whole.poly[2 * (j0 + r)]); assert.equal(part.poly[2 * r + 1], whole.poly[2 * (j0 + r) + 1]); });
+  }
+});

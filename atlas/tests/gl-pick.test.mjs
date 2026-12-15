@@ -470,3 +470,25 @@ test('live tier: the halo\'s nominal radius, visible at the pick\'s time, over p
   assert.equal(P.at(frame({live, test: {liveRadius: 1.05}}), 600 + 11.3, 600).id, 'k3', 'control: radius 1.05');
   assert.ok(P.present(f, {tier: 'live', id: 'k3'})); assert.ok(!P.present(f, {tier: 'live', id: 'k9'}));
 });
+
+// The frame's hit polylines made on first need and only for a region round the view (graph-gl.js, linkLine): the same
+// picks as with whole polylines, on a grid over the box, at several scales.
+test('links: picks with hit polylines made on need for the view\'s region equal those with whole ones', () => {
+  for (const k of [.5, 3, 40, 300]) {
+    const {f, links, picks} = linkFrame(k);
+    const t = f.camera, w = 1200, h = 800, cx = -t.x / t.k, cy = -t.y / t.k;
+    // The camera looks at the first link's middle: the view is the box round it.
+    const mid = LK.point(links[0], .5), cam = {x: w / 2 - mid[0] * k, y: h / 2 - mid[1] * k, k};
+    const g = Math.max(w, h) / 2 / k + 32 / k, region = {x0: mid[0] - w / 2 / k - g, y0: mid[1] - h / 2 / k - g, x1: mid[0] + w / 2 / k + g, y1: mid[1] + h / 2 / k + g};
+    const hitN = LK.counts(links, LK.level(k), LK.HIT_SAG), made = [];
+    const lazy = picks.map((p, i) => { const q = {...p, line: () => { made.push(i); const ww = LK.windowOf(links[i], region, [0, 1]); return ww ? LK.hitLine(links[i], hitN[i], ww[0], ww[1]) : {poly: [], ts: []}; }}; delete q.poly; delete q.ts; return q; });
+    const A = frame({...f, camera: cam, box: [w, h], links: picks}), B = frame({...f, camera: cam, box: [w, h], links: lazy});
+    let hits = 0;
+    for (let y = 1; y < h; y += 3) for (let x = 1; x < w; x += 3) {
+      const a = P.at(A, x, y), b = P.at(B, x, y);
+      assert.equal(b ? b.id : null, a ? a.id : null, `k ${k} at ${x},${y}`);
+      if (a) hits++;
+    }
+    assert.ok(hits > 50, `k ${k}: ${hits} grid points on a link`);
+  }
+});

@@ -61,31 +61,49 @@ void main() {
     const mesh = TauGL.vertexArray(gl, prog, new Float32Array(FLOATS), LAYOUT, 1, buffers => TauGL.addQuad(gl, prog, 'a_corner', buffers));
     const S = window.TauGLLiveStars, offsets = new Float32Array(S.LIVE_STAR.map(s => s[0])), stops = new Float32Array(S.LIVE_STAR.flatMap(([, c, a]) => [...rgb(c), a]));
     let capacity = 1, data = new Float32Array(64 * FLOATS), count = 0;
+    // The uniforms last set (a program keeps its uniforms): set again only when they change. camera: the frame object
+    // last set (a top-only frame draws with the kept frame of the last map part).
+    let camera = null, halo = NaN, core = NaN, coreColour = null, t1 = NaN, t2 = NaN, statics = false;
     return {
       upload() {},
-      // The stars of this frame: [x, y, opacity, scale, group] each, map units.
-      fill(stars, n) {
+      // The instance array, with room for n stars, to be written in place (put) and sent (commit): no arrays per star.
+      reserve(n) {
         if (data.length < n * FLOATS) data = new Float32Array(Math.max(n, data.length / FLOATS * 2) * FLOATS);
-        for (let i = 0; i < n; i++) {
-          const s = stars[i], o = i * FLOATS;
-          data[o] = TauGL.high(s[0]); data[o + 1] = TauGL.high(s[1]); data[o + 2] = TauGL.low(s[0]); data[o + 3] = TauGL.low(s[1]);
-          data[o + 4] = s[2]; data[o + 5] = s[3]; data[o + 6] = s[4]; data[o + 7] = 0;
-        }
+        return data;
+      },
+      // Star i: its place (map units, split high and low) and look.
+      put(i, x, y, opacity, scale, group) {
+        const o = i * FLOATS, hx = Math.fround(x), hy = Math.fround(y);
+        data[o] = hx; data[o + 1] = hy; data[o + 2] = x - hx; data[o + 3] = y - hy;
+        data[o + 4] = opacity; data[o + 5] = scale; data[o + 6] = group; data[o + 7] = 0;
+      },
+      // The first n stars sent (one bufferSubData).
+      commit(n) {
         count = n;
         if (!n) return;
         gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffers[0]);
         if (n > capacity) { capacity = Math.max(n, capacity * 2); gl.bufferData(gl.ARRAY_BUFFER, capacity * FLOATS * 4, gl.DYNAMIC_DRAW); }
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, n * FLOATS);
       },
+      // The stars of this frame: [x, y, opacity, scale, group] each, map units.
+      fill(stars, n) {
+        this.reserve(n);
+        for (let i = 0; i < n; i++) { const s = stars[i]; this.put(i, s[0], s[1], s[2], s[3], s[4]); }
+        this.commit(n);
+      },
       // grow: graph.js's liveGrow times the box's fit. test: graph.testLive ({ halo, coreColour, groupHaloOnly }).
       draw(frame, grow, test) {
         if (!count) return 0;
         const u = prog.uniforms, t = test || {};
-        gl.useProgram(prog.program); TauGL.setCamera(gl, prog, frame);
-        gl.uniform1f(u.u_halo, S.LIVE_HALO * grow); gl.uniform1f(u.u_core, S.LIVE_CORE * grow);
-        gl.uniform3fv(u.u_coreColour, rgb(t.coreColour || S.LIVE_CORE_FILL));
-        gl.uniform1fv(u.u_offsets, offsets); gl.uniform4fv(u.u_stops, stops);
-        gl.uniform4f(u.u_test, t.halo || 1, 0, 0, 0); gl.uniform4f(u.u_test2, t.groupHaloOnly ? 1 : 0, 0, 0, 0);
+        gl.useProgram(prog.program);
+        if (camera !== frame) { TauGL.setCamera(gl, prog, frame); camera = frame; }
+        if (!statics) { gl.uniform1fv(u.u_offsets, offsets); gl.uniform4fv(u.u_stops, stops); statics = true; }
+        const h = S.LIVE_HALO * grow, c = S.LIVE_CORE * grow, cc = t.coreColour || S.LIVE_CORE_FILL, a = t.halo || 1, b = t.groupHaloOnly ? 1 : 0;
+        if (h !== halo) { gl.uniform1f(u.u_halo, h); halo = h; }
+        if (c !== core) { gl.uniform1f(u.u_core, c); core = c; }
+        if (cc !== coreColour) { gl.uniform3fv(u.u_coreColour, rgb(cc)); coreColour = cc; }
+        if (a !== t1) { gl.uniform4f(u.u_test, a, 0, 0, 0); t1 = a; }
+        if (b !== t2) { gl.uniform4f(u.u_test2, b, 0, 0, 0); t2 = b; }
         return TauGL.drawRuns(gl, prog, mesh, LAYOUT, [0, count]);
       },
       get count() { return count; },

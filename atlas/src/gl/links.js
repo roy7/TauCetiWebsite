@@ -24,11 +24,11 @@
     return { star: ends(universe.starEdges), constellation: ends(universe.constellationEdges), related: ends(universe.relatedEdges), artefact: targets(new Map()) };
   }
 
-  // graph.js, renderLinks' curve: a quadratic from a to b bent by `bend` to the left of a → b.
+  // graph.js, renderLinks' curve: a quadratic from a to b bent by `bend` to the left of a → b: [ax, ay, mx, my, bx, by].
   function curve(ax, ay, bx, by, bend) {
     const dx = bx - ax, dy = by - ay, length = Math.max(1, Math.hypot(dx, dy));
     const mx = (ax + bx) / 2 - dy / length * bend, my = (ay + by) / 2 + dx / length * bend;
-    return Float64Array.of(ax, ay, mx, my, bx, by);
+    return [ax, ay, mx, my, bx, by];  // a plain array: a typed one per link costs more to make (and collect) than to read
   }
   function record(id, kind, level, edge, c, arrow, reference, byId) {
     const [x0, y0, x1, y1, x2, y2] = c;
@@ -133,51 +133,131 @@
     for (let j = j0; j <= j1; j++) { const a = Math.max(s, j / n), b = Math.min(t, (j + 1) / n); if (b > a) out.push([a, b]); }
     return out;
   }
-  // The instances of a sub-range of a link as pieces (n steps, cut at s and t), written from i on; returns the next i.
-  function writeSpans(out, i, link, n, s, t, slot) {
-    const sp = spans(n, s, t), pts = sp.map(([a]) => point(link, a)).concat([point(link, sp.length ? sp[sp.length - 1][1] : t)]);
-    const dirs = [];
-    for (let j = 0; j < sp.length; j++) { const dx = pts[j + 1][0] - pts[j][0], dy = pts[j + 1][1] - pts[j][1], L = Math.hypot(dx, dy) || 1; dirs.push([dx / L, dy / L]); }
-    for (let j = 0; j < sp.length; j++) {
-      const before = j ? dirs[j - 1] : [0, 0], after = j + 1 < sp.length ? dirs[j + 1] : [0, 0];
-      put(out, i++, pts[j][0], pts[j][1], pts[j + 1][0], pts[j + 1][1], before[0], before[1], after[0], after[1], link.tip, 0, slot, 0);
+  // The instances of pieces j0..j1 of a link cut in n steps, each clipped to [s, t] (those left empty skipped), written
+  // from i on; returns the next i. Each piece's tangents before and after are its neighbours' in the range (0, 0 at the
+  // range's ends: butt ends). With j0, j1 those [s, t] overlaps this is spans' pieces; no arrays are made.
+  function writeRange(out, i, link, n, j0, j1, s, t, slot) {
+    // The first and last pieces left after the clip.
+    while (j0 <= j1 && !(Math.min(t, (j0 + 1) / n) > Math.max(s, j0 / n))) j0++;
+    while (j1 >= j0 && !(Math.min(t, (j1 + 1) / n) > Math.max(s, j1 / n))) j1--;
+    if (j1 < j0) return i;
+    const c = link.c, tip = link.tip, m = j1 - j0 + 1;
+    // The r-th point of the range: the start of piece j0 + r, or the end of the last (r = m).
+    const par = r => r < m ? Math.max(s, (j0 + r) / n) : Math.min(t, (j1 + 1) / n);
+    const px = u => { const v = 1 - u; return v * v * c[0] + 2 * v * u * c[2] + u * u * c[4]; }, py = u => { const v = 1 - u; return v * v * c[1] + 2 * v * u * c[3] + u * u * c[5]; };
+    // (Math.sqrt, not Math.hypot: the same to the float32 stored but for a rare last bit, and several times faster.)
+    // Rolling: q0 (piece r's start), q1 (its end), q2 (the next piece's end); d0 the direction before, d1 this piece's.
+    let u = par(0), q0x = px(u), q0y = py(u); u = par(1); let q1x = px(u), q1y = py(u);
+    let dx = q1x - q0x, dy = q1y - q0y, len = Math.sqrt(dx * dx + dy * dy) || 1, d1x = dx / len, d1y = dy / len, d0x = 0, d0y = 0;
+    for (let r = 0; r < m; r++) {
+      let d2x = 0, d2y = 0, q2x = 0, q2y = 0;
+      if (r + 1 < m) { u = par(r + 2); q2x = px(u); q2y = py(u); dx = q2x - q1x; dy = q2y - q1y; len = Math.sqrt(dx * dx + dy * dy) || 1; d2x = dx / len; d2y = dy / len; }
+      put(out, i++, q0x, q0y, q1x, q1y, d0x, d0y, d2x, d2y, tip, 0, slot, 0);
+      d0x = d1x; d0y = d1y; d1x = d2x; d1y = d2y; q0x = q1x; q0y = q1y; q1x = q2x; q1y = q2y;
     }
     return i;
   }
+  // The instances of a sub-range of a link as pieces (n steps, cut at s and t), written from i on; returns the next i.
+  // window ([a, b], windowOf; none: the whole): only the pieces that range overlaps.
+  function writeSpans(out, i, link, n, s, t, slot, window) {
+    if (!(t > s)) return i;
+    const a = window ? Math.max(s, window[0]) : s, b = window ? Math.min(t, window[1]) : t;
+    if (!(b >= a)) return i;
+    return writeRange(out, i, link, n, Math.max(0, Math.min(n - 1, Math.floor(a * n))), Math.max(0, Math.min(n - 1, Math.ceil(b * n) - 1)), s, t, slot);
+  }
+
+  // The parameter range of a link's curve within a region (map units { x0, y0, x1, y1 }): [a, b] (into out), from the
+  // first parameter inside to the last, as one range (so that its pieces and hit polyline stay one line); null when the
+  // curve misses it; [0, 1] with no region. The curve's crossings of the region's four edge lines (each coordinate a
+  // quadratic in t) cut [0, 1]; a part is inside if its middle is.
+  const CROSS = new Float64Array(10);
+  function windowOf(link, region, out) {
+    const o = out || [0, 1];
+    if (!region) { o[0] = 0; o[1] = 1; return o; }
+    const c = link.c, ts = CROSS;
+    let m = 0;
+    ts[m++] = 0; ts[m++] = 1;
+    for (let e = 0; e < 4; e++) {
+      const axis = e & 1, v = e === 0 ? region.x0 : e === 1 ? region.y0 : e === 2 ? region.x1 : region.y1;
+      const p0 = c[axis], p1 = c[2 + axis], p2 = c[4 + axis], A = p0 - 2 * p1 + p2, B = 2 * (p1 - p0), C = p0 - v;
+      if (Math.abs(A) <= 1e-12 * (Math.abs(p0) + Math.abs(p1) + Math.abs(p2) + 1)) {
+        if (B) { const r = -C / B; if (r > 0 && r < 1) ts[m++] = r; }
+        continue;
+      }
+      const D = B * B - 4 * A * C;
+      if (D < 0) continue;
+      const q = -.5 * (B + (B < 0 ? -1 : 1) * Math.sqrt(D)), r1 = q / A, r2 = q ? C / q : -1;
+      if (r1 > 0 && r1 < 1) ts[m++] = r1;
+      if (r2 > 0 && r2 < 1) ts[m++] = r2;
+    }
+    for (let a = 1; a < m; a++) { const x = ts[a]; let b = a - 1; while (b >= 0 && ts[b] > x) { ts[b + 1] = ts[b]; b--; } ts[b + 1] = x; }
+    let lo = Infinity, hi = -Infinity;
+    for (let j = 0; j + 1 < m; j++) {
+      const u = (ts[j] + ts[j + 1]) / 2, v = 1 - u, x = v * v * c[0] + 2 * v * u * c[2] + u * u * c[4], y = v * v * c[1] + 2 * v * u * c[3] + u * u * c[5];
+      if (x >= region.x0 && x <= region.x1 && y >= region.y0 && y <= region.y1) { if (ts[j] < lo) lo = ts[j]; hi = ts[j + 1]; }
+    }
+    if (!(hi >= lo)) return null;
+    o[0] = lo; o[1] = hi;
+    return o;
+  }
+
   // The draw instances of the links at `scale` (a level): per link its pieces (dashed links: one placeholder piece,
   // clipped each camera frame, clipDashed), then its arrowhead if it has one; in list order, so that each arrowhead lies
-  // over its own stroke and under the later links. → { data (Float32Array, room for `extra` more instances at its
-  // tail), count, n (pieces per link), first (each link's first instance), dashed (each dashed link's instance) }.
+  // over its own stroke and under the later links. region (map units, or none: all): only the pieces whose parameter
+  // range meets the part of the curve in it (windowOf), each exactly as in the whole build; a range's end pieces get
+  // butt ends, so the region must reach well past the view. reuse: a Float32Array written into when it has room.
+  // → { data (Float32Array, room for `extra` more instances after count), count, n (pieces per link), first (each
+  // link's first instance), dashed (each dashed link's instance), windows (per link [a, b] or null) }.
   // arrowsLast (a control, graph.testLinks): every arrowhead after all the strokes.
-  function build(links, scale, extra, max, arrowsLast) {
-    const n = counts(links, scale, DRAW_SAG, max), heads = links.filter(l => l.arrow).length;
-    const total = n.reduce((a, b) => a + b, 0) + heads, data = new Float32Array((total + (extra || 0)) * LINK_FLOATS), first = new Int32Array(links.length), dashed = [];
+  function build(links, scale, extra, max, arrowsLast, region, reuse) {
+    const n = counts(links, scale, DRAW_SAG, max), first = new Int32Array(links.length), dashed = [], windows = new Array(links.length);
+    let total = 0;
+    for (let slot = 0; slot < links.length; slot++) {
+      const link = links[slot];
+      if (link.arrow) total++;
+      if (link.reference) { windows[slot] = null; total++; continue; }
+      const w = windowOf(link, region, [0, 1]);
+      windows[slot] = w;
+      if (w) total += Math.max(0, Math.min(n[slot] - 1, Math.ceil(w[1] * n[slot]) - 1) - Math.max(0, Math.min(n[slot] - 1, Math.floor(w[0] * n[slot]))) + 1);
+    }
+    const size = (total + (extra || 0)) * LINK_FLOATS, data = reuse && reuse.length >= size ? reuse : new Float32Array(size);
     let i = 0;
-    links.forEach((link, slot) => {
+    for (let slot = 0; slot < links.length; slot++) {
+      const link = links[slot];
       first[slot] = i;
-      if (link.reference) dashed.push([slot, i]);
-      i = writeSpans(data, i, link, n[slot], 0, 1, slot);
+      if (link.reference) { dashed.push([slot, i]); i = writeRange(data, i, link, n[slot], 0, n[slot] - 1, 0, 1, slot); }
+      else if (windows[slot]) i = writeSpans(data, i, link, n[slot], 0, 1, slot, windows[slot]);
       if (link.arrow && !arrowsLast) i = head(data, i, link, slot);
-    });
+    }
     if (arrowsLast) links.forEach((link, slot) => { if (link.arrow) i = head(data, i, link, slot); });
-    return { data, count: i, n, first, dashed };
+    return { data, count: i, n, first, dashed, windows };
   }
   function head(out, i, link, slot) { put(out, i, link.tip[0], link.tip[1], link.tip[0], link.tip[1], link.dir[0], link.dir[1], link.dir[0], link.dir[1], link.tip, 0, slot, 1); return i + 1; }
-  // The hit polylines at `scale` (a level): per link the curve's points at t_j = j / n and the t_j.
-  function hitLines(links, scale) {
-    const n = counts(links, scale, HIT_SAG);
-    return links.map((link, i) => {
-      const m = n[i], poly = new Float64Array(2 * (m + 1)), ts = new Float64Array(m + 1), p = [0, 0];
-      for (let j = 0; j <= m; j++) { ts[j] = j / m; point(link, ts[j], p); poly[2 * j] = p[0]; poly[2 * j + 1] = p[1]; }
-      return { poly, ts };
-    });
+  // A link's hit polyline in m steps: the curve's points at t_j = j / m for the steps that [a, b] overlaps, with the
+  // t_j: { poly, ts, m }.
+  function hitLine(link, m, a, b) {
+    const j0 = Math.max(0, Math.min(m, Math.floor(a * m))), j1 = Math.max(j0, Math.min(m, Math.ceil(b * m))), poly = new Float64Array(2 * (j1 - j0 + 1)), ts = new Float64Array(j1 - j0 + 1), p = [0, 0];
+    for (let j = j0; j <= j1; j++) { const r = j - j0; ts[r] = j / m; point(link, ts[r], p); poly[2 * r] = p[0]; poly[2 * r + 1] = p[1]; }
+    return { poly, ts, m };
   }
-  // The box (map units) of a link's hit polyline cut at [s, t].
+  // The hit polylines at `scale` (a level): per link the curve's points at t_j = j / n and the t_j; with a region,
+  // only the steps its window (windowOf) overlaps (none: empty).
+  const NO_POINTS = new Float64Array(0);
+  function hitLines(links, scale, region) {
+    const n = counts(links, scale, HIT_SAG), w = [0, 1];
+    return links.map((link, i) => windowOf(link, region, w) ? hitLine(link, n[i], w[0], w[1]) : { poly: NO_POINTS, ts: NO_POINTS, m: n[i] });
+  }
+  // The box (map units) of a link's curve cut at [s, t]: its ends and, where it lies inside, each coordinate's turning
+  // point (the quadratic's exact bounds; line, the hit polyline, is not needed: kept for the callers).
   function cutBox(link, line, s, t) {
-    const a = point(link, s), b = point(link, t);
-    let x0 = Math.min(a[0], b[0]), y0 = Math.min(a[1], b[1]), x1 = Math.max(a[0], b[0]), y1 = Math.max(a[1], b[1]);
-    for (let j = 0; j < line.ts.length; j++) if (line.ts[j] > s && line.ts[j] < t) { const x = line.poly[2 * j], y = line.poly[2 * j + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-    return [x0, y0, x1, y1];
+    const a = point(link, s), b = point(link, t), c = link.c, box = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
+    for (let axis = 0; axis < 2; axis++) {
+      const d = c[axis] - 2 * c[2 + axis] + c[4 + axis];
+      if (!d) continue;
+      const u = (c[axis] - c[2 + axis]) / d;
+      if (u > s && u < t) { const v = 1 - u, x = v * v * c[axis] + 2 * v * u * c[2 + axis] + u * u * c[4 + axis]; if (x < box[axis]) box[axis] = x; if (x > box[2 + axis]) box[2 + axis] = x; }
+    }
+    return box;
   }
 
   // A dashed (straight) link's instance, clipped in double precision to the view (map units { x0, y0, x1, y1 }) grown
@@ -218,6 +298,6 @@
     return { colour, opacity, width, dash: link.reference && !t.noDash, arrow: link.arrow && !t.noArrows };
   }
 
-  window.TauGLLinks = { index, list, hasPaper, cut, point, blossom, pieceCount, level, counts, spans, build, writeSpans, hitLines, cutBox, clipDashed, writeDashed, label, caption, prefixes, look,
+  window.TauGLLinks = { index, list, hasPaper, cut, point, blossom, pieceCount, level, counts, spans, build, writeSpans, writeRange, windowOf, hitLine, hitLines, cutBox, clipDashed, writeDashed, label, caption, prefixes, look,
     LINK_LAYOUT, LINK_FLOATS, DRAW_SAG, HIT_SAG, PIECES_MAX, LINK_PIECES_MAX, ACCENT, REFERENCE, SELECTED };
 })();

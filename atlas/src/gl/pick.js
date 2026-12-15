@@ -113,13 +113,20 @@
       for (let n = links.length - 1; n >= 0; n--) {
         const l = links[n], b = l.box;
         if (mx < b[0] - r || mx > b[2] + r || my < b[1] - r || my > b[3] + r) continue;
-        const s = test.untrimmed ? 0 : l.cut[0], t = test.untrimmed ? 1 : l.cut[1], c = l.c, ts = l.ts, poly = l.poly;
+        // The hit polyline: given (poly, ts), or made on first need (line(): graph-gl.js, linkLine), possibly only the
+        // part in the frame's region (ts from its first to its last parameter there).
+        const line = l.poly ? l : l.line(), ts = line.ts, poly = line.poly;
+        if (ts.length < 2) continue;
+        const c = l.c, s0 = test.untrimmed ? 0 : l.cut[0], t0 = test.untrimmed ? 1 : l.cut[1];
         const at = u => { const v = 1 - u; return [v * v * c[0] + 2 * v * u * c[2] + u * u * c[4], v * v * c[1] + 2 * v * u * c[3] + u * u * c[5]]; };
         // Butt ends: a point behind either end's cap line (across the curve's tangent there) is not on this link.
         if (butt) {
-          const p = at(s), q = at(Math.min(t, s + 1e-6)), e = at(t), f = at(Math.max(s, t - 1e-6));
+          const p = at(s0), q = at(Math.min(t0, s0 + 1e-6)), e = at(t0), f = at(Math.max(s0, t0 - 1e-6));
           if ((mx - p[0]) * (q[0] - p[0]) + (my - p[1]) * (q[1] - p[1]) < 0 || (mx - e[0]) * (f[0] - e[0]) + (my - e[1]) * (f[1] - e[1]) < 0) continue;
         }
+        // The walk over the polyline's part of [s0, t0] (all of it with a whole line).
+        const s = Math.max(s0, ts[0]), t = Math.min(t0, ts[ts.length - 1]);
+        if (!(t >= s)) continue;
         let [ax, ay] = at(s), j = 0;
         while (j < ts.length && ts[j] <= s) j++;
         for (;;) {
