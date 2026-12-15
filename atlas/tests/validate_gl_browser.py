@@ -2564,6 +2564,11 @@ def export_and_print(browser):
     gl.mouse.up(); settle(gl, 500)
     record('Export during a drag: a file for the camera then, nothing left behind', during['gesture'] and normalise(during['file'] or '') == normalise(during['again'] or '') and 'tau-viewport' in (during['file'] or '') and gl.evaluate(LEFT)['twins'] == 0, {'gesture': during['gesture'], 'size': len(during['file'] or '')})
     camera_to(gl, camera); settle(gl, 400)
+    # Both mice off the chart: what lies under a mouse may be the sun, whose hover peeks the disk (G2c gives the GL page
+    # the SVG page's hover rules), and the two mice were left at different places (the drag above is the GL page's).
+    for page in (svg, gl):
+        page.mouse.move(2, 2)
+    settle(gl, 500); settle(svg, 500)
 
     # Print: beforeprint builds the hidden SVG graph, a print-only rule shows it and hides the canvas; afterprint removes all.
     gl.add_style_tag(content=HIDE_CONTROLS); svg.add_style_tag(content=HIDE_CONTROLS)
