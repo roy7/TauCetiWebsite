@@ -223,6 +223,7 @@
       // the event during a drag (1.4.3).
       this.onMouseMove = event => {
         if (this.destroyed) return;
+        this.coverMemo = null;
         const m = this.hover;
         const started = performance.now(), tap = event.target === canvas ? this.eventPick(event) : null;
         m.lastMouse = [event.clientX, event.clientY]; m.hitAt = tap ? tap.at : this.exactOf(event);
@@ -232,7 +233,7 @@
           this.tooltipUpdate(true, event.clientX, event.clientY);
         } else if (m.under) { this.applyHover(TauGLHover.out(m, this.hoverView(), false)); this.tooltip.out(); }
       };
-      this.onMouseLeave = () => { if (!this.destroyed) { this.applyHover(TauGLHover.out(this.hover, this.hoverView(), true)); this.tooltip.out(); } };
+      this.onMouseLeave = () => { this.pointerHit = null; if (!this.destroyed) { this.applyHover(TauGLHover.out(this.hover, this.hoverView(), true)); this.tooltip.out(); } };
       this.presentNow = pick => TauGLPick.present(this.pickInput, pick);
       // A press: its pick kept for the click (3.2); the press focus (5.4) comes with the stops.
       this.onMouseDown = event => {
@@ -264,12 +265,17 @@
         clearTimeout(this.pressTimer);
         this.clicked(TauGLHover.click(this.hover, this.eventPick(event).hit, Date.now() < this.suppressClicksUntil));
       };
-      this.onCancel = () => { clearTimeout(this.pressTimer); TauGLHover.cancel(this.hover); this.tooltip.hide(); };
+      this.onCancel = () => { this.pointerHit = null; clearTimeout(this.pressTimer); TauGLHover.cancel(this.hover); this.tooltip.hide(); };
       this.onTooltipHide = () => this.tooltip.hide();
       // Tab flushes a due refresh of the stops before the browser moves focus (5.2), as graph.js's tabKey settles a drag.
-      this.onTabKey = event => { this.tooltip.hide(); if (event.key === 'Tab' && this.stopsPending && !this.gesturing()) this.refreshStops(); };
+      this.onTabKey = event => { this.tooltip.hide(); if (event.key === 'Tab') this.flushStops(); };
       document.addEventListener('keydown', this.onTabKey, true);
       window.addEventListener('mousemove', this.onMouseMove, true);
+      // What lies over the resting mouse changed (Chrome's hover update after a layout change sends boundary events): the
+      // remembered cover test (covered) is dropped.
+      this.coverMemo = null;
+      this.onMouseOver = () => { this.coverMemo = null; };
+      window.addEventListener('mouseover', this.onMouseOver, true);
       window.addEventListener('mouseup', this.onMouseUp, true);
       window.addEventListener('blur', this.onCancel);
       canvas.addEventListener('mousedown', this.onMouseDown);
@@ -322,7 +328,7 @@
         canvas.removeEventListener('webglcontextlost', this.onLost); canvas.removeEventListener('webglcontextrestored', this.onRestored);
         canvas.removeEventListener('click', this.onClick); canvas.removeEventListener('mousedown', this.onMouseDown);
         document.removeEventListener('keydown', this.onTabKey, true);
-        window.removeEventListener('mousemove', this.onMouseMove, true); window.removeEventListener('mouseup', this.onMouseUp, true); window.removeEventListener('blur', this.onCancel);
+        window.removeEventListener('mousemove', this.onMouseMove, true); window.removeEventListener('mouseover', this.onMouseOver, true); window.removeEventListener('mouseup', this.onMouseUp, true); window.removeEventListener('blur', this.onCancel);
         box.removeEventListener('mouseleave', this.onMouseLeave); box.removeEventListener('pointercancel', this.onCancel); box.removeEventListener('wheel', this.onTooltipHide);
         box.removeEventListener('touchstart', this.onTouchStart, { capture: true }); box.removeEventListener('touchend', this.onTouchEnd, { capture: true });
         box.removeEventListener('touchcancel', this.onTouchEnd, { capture: true }); box.removeEventListener('pointermove', this.onPointerMove);
@@ -365,17 +371,21 @@
     // The pick at a client point, through the box's place as the last frame placed it (frameRect), read afresh only
     // before the first frame.
     // Where Chrome hit-tested a mouse event: the fractional place of the pointer event before it, when that is the same
-    // whole pixel (a mouse event's clientX is the pointer's, cut to whole pixels), else the event's own.
+    // whole pixel, else the event's own. A mouse event's clientX is the pointer's cut to a whole number (measured on
+    // Chrome, mouse and touch: 100.7 and 100.2 give 100, 99.999 gives 99), so the pointer's place is kept only when it
+    // cuts to the event's. Dropped when the mouse leaves the box, on pointercancel and on blur.
     exactOf(event) {
       const p = this.pointerHit;
-      return p && Math.abs(p[0] - event.clientX) < 1 && Math.abs(p[1] - event.clientY) < 1 ? p : [event.clientX, event.clientY];
+      return p && Math.trunc(p[0]) === event.clientX && Math.trunc(p[1]) === event.clientY ? p : [event.clientX, event.clientY];
     }
     // A mouse event's place and pick: { at (client px), hit }. A tap's events (from touch: sourceCapabilities.firesTouchEvents)
     // whose place picks nothing go where Blink's touch adjustment moves them on the SVG page (pick.js, adjust), and are
     // picked there (that place kept as the mouse's, hitAt, for the frames after). Mouse and pen events are picked where
     // they are.
+    // The events come to the canvas (their target), so nothing lies over the point: no cover test there (2.4). The place a
+    // tap is moved to may lie under the page's controls: tested.
     eventPick(event) {
-      const at = this.exactOf(event), hit = this.pickClient(at[0], at[1]);
+      const at = this.exactOf(event), hit = this.pickClient(at[0], at[1], event.target !== this.canvas);
       const caps = event.sourceCapabilities, input = this.pickInput;
       // Blink adjusts every tap, but one that picks something stayed on it in all but 1 of 1370 measured taps.
       if (hit || !(caps && caps.firesTouchEvents) || !input || (this.testPick && this.testPick.noTouchAdjust)) return { at, hit };
@@ -383,9 +393,9 @@
       if (!adj) return { at, hit };
       return { at: [adj.x + rect.left, adj.y + rect.top], hit: this.pickAt(adj.x, adj.y) };
     }
-    pickClient(clientX, clientY) {
+    pickClient(clientX, clientY, cover = true) {
       const rect = this.frameRect || this.container.getBoundingClientRect();
-      return this.pickAt(clientX - rect.left, clientY - rect.top);
+      return this.pickAt(clientX - rect.left, clientY - rect.top, cover);
     }
     // After a drawn frame (render): what lies under the resting mouse may have changed (a wheel, a travel, a re-made mark,
     // the names placed again, a scroll that moved the box), and Chrome's hover update would see it (1.4.2). The geometry
@@ -397,7 +407,7 @@
       if (!(x >= 0 && y >= 0 && x < bw && y < bh)) return;
       const geo = TauGLPick.at(input, x, y);
       if (TauGLHover.key(geo) === TauGLHover.key(m.under) && TauGLPick.present(input, m.under)) return;
-      this.applyHover(TauGLHover.frame(m, this.hoverView(), geo ? this.pickAt(x, y) : null, this.presentNow));
+      this.applyHover(TauGLHover.frame(m, this.hoverView(), geo ? this.pickAt(x, y, 'resting') : null, this.presentNow));
       this.tooltipUpdate(false);
     }
     // The tooltip's owner (6): what is under the mouse, if it has a title (roadmaps, layers, papers drawn, the sun with a
@@ -1029,23 +1039,31 @@
     // graph.js's pick finds it: { id, kind, tier, index }, or null. As graph.js's, nothing is found where something
     // outside the box lies over the point (the page's controls, a dialog; testPick.cover false, a control, skips that).
     // The page's layout is read only where the geometry found something. Kept for the same point and frame.
-    pickAt(x, y) {
+    // cover false: the caller knows nothing lies over the point (an event whose target is the canvas); 'resting': the
+    // resting mouse's point after a frame (hoverFrame), whose cover test is remembered (covered).
+    pickAt(x, y, cover = true) {
       const input = this.pickInput;
       if (!input || this.destroyed) return null;
       const cache = this.pickCache;
-      if (cache && cache.x === x && cache.y === y && cache.version === this.pickVersion) return cache.hit;
+      if (cache && cache.x === x && cache.y === y && cache.version === this.pickVersion && cache.cover === cover) return cache.hit;
       const started = performance.now();
       let hit = TauGLPick.at(input, x, y);
-      if (hit && this.covered(x, y)) hit = null;
+      if (hit && cover && this.covered(x, y, cover === 'resting')) hit = null;
       this.pickMs = performance.now() - started;
-      this.pickCache = { x, y, version: this.pickVersion, hit };
+      this.pickCache = { x, y, version: this.pickVersion, cover, hit };
       return hit;
     }
     // Whether something outside the box lies over its point x, y (CSS px from its corner): the page's controls, a dialog.
-    covered(x, y) {
+    // Through the frame's place of the box (frameRect), not a fresh layout read. remember (the resting mouse, hoverFrame):
+    // the answer is kept for the same client point until the next mouse event (coverMemo), so a mouse resting over a
+    // control above a mark costs one elementFromPoint, not one a frame.
+    covered(x, y, remember) {
       if (this.testPick && this.testPick.cover === false) return false;
-      const box = this.container.getBoundingClientRect(), top = document.elementFromPoint(box.left + x, box.top + y);
-      return !top || !this.container.contains(top);
+      const box = this.frameRect || this.container.getBoundingClientRect(), cx = box.left + x, cy = box.top + y, memo = this.coverMemo;
+      if (remember && memo && memo.x === cx && memo.y === cy) return memo.covered;
+      const top = document.elementFromPoint(cx, cy), covered = !top || !this.container.contains(top);
+      if (remember) this.coverMemo = { x: cx, y: cy, covered };
+      return covered;
     }
     pick(x, y) { const hit = this.pickAt(x, y); return hit ? { id: hit.id, kind: hit.kind, tier: hit.tier } : null; }
     // Where an object's mark is drawn, { x, y, r } in the box's pixels (graph.js, screenOf): the sun's disc while its
@@ -1158,8 +1176,15 @@
     }
     // The objects Tab walks through, in its order, with their names (graph.js, tabStops): a due refresh flushed first.
     tabStops() {
-      if (this.stopsPending && !this.gesturing()) this.refreshStops();
+      this.flushStops();
       return this.stops.list();
+    }
+    // A due refresh run now (Tab, tabStops), outside a gesture: a frame still to come (a camera, a progress or a disk set
+    // since the last) is drawn first, so that the stops are those of the present camera, not of the last frame.
+    flushStops() {
+      if (this.destroyed || this.gesturing()) return;
+      if (this.renderScheduled) this.render();
+      if (this.stopsPending) this.refreshStops();
     }
     // The object of an element of the chart (graph.js, pickOf): a stop's.
     pickOf(element) {
