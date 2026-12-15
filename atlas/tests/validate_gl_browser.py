@@ -247,7 +247,7 @@ def open_page(browser, renderer, record_errors=True, init=None, **context):
     page.evaluate('() => TauExplorer.lazy.all()')
     # GL draws names from step G2b on: the parts before it compare other layers, with the SVG's names hidden (HIDE_SVG):
     # there GL draws none either (graph-gl.js, testNames). The names' own parts set it as they need.
-    if renderer == 'gl' and PROFILE['part'] not in ('names', 'namepix', 'picking', 'picking-links', 'picking-live'):
+    if renderer == 'gl' and PROFILE['part'] not in ('names', 'namepix', 'picking', 'picking-links'):
         page.evaluate("() => { const g = TauExplorer.graph; if (g && g.render) { g.testNames = false; g.scheduleRender(); } }")
     # The parts of steps G1-G2c compare GL with SVG pages that draw no links (NO_LINKS, or the link layer hidden): GL
     # draws and picks none there either (testLinks.none), as before G3. G3's own parts (PARTS_G3) have them.
@@ -3484,15 +3484,27 @@ def links_part(browser):
 
 
 # ----- part picking-links (DESIGN-V2-G3.md 10.2 "picking", extended; a part of its own beside G2c's picking) -------------
-# Each link's edges, from GL's own hit polyline (linkPoints): at 5 fractions, points 7 -+ .3 px across; and .3 px beyond
-# and before each butt end. Points within .3 px of another link's band or end skipped.
+# Each link's edges, from GL's own hit polyline (linkPoints): at 3 fractions, points 7 -+ .3 px across (the normal from
+# a chord .002 of the length centred on the point: a chord .01 long from it tilted the normal enough on curved links to
+# put a 7.3 px point at 7.0); and .3 px beyond and before each butt end.
 LINK_EDGE_POINTS = """() => { const g = TauExplorer.graph, st = g.linkState, out = [], b = g.chartBox(); if (!st) return out;
-  st.links.forEach(l => { const pts = g.linkPoints(l.id, [0, .002, .25, .26, .5, .51, .75, .76, .998, 1]);
-    [[2, 3], [4, 5], [6, 7]].forEach(([i, j]) => { const a = pts[i], c = pts[j], dx = c[0] - a[0], dy = c[1] - a[1], L = Math.hypot(dx, dy) || 1, nx = -dy / L, ny = dx / L;
+  st.links.forEach(l => { const pts = g.linkPoints(l.id, [0, .002, .249, .25, .251, .499, .5, .501, .749, .75, .751, .998, 1]);
+    [[2, 3, 4], [5, 6, 7], [8, 9, 10]].forEach(([h, i, j]) => { const a = pts[i], c = pts[j], d = pts[h], dx = c[0] - d[0], dy = c[1] - d[1], L = Math.hypot(dx, dy) || 1, nx = -dy / L, ny = dx / L;
       [6.7, 7.3, -6.7, -7.3].forEach(o => out.push([a[0] + nx * o, a[1] + ny * o, l.id, Math.abs(o) < 7])); });
-    [[0, 1], [9, 8]].forEach(([i, j]) => { const a = pts[i], c = pts[j], dx = a[0] - c[0], dy = a[1] - c[1], L = Math.hypot(dx, dy) || 1;
+    [[0, 1], [12, 11]].forEach(([i, j]) => { const a = pts[i], c = pts[j], dx = a[0] - c[0], dy = a[1] - c[1], L = Math.hypot(dx, dy) || 1;
       [[.3, false], [-.3, true]].forEach(([o, inside]) => out.push([a[0] + dx / L * o, a[1] + dy / L * o, l.id, inside])); }); });
   return out.filter(p => p[0] >= 0 && p[1] >= 0 && p[0] < b.width && p[1] < b.height); }"""
+# Knife-edge: how far a point (box px) is from the edge of a link's 7 px band, on the exact cut curve (GL's link state,
+# the same curves as the SVG's: the links fixture); Infinity for an id that is no link. A difference within .06 px of a
+# link's band edge is left out (Blink's stroke hit test and GL's hit polyline, sag <= .05 px, are each that close to the
+# exact curve), counted, at most 1% of the points.
+KNIFE = """(rows) => { const g = TauExplorer.graph, st = g.linkState, t = g.transform, f = g.boxFit(), L = TauGLLinks;
+  return rows.map(([x, y, ids]) => Math.min(...ids.map(id => { const i = st ? st.links.findIndex(l => l.id === id) : -1; if (i < 0) return Infinity;
+    const l = st.links[i], s = st.cuts[2 * i], e = st.cuts[2 * i + 1], d = u => { const p = L.point(l, u); return Math.hypot(f.x + (p[0] * t.k + t.x) * f.fit - x, f.y + (p[1] * t.k + t.y) * f.fit - y); };
+    let j0 = 0; const N = 2000; for (let j = 1; j <= N; j++) if (d(s + (e - s) * j / N) < d(s + (e - s) * j0 / N)) j0 = j;
+    let lo = s + (e - s) * Math.max(0, j0 - 1) / N, hi = s + (e - s) * Math.min(N, j0 + 1) / N;
+    for (let n = 0; n < 80; n++) { const a = lo + (hi - lo) / 3, c = hi - (hi - lo) / 3; if (d(a) < d(c)) hi = c; else lo = a; }
+    return Math.abs(d((lo + hi) / 2) - 7); }))); }"""
 
 
 def picking_links_compare(name, svg, gl, test=None, record_it=True):
@@ -3512,10 +3524,19 @@ def picking_links_compare(name, svg, gl, test=None, record_it=True):
     for p, x, y_ in zip(points, a, b):
         if not near_edge(p[0], p[1], rects, .3) and x != y_:
             problems.append(['link edge', *p, x, y_])
+    knife = 0
+    if problems and test is None:
+        ids = lambda *picks: [q[0] for q in picks if q and q[1] == 'link']
+        rows = [[q[1], q[2], ids(q[3], q[4])] if q[0] == 'grid' else [q[1], q[2], ids(q[5], q[6])] for q in problems]
+        near = gl.evaluate(KNIFE, rows)
+        kept = [q for q, k in zip(problems, near) if k >= .06]
+        knife, problems = len(problems) - len(kept), kept
+        if knife > (len(grid_s) + len(points)) / 100:
+            problems.append(['knife-edge points over 1%', knife])
     if test is not None:
         gl.evaluate("() => { const g = TauExplorer.graph; g.testPick = null; g.render(); }")
     if record_it:
-        numbers['picking links ' + name] = {'grid': len(grid_s), 'edge points': len(points), 'problems': len(problems)}
+        numbers['picking links ' + name] = {'grid': len(grid_s), 'edge points': len(points), 'problems': len(problems), 'knife-edge left out': knife}
         record('Picking links %s: GL pick equals SVG pick on the grid and at the links\' edges (%d points)' % (name, len(points)), not problems and len(points) > 0, problems[:10])
     return problems
 
@@ -3550,6 +3571,12 @@ def picking_links(browser):
 CARD_STATE = "() => TauExplorer.graph.debugState().card"
 
 
+# The card's picture: mean per-channel difference over its crop. The design said 1 level; measured 4.4-4.5 on three
+# cards with boxes 0 px apart and texts equal (software rental, G3 run 2026-12-15: the same text rasterised a fraction
+# of a pixel apart, antialiasing level), the GL card moved 1 px (a control) 15.0: at about 1.8 times the measured, 8.
+CARD_MEAN = 8.
+
+
 def card_crop(page, card, pad=0):
     image = shot(page)
     ratio = image.shape[1] / page.evaluate("() => TauExplorer.graph.chartBox().width")
@@ -3568,10 +3595,14 @@ def card_compare(name, svg, gl, control=False):
     ca, cb = card_crop(svg, a), card_crop(gl, a)
     h, w = min(ca.shape[0], cb.shape[0]), min(ca.shape[1], cb.shape[1])
     mean = float(np.abs(ca[:h, :w] - cb[:h, :w]).mean())
-    ok = max(boxes) <= .5 and same_text and mean <= 1
+    ok = max(boxes) <= .5 and same_text and mean <= CARD_MEAN
     numbers['card ' + name] = {'box apart': round(max(boxes), 3), 'text equal': same_text, 'mean': round(mean, 3)}
+    if not ok and not control:  # both crops kept for a look
+        folder = failure_dir('card ' + name)
+        for label, crop in (('svg', ca), ('gl', cb)):
+            Image.fromarray(np.clip(crop, 0, 255).astype(np.uint8)).save(folder / ('%s.png' % label))
     if not control:
-        record('Card %s: boxes within .5 px, caption, prefixes and names equal, picture mean <= 1 level' % name, ok, [numbers['card ' + name], a, b])
+        record('Card %s: boxes within .5 px, caption, prefixes and names equal, picture mean <= %s levels' % (name, CARD_MEAN), ok, [numbers['card ' + name], a, b])
     return ok
 
 

@@ -358,6 +358,8 @@ def round_trip(page, scope):
     record(scope + ': a new, a merged and a closed star go on from their ages', all(on(c) for c in clocks) and young >= {'new', 'merged', 'closed'}, clocks)
     copy = result['copy']
     copied, source = drawn_only(copy['debug'], result['drawn']), drawn_only(copy['source'], result['drawn'])
+    for d in (copied, source):  # the stars' looks run on between the two reads (G3): by key, state and place
+        d['live'] = [[s['key'], s['state'], round(s['x'], 3), round(s['y'], 3)] for s in d.get('live') or []]
     differs = sorted(key for key in set(copied) | set(source) if copied.get(key) != source.get(key))
     record(scope + ': a fresh TauGraph given the state draws the same (debugState, marks) and holds the same state', copy['samePlace'] and not differs
            and copy['marks'] == copy['sourceMarks'] and same_but_clocks(copy['state'], copy['sourceState']),

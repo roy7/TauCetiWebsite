@@ -1108,6 +1108,9 @@
 
     // ----- data ------------------------------------------------------------------
     setUniverse(universe, settings) {
+      // The links' edge index is made again for every universe given (graph.js, setUniverse: indexEdges), the same object
+      // given again with edges added included (the paper links' tests do so; G3 card part found it).
+      this.edgeIndexOf = null;
       settings = settings || {};
       // Progress given for another universe's objects does not carry over: the SVG renderer writes it onto the objects
       // themselves, so a new universe starts from its own (the same universe given again keeps it).
