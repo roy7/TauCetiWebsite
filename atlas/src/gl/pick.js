@@ -112,28 +112,31 @@
     const test = input.test || {}, nearest = !!test.touchNearest;
     const h = (size || test.touchSize || TOUCH) / 2, L = x - h, T = y - h, R = x + h, B = y + h, t = input.camera, f = input.fit.fit, k = t.k;
     const sx = mx => input.fit.x + (mx * k + t.x) * f, sy = my => input.fit.y + (my * k + t.y) * f;
-    let best = null, bestScore = Infinity;
-    const consider = (hit, l, tp, r, b, round) => {
+    // The best so far as numbers (its tier, index, where its events land); its hit object is built once, at the end.
+    let bestTier = null, bestIndex = -1, bestX = 0, bestY = 0, bestScore = Infinity;
+    const consider = (tier, index, l, tp, r, b, round) => {
       const il = Math.max(L, l), it = Math.max(T, tp), ir = Math.min(R, r), ib = Math.min(B, b);
       if (!(ir > il && ib > it)) return;
       const dx = Math.max(l - x, 0, x - r), dy = Math.max(tp - y, 0, y - b);
       if (round) { const cx = (l + r) / 2, cy = (tp + b) / 2, rr = (r - l) / 2; const ex = Math.max(L - cx, 0, cx - R), ey = Math.max(T - cy, 0, cy - B); if (ex * ex + ey * ey > rr * rr) return; }
       const score = (nearest ? 0 : 1 - (ir - il) * (ib - it) / Math.max(Math.min(2 * h, r - l) * Math.min(2 * h, b - tp), 1)) + (dx * dx + dy * dy) / (.25 * 8 * h * h);
-      if (score < bestScore) { bestScore = score; best = { hit, x: dx === 0 && dy === 0 ? x : Math.round((il + ir) / 2), y: dx === 0 && dy === 0 ? y : Math.round((it + ib) / 2) }; }
+      if (score < bestScore) { bestScore = score; bestTier = tier; bestIndex = index; bestX = dx === 0 && dy === 0 ? x : Math.round((il + ir) / 2); bestY = dx === 0 && dy === 0 ? y : Math.round((it + ib) / 2); }
     };
-    const circle = (hit, mx, my, rad) => { const cx = sx(mx), cy = sy(my); consider(hit, cx - rad, cy - rad, cx + rad, cy + rad, true); };
+    const circle = (tier, index, mx, my, rad) => { const cx = sx(mx), cy = sy(my); consider(tier, index, cx - rad, cy - rad, cx + rad, cy + rad, true); };
     const a = input.artefacts, la = input.lists.artefacts, ar = (input.coarse ? 14 : 10) * f;
-    for (let j = la.length - 1; j >= 0; j--) { const i = la[j]; circle({ id: input.ids.artefacts[i], kind: 'artefact', tier: 'artefact', index: i }, a.x[i], a.y[i], ar); }
+    for (let j = la.length - 1; j >= 0; j--) { const i = la[j]; circle('artefact', i, a.x[i], a.y[i], ar); }
     const s = input.stars, ls = input.lists.stars;
-    for (let j = ls.length - 1; j >= 0; j--) { const i = ls[j]; circle({ id: input.ids.stars[i], kind: 'star', tier: 'star', index: i }, s.x[i], s.y[i], starHitR(s.r[i], s.nearest[i], k, input.coarse) * k * f); }
+    for (let j = ls.length - 1; j >= 0; j--) { const i = ls[j]; circle('star', i, s.x[i], s.y[i], starHitR(s.r[i], s.nearest[i], k, input.coarse) * k * f); }
     const m = input.roadmaps, lr = input.lists.roadmaps, flags = input.flags, base = input.offsets.roadmaps;
     for (let j = lr.length - 1; j >= 0; j--) {
       const i = lr[j], resolved = !!(flags[(base + i) * 2] & RESOLVED), r = m.r[i];
-      circle({ id: input.ids.roadmaps[i], kind: 'constellation', tier: 'roadmap', index: i }, m.x[i], m.y[i], Math.max(roadmapHitR(r, m.spacing[i], resolved, k, input.coarse), resolved ? 0 : roadmapBeaconR(r, !!m.unmapped[i], false, k)) * k * f);
+      circle('roadmap', i, m.x[i], m.y[i], Math.max(roadmapHitR(r, m.spacing[i], resolved, k, input.coarse), resolved ? 0 : roadmapBeaconR(r, !!m.unmapped[i], false, k)) * k * f);
     }
     const sun = input.sun;
-    if (sun && input.disk) circle({ id: sun.id, kind: 'core', tier: 'core', index: -1 }, sun.x, sun.y, sun.r * 2.1 * k * f);
-    return best;
+    if (sun && input.disk) circle('core', -1, sun.x, sun.y, sun.r * 2.1 * k * f);
+    if (bestTier === null) return null;
+    const ids = bestTier === 'roadmap' ? input.ids.roadmaps : bestTier === 'star' ? input.ids.stars : bestTier === 'artefact' ? input.ids.artefacts : null;
+    return { hit: { id: ids ? ids[bestIndex] : sun.id, kind: KIND[bestTier], tier: bestTier, index: bestIndex }, x: bestX, y: bestY };
   }
 
   // Whether a pick's object is still in the frame described by input (the hover machine's removal rule, 3.1): a mark
