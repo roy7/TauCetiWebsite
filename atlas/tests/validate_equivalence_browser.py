@@ -776,7 +776,12 @@ def neutral_diff(a, b, tip=False, focus_head=None, notes=None, drag=False):
             strict = [i for i, x in only if i not in room]
             if strict:
                 out.append(f'labelBoxes with the disk {"/".join(sorted(disk))}: names shown, hidden or moved away from its names: {clip(strict)}')
-            excused.append(f'DISK NAMES RULE, disk {"/".join(sorted(disk))}: {len(dn)} base disk names left out; {len(set(ba) & set(bb)) - len([i for i in room if i in ba and i in bb])} names compared, {len(room)} shown, hidden or moved where its names lie' + (f': {clip(room)}' if room else ''))
+            # A cap, so that the rule cannot excuse every name: at most half of the names in play (either page's,
+            # disk names left out) may be so counted (measured: keys step 11 had 9 of 23).
+            total = len(set(ba) | set(bb))
+            if len(room) * 2 > total:
+                out.append(f'labelBoxes with the disk {"/".join(sorted(disk))}: {len(room)} of {total} names shown, hidden or moved where its names lie, over half: {clip(room)}')
+            excused.append(f'DISK NAMES RULE, disk {"/".join(sorted(disk))}: {len(dn)} base disk names left out; {len(set(ba) & set(bb)) - len([i for i in room if i in ba and i in bb])} names compared, {len(room)} of {total} shown, hidden or moved where its names lie (cap: half)' + (f': {clip(room)}' if room else ''))
             keep = (set(ba) & set(bb)) - set(room) - set(strict)
             room_nodes = {(ba.get(i) or bb[i])['nodeId'] for i in room}
             la, lb = [x for x in la if x['id'] in keep], [x for x in lb if x['id'] in keep]
@@ -1084,9 +1089,15 @@ class Run:
             one(self.base, SEED, widths)
             one(self.base, SETTLE)
             a2 = one(self.base, NEUTRAL, [HIT_GRID, self.mouse if pointer else None, tip, SCOPE])
-        finally:
-            one(self.base, UNSEED); one(self.base, SETTLE)
-            after = one(self.base, HOLD_OFF)
+        except BaseException as first:
+            # The original error stands: one in putting the page back is only added to it.
+            try:
+                one(self.base, UNSEED); one(self.base, SETTLE); one(self.base, HOLD_OFF)
+            except Exception as e:
+                raise CheckError(f'{first} (and putting the SVG page back failed too: {type(e).__name__}: {str(e)[:300]})') from first
+            raise
+        one(self.base, UNSEED); one(self.base, SETTLE)
+        after = one(self.base, HOLD_OFF)
         if after != hovered:
             raise CheckError(f're-placing the SVG page\'s names changed its hoveredId ({hovered} -> {after}): the hold leaked')
         # Only what the names decide is taken from the page so placed: their boxes and count, the grid's picks, the pick
@@ -1129,9 +1140,18 @@ class Run:
                   + (f'  differs: {len(problems)}' if problems else ''), flush=True)
         known = KNOWN_DIFFERENCES.get((self.seq, name)) if RENDERERS == ('svg', 'gl') else None
         if problems and known:
-            # A declared difference (KNOWN_DIFFERENCES): said, and the sequence goes on (the next step puts the state back).
-            self.known.append([self.count, name, known, problems[0]])
-            self.notes.append(f'step {self.count}: DECLARED DIFFERENCE ({known}): {clip(problems[0], 200)}')
+            # A declared difference (KNOWN_DIFFERENCES): only if its matcher finds it and nothing else differs. Every
+            # problem so excused is said, and the sequence goes on (the next step puts the state back).
+            why, match = known
+            m = match(a, b)
+            if m is None:
+                raise Differs(['not the declared difference (' + clip(why, 120) + '): its matcher does not find it'] + problems)
+            b2, put = m
+            rest = neutral_diff(a, b2, tip, focus_head, None, drag)
+            if rest:
+                raise Differs([f'beyond the declared difference ({clip(why, 120)}): {p}' for p in rest] + ['the step\'s problems: '] + problems)
+            self.known.append([self.count, name, why, put])
+            self.notes.append(f'step {self.count}: DECLARED DIFFERENCE ({clip(why, 120)}), excused: ' + ' | '.join(put))
             self.where = f'after step {self.count}, "{name}"'
             return
         if problems:
@@ -1832,18 +1852,65 @@ SEQUENCES = [
     ('tooltips', '/atlas/', DESKTOP, False, True, False, 8, seq_tooltips),
     ('tooltips-phone', '/atlas/', PHONE, True, True, False, 2, seq_tooltips_phone),
 ]
-# Declared differences between the SVG and the GL page (svg,gl only), by (sequence, step name): the step's difference is
-# printed as declared and the sequence goes on; any other difference still stops it.
+def gl_picks_paper(paper):
+    """KNOWN_DIFFERENCES matcher: the SVG page selects nothing at a tap, the GL page selects `paper`. Returns (the head's
+    record with what follows from that selection put back to the base's, [the fields put back that differed]), or None
+    where the records do not show it (the step then fails as any other). Put back: the selection and hover, the app's
+    state (the paper open) and with it the chart's size (the paper's panel takes height), and, only where the cameras
+    differ (the SVG tap on the background moved it), what the camera decides: transform, visible counts, the names, tab
+    stops, the grid's picks, the pick, cursor and tooltip at the pointer, tooltipOf. The focus only where GL's is on the
+    paper and SVG's on no mark (the selection moves it). Compared as ever: other focus, disk, links, busy, clicks'
+    suppression."""
+    def match(a, b):
+        sa, sb = a['state'], b['state']
+        put = []  # the fields put back that differed: [text]
+        def back(dst, src, k, where):
+            if dst.get(k) != src.get(k): put.append(f'{where}.{k}: base {clip(src.get(k), 80)} / head {clip(dst.get(k), 80)}')
+            dst[k] = src.get(k)
+        if sa['selectedId'] is not None or sb['selectedId'] != paper:
+            return None
+        b2 = json.loads(json.dumps(b))
+        # The paper open on the GL page (app state) opens its panel, which takes height from the chart: the size too.
+        if sa['app'] != sb['app']:
+            back(b2['state'], sa, 'size', 'state')
+        for k in ('hoveredId', 'selectedId', 'app'):
+            back(b2['state'], sa, k, 'state')
+        for k in ('selectedId', 'hoveredId'):
+            back(b2['query'], a['query'], k, 'debugState()')
+        # The selection moves the focus to the selected mark: excused only where the GL page's focus is on the paper and
+        # the SVG page's on no mark.
+        if sb['focus'].get('id') == paper and sa['focus'].get('id') is None:
+            back(b2['state'], sa, 'focus', 'state')
+            for k in ('focus', 'lastFocus'):
+                if paper in json.dumps(b['query'].get(k)): back(b2['query'], a['query'], k, 'debugState()')
+        if sa['transform'] != sb['transform'] and not transform_noise(sa['transform'], sb['transform']):
+            back(b2['state'], sa, 'transform', 'state')
+            for k in ('transform', 'visible', 'labelVisible', 'headingVisible', 'nameVisible', 'resolved', 'labelBoxes'):
+                back(b2['query'], a['query'], k, 'debugState()')
+            for k in ('stops', 'joinOrder', 'reach', 'tooltips'):
+                back(b2, a, k, 'record')
+            if a.get('pointer') and b2.get('pointer'):
+                for k in ('pick', 'cursor', 'tooltip', 'shown'):
+                    if k in a['pointer']: back(b2['pointer'], a['pointer'], k, 'pointer')
+        return b2, put
+    return match
+
+
+# Declared differences between the SVG and the GL page (svg,gl only), by (sequence, step name): (why, matcher). The
+# matcher (gl_picks_paper) takes the expected difference out of the head's record; the step passes as declared only if
+# the records are then equal, and every problem so excused is printed; any other difference still stops the sequence.
 KNOWN_DIFFERENCES = {
-    ('touch-hits', 'tap test:paper-1 ray 2, outside its edge'):
+    ('touch-hits', 'tap test:paper-1 ray 2, outside its edge'): (
         'SVG: the tap selects nothing (Blink\'s touch adjustment scores the roadmap group\'s DOM box, disc and select ring, '
         'over the paper\'s and re-hit-tests at the tap: background, selection cleared, camera moved); GL picks the paper '
         '(its own hit boxes; matching the DOM box made the grid taps worse, 814 vs 836 of 841). DESIGN-V2-G2C.md, implementation decisions',
+        gl_picks_paper('test:paper-1')),
     # The same paper on its fourth ray (step 48; reached once step 44 no longer stops the sequence): the tap lies inside
     # the roadmap group's DOM box (score 0 against the paper's .54, diag9b on rh-b), the same mechanism.
-    ('touch-hits', 'tap test:paper-1 ray 3, outside its edge'):
+    ('touch-hits', 'tap test:paper-1 ray 3, outside its edge'): (
         'as ray 2: SVG selects nothing (the tap lies inside ModularCurves\' group box, score 0 against the paper\'s .54, and its '
         're-hit-test finds nothing); GL picks the paper. DESIGN-V2-G2C.md, implementation decisions',
+        gl_picks_paper('test:paper-1')),
 }
 
 # --scope g2c (DESIGN-V2-G2C.md 9.1): the sequences run, with their least step counts once the link steps are left out
@@ -1965,8 +2032,9 @@ def main():
                 problems.append(f'page errors: base {errors["base"][:3]} / head {errors["head"][:3]}')
             entry = {'sequence': name, 'steps': steps, 'where': where, 'seconds': round(time.time() - t, 1), 'ok': not problems, 'problems': problems, 'page_errors': errors, 'notes': notes,
                      'reseeded': r.reseeded, 'declared': r.known}
-            for step, sname, why, first in r.known:
-                print(f'     declared difference in {name}, step {step} "{sname}": {why}; it differed by: {clip(first, 200)}', flush=True)
+            for step, sname, why, put in r.known:
+                print(f'     declared difference in {name}, step {step} "{sname}": {why}; excused ({len(put)}):', flush=True)
+                for p in put: print(f'       {p}', flush=True)
             if args.past_structure:
                 entry['ok'] = not problems and not r.structure
                 entry.update({'outcome': 'behaviour differs' if problems else 'structure differs' if r.structure else 'equal',
@@ -2010,19 +2078,20 @@ def main():
     finally:
         for side in sides: side.stop()
         for server, _ in servers: server.shutdown()
+        # Run.measured's passes (names re-placed with the GL page's widths): counted; more than a tenth of the steps is a
+        # failure of the run (the names would then be mostly unchecked). Counted before the report is written, so that
+        # its status agrees with the exit status.
+        steps_all, reseeded = sum(e.get('steps', 0) for e in report), sum(e.get('reseeded', 0) for e in report)
+        if RENDERERS == ('svg', 'gl') and SCOPE == 'g2c':
+            disk_steps = [n for e in report for n in e.get('notes', []) if 'DISK NAMES RULE' in n]
+            moved = sum(int(m.group(1)) for n in disk_steps for m in [re.search(r'(\d+) of \d+ shown, hidden or moved', n)] if m)
+            print(f'names re-placed with the GL page\'s widths (Run.measured): {reseeded} of {steps_all} steps; declared differences met: {sum(len(e.get("declared", [])) for e in report)}; '
+                  f'disk names rule applied at {len(disk_steps)} steps ({moved} names shown, hidden or moved there, not compared)', flush=True)
+            if steps_all and reseeded > .1 * steps_all:
+                failed += 1
+                print(f'FAIL the run: {reseeded} of {steps_all} steps passed only with re-placed names (over 10%)', flush=True)
         if args.report:
             args.report.write_text(json.dumps({'status': status(error, failed, structural), 'error': error, 'past_structure': args.past_structure, 'sequences': report}, indent=1))
-    # Run.measured's passes (names re-placed with the GL page's widths): counted; more than a tenth of the steps is a
-    # failure of the run (the names would then be mostly unchecked).
-    steps_all, reseeded = sum(e.get('steps', 0) for e in report), sum(e.get('reseeded', 0) for e in report)
-    if RENDERERS == ('svg', 'gl') and SCOPE == 'g2c':
-        disk_steps = [n for e in report for n in e.get('notes', []) if 'DISK NAMES RULE' in n]
-        moved = sum(int(m.group(1)) for n in disk_steps for m in [re.search(r'(\d+) shown, hidden or moved', n)] if m)
-        print(f'names re-placed with the GL page\'s widths (Run.measured): {reseeded} of {steps_all} steps; declared differences met: {sum(len(e.get("declared", [])) for e in report)}; '
-              f'disk names rule applied at {len(disk_steps)} steps ({moved} names shown, hidden or moved there, not compared)', flush=True)
-        if steps_all and reseeded > .1 * steps_all:
-            failed += 1
-            print(f'FAIL the run: {reseeded} of {steps_all} steps passed only with re-placed names (over 10%)', flush=True)
     said = (f'{failed} where behaviour differs, {structural} where only the structure differs' if args.past_structure else f'{failed} with differences')
     print(f'{len(report)} sequences, {sum(e.get("steps", 0) for e in report)} steps, {said}{", stopped by an error" if error else ""} ({time.time() - t0:.0f} s)')
     return status(error, failed, structural)
