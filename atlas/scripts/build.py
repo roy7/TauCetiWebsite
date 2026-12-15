@@ -394,6 +394,7 @@ def build(output: Path, blueprints: Path | None = None, variant: str | None = No
         "GL_PASS": "src/gl/pass.js",
         "GL_PICK": "src/gl/pick.js",
         "GL_HOVER": "src/gl/hover.js",
+        "GL_LINKS": "src/gl/links.js",
         "GL_RINGPROGRAM": "src/gl/program-ring.js",
         "GL_STOPS": "src/gl/stops.js",
         "GL_TOOLTIP": "src/gl/tooltip.js",
