@@ -649,12 +649,26 @@ UNSEED = """() => { const g = TauExplorer.graph, own = window.__ownWidths; if (!
   window.__ownWidths = null; g.labelsDue = true; g.render(); for (let i = 0; i < 16 && g.labelsDue; i++) g.render(); return true; }"""
 # The head's pick() at each point a probe gave on the base: [[id, tier] or null].
 PICKS_AT = """(points) => { const g = TauExplorer.graph, b = g.chartBox(); return points.map(([x, y]) => { const p = g.pick(x - b.left, y - b.top); return p ? [p.id, p.tier] : null; }); }"""
+# Scope g3, GL mode: how far each point (client px) is from the edge of the named links' 7 px bands or cap lines, on
+# the GL page's exact cut curves (min over the ids; Infinity for no link): a grid point within .06 px of one is
+# knife-edge (Blink's stroke hit test and the hit polyline, sag <= .05 px, are each that close to the exact curve).
+KNIFE = """(rows) => { const g = TauExplorer.graph, st = g.linkState, t = g.transform, f = g.boxFit(), L = TauGLLinks, b = g.chartBox();
+  return rows.map(([cx, cy, ids]) => { const x = cx - b.left, y = cy - b.top; return Math.min(...ids.map(id => { const i = st ? st.links.findIndex(l => l.id === id) : -1; if (i < 0) return Infinity;
+    const l = st.links[i], s = st.cuts[2 * i], e = st.cuts[2 * i + 1], d = u => { const p = L.point(l, u); return Math.hypot(f.x + (p[0] * t.k + t.x) * f.fit - x, f.y + (p[1] * t.k + t.y) * f.fit - y); };
+    let j0 = 0; const N = 2000; for (let j = 1; j <= N; j++) if (d(s + (e - s) * j / N) < d(s + (e - s) * j0 / N)) j0 = j;
+    let lo = s + (e - s) * Math.max(0, j0 - 1) / N, hi = s + (e - s) * Math.min(N, j0 + 1) / N;
+    for (let n = 0; n < 80; n++) { const a = lo + (hi - lo) / 3, c = hi - (hi - lo) / 3; if (d(a) < d(c)) hi = c; else lo = a; }
+    const u = (lo + hi) / 2, side = Math.abs(d(u) - 7);
+    if (u - s > 1e-6 && e - u > 1e-6) return side;
+    const at = u - s <= 1e-6 ? s : e, p = L.point(l, at), q = L.point(l, at + (at === s ? 1e-4 : -1e-4)), tx = p[0] - q[0], ty = p[1] - q[1], tl = Math.hypot(tx, ty) || 1;
+    const px = (x - f.x) / f.fit / t.k - t.x / t.k, py = (y - f.y) / f.fit / t.k - t.y / t.k;
+    return Math.min(side, Math.abs(((px - p[0]) * tx + (py - p[1]) * ty) / tl * t.k * f.fit)); })); }); }"""
 
 
 def points_of(answer):
-    """The points [x, y] (client px) a probe's answer gives: an object with x, y; a list of them; a point [x, y]."""
+    """The points [x, y] (client px) a probe's answer gives: an object with x, y (or with points: a link's); a list of them; a point [x, y]."""
     if answer is None: return []
-    if isinstance(answer, dict): return [[answer['x'], answer['y']]] if 'x' in answer else []
+    if isinstance(answer, dict): return [[answer['x'], answer['y']]] if 'x' in answer else [p for p in answer.get('points') or [] if isinstance(p, list) and len(p) == 2]
     if isinstance(answer, list) and len(answer) == 2 and all(isinstance(v, (int, float)) for v in answer): return [answer]
     if isinstance(answer, list): return [p for a in answer for p in points_of(a)]
     return []
@@ -1110,6 +1124,31 @@ class Run:
             self.equal += 1
         self.where = f'after step {self.count}, "{name}"'
 
+    def knife(self, a, b, problems, tip, focus_head, drag):
+        """Scope g3: grid points where the pages pick apart and a link is either's answer, within .06 px of that link's
+        band edge or cap line on the GL page's exact curve (KNIFE), are knife-edge: taken as equal (noted). Returns the
+        problems left."""
+        ra, rb = a['reach'], b['reach']
+        # The grid point's exact place (its key is rounded to whole client px): box + grid/2 + n grid.
+        bx, by = b['box']
+        exact = lambda key: [o + HIT_GRID / 2 + round((int(v) - o - HIT_GRID / 2) / HIT_GRID) * HIT_GRID for v, o in zip(key.split(','), (bx, by))]
+        rows = [[*exact(x[0]), [p[1] for p in (x, y) if p[2] == 'link']] for x, y in zip(ra, rb) if x != y and 'link' in (x[2], y[2])]
+        if not rows: return problems
+        box = self.head.submit(lambda side: side.page.evaluate(KNIFE, rows))
+        if not box['done'].wait(600) or 'error' in box: return problems
+        keys = [x[0] for x, y in zip(ra, rb) if x != y and 'link' in (x[2], y[2])]
+        near = {key for key, k in zip(keys, box['value']) if k < .06}
+        if not near: return problems
+        b2 = json.loads(json.dumps(b))
+        b2['reach'] = [x if y[0] in near else y for x, y in zip(ra, rb)] + rb[len(ra):]
+        extra = []
+        left = neutral_diff(a, b2, tip, focus_head, extra, drag)
+        if len(left) < len(problems):
+            self.notes.extend(extra)
+            self.notes.append(f'{len(near)} grid point(s) knife-edge on a link\'s band (within .06 px) taken as equal')
+            return left
+        return problems
+
     def measured(self, a, b, problems, tip, pointer, focus_head, drag):
         """Scope g2c: whether a step's differences all come from text measurement. The renderers measure names apart
         (SVG getComputedTextLength into a widthCache keyed by font and text only, GL measureText by style: widths within
@@ -1174,6 +1213,8 @@ class Run:
         self.count += 1
         before = len(self.notes)
         problems = neutral_diff(a, b, tip, focus_head, self.notes, drag)
+        if problems and SCOPE == 'g3' and RENDERERS == ('svg', 'gl'):
+            problems = self.knife(a, b, problems, tip, focus_head, drag)
         if problems and SCOPE in ('g2c', 'g3') and RENDERERS == ('svg', 'gl'):
             problems = self.measured(a, b, problems, tip, pointer, focus_head, drag)
         self.notes[before:] = [f'step {self.count}: {n}' for n in self.notes[before:]]
@@ -1892,7 +1933,7 @@ CARD_AT = """(part) => { const card = document.querySelector('.tau-link-card'); 
   const r = card.querySelector('.tau-link-card-box').getBoundingClientRect(); return part === 'box' ? { x: r.left + 6, y: r.top + 4 } : { x: r.left - 30, y: r.bottom + 30 }; }"""
 # The open pull requests' stars of the base, their centres (client px), for the pointer.
 STARS_AT = """() => { const g = TauExplorer.graph, b = g.chartBox(); return g.debugState().live.map(s => ({ id: s.key, state: s.state, x: b.left + s.x, y: b.top + s.y })); }"""
-PROBES |= {REF_LINK, CARD_AT, STARS_AT}
+PROBES |= {REF_LINK, CARD_AT, STARS_AT, LINK}
 # Test papers and paper links on both pages (the published map has none): four papers on the roadmap, links from three
 # other roadmaps to the first.
 PAPERS_G3 = """(id) => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), c = u.byId.get(id), ring = c.r * 1.16, step = Math.min(Math.PI / 9, Math.PI * .8 / 4);
@@ -1903,6 +1944,7 @@ PAPERS_G3 = """(id) => { const g = TauExplorer.graph, u = TauExplorer.getUnivers
     u.artefactEdges = (u.artefactEdges || []).concat(others.map((o, i) => ({ source: o.id, target: 'test:paper-0', count: i ? 0 : 2, whole: i === 1 }))); }
   g.setUniverse(u, { camera: g.captureCamera() }); }"""
 RELATED_OF = """() => { const u = TauExplorer.getUniverse(), n = new Map(); (u.relatedEdges || []).forEach(e => [e.source, e.target].forEach(id => n.set(id, (n.get(id) || 0) + 1))); return [...n.keys()]; }"""
+PROBES.add(RELATED_OF)
 # The open pull requests at fixed ages and a frozen clock (10.3), on either renderer: testClock, restoreState, and on the
 # SVG page each star's CSS animations paused at its age.
 LIVE_SETUP = """([id, ages]) => { const g = TauExplorer.graph, item = (n, state, fresh) => ({ key: n + '@' + id, roadmapId: id, number: n, title: 'Check ' + n, url: 'https://example.invalid/' + n, user: 'checker', state, fresh });

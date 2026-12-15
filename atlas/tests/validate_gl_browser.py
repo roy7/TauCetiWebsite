@@ -1010,6 +1010,10 @@ def mark_compare(name, svg, gl, svg_hide=None, keep=True, kind=ALL_MARKS, focus=
         global own_mask
         if svg_hide is None:
             own_mask = np.abs(da).max(axis=2) > 2
+            # own='union' (G3 links): the pixels either page's own layer changes, so that light GL adds where the SVG
+            # has none (a dash's gap filled: the control 'dashes off') counts.
+            if own == 'union':
+                own_mask = own_mask | (np.abs(db).max(axis=2) > 2)
         da, db = da[own_mask][:, None, :], db[own_mask][:, None, :]
     if focus is not None:
         ratio = da.shape[1] / svg.evaluate("() => TauExplorer.graph.chartBox().width")
@@ -3381,7 +3385,7 @@ LINK_CAMERAS = """([id, layer]) => { const g = TauExplorer.graph, u = TauExplore
   const at = (x, y, k) => ({ x: W / 2 - x * k, y: H / 2 - y * k, k, width: W, height: H }), frame = (i, top) => { const t = g.transformWithHeadroom(g.footprint(i), top, 8); return { x: t.x, y: t.y, k: t.k, width: W, height: H }; };
   const E = TauGLLinksOf(u, id), longest = E.roadmap.sort((a, b) => b.len - a.len)[0], related = E.related.sort((a, b) => b.len - a.len)[0], p = u.byId.get('test:paper-0');
   const crossing = E.crossing;
-  return { overview: { x: o.x, y: o.y, k: o.k, width: W, height: H }, area: frame(c.galaxyId, 44), roadmap: frame(id, 36), layer: frame(id, 36), paper: at(p.x, p.y, 30),
+  return { overview: { x: o.x, y: o.y, k: o.k, width: W, height: H }, area: frame(c.galaxyId, 44), roadmap: frame(id, 36), layer: (s => s && s.constellationId ? frame(s.constellationId, 36) : frame(id, 36))(layer && u.byId.get(layer)), paper: at(p.x, p.y, 30),
     'long link': longest ? at(longest.mx, longest.my, 900) : null, 'reference deep': related ? at(related.ax + (related.bx - related.ax) * .9, related.ay + (related.by - related.ay) * .9, 900) : null,
     crossing: crossing ? at(crossing.x, crossing.y, crossing.k) : null };
   function TauGLLinksOf(u, id) {
@@ -3447,7 +3451,7 @@ def links_part(browser):
         record('Links %s: debugState().links equal (looks)' % name, states[0] == states[1], states)
         label = 'Links ' + name
         try:
-            result = mark_compare(label, svg, gl, kind=LINK_KIND, own=True)
+            result = mark_compare(label, svg, gl, kind=LINK_KIND, own='union')
         except ValueError as error:  # no pixel of the links' own (numpy: an empty mask): recorded, the next camera goes on
             record('Links %s: the links have pixels of their own on the SVG page' % name, False, str(error)[:200]); continue
         print('VALUES', label, json.dumps(result), flush=True)
@@ -3460,7 +3464,7 @@ def links_part(browser):
             record('Links %s heads: light within the arrowheads\' boxes (limit %s)' % (name, LIMITS['Links heads']['light']), heads['light'] <= LIMITS['Links heads']['light'], heads)
         for control in LINK_CONTROLS_AT.get(name, []):
             gl.evaluate("t => { const g = TauExplorer.graph; g.testLinks = t; g.render(); }", dict(LINK_TESTS)[control])
-            bad = mark_compare('Control %s, %s' % (label, control), svg, gl, kind=LINK_KIND, own=True, keep=False)
+            bad = mark_compare('Control %s, %s' % (label, control), svg, gl, kind=LINK_KIND, own='union', keep=False)
             cda, cdb, _, _ = mark_shots(svg, gl, kind=LINK_KIND)
             bad_heads = heads_light(svg, gl, cda, cdb)
             gl.evaluate("() => { const g = TauExplorer.graph; g.testLinks = null; g.render(); }")
@@ -3480,7 +3484,7 @@ def links_part(browser):
         camera = svg.evaluate("() => TauExplorer.graph.captureCamera()")
         for page in (svg, gl):
             page.evaluate(LINK_STATE, [camera, None, None, None, False])
-        result = mark_compare('Links ' + label, svg, gl, kind=LINK_KIND, own=True)
+        result = mark_compare('Links ' + label, svg, gl, kind=LINK_KIND, own='union')
         record(within('Links ' + label), passes(result, 'Links'), result)
         ctx_svg.close(); ctx_gl.close()
 
@@ -3813,7 +3817,12 @@ def fbo_identity(browser):
 
 
 # ----- parts live and livetiming (DESIGN-V2-G3.md 10.2, 10.3) ------------------------------------------------------------
-LIMITS.update({'Live': {'light': .1, 'mean': 20.}})
+# From the first software run (rh-b, v2-g3-4, 2026-12-15) at about 1.8 times the largest measured: stars of grow 2 or
+# more (the roadmap framed; ratio 2 and the phone also at the overview) mean <= .77, light <= .005 -> 1.4 and .01.
+# 'Small live': the overview at ratio 1 (halo 5.5 px, core 1.15 px, one device px each): mean 4.8-5.8, light .17-.32
+# (GL less light than the SVG's canvas sprites, quarter-octave sprites drawn down; antialiasing of shapes of a few px,
+# declared in design 13 as such, but over 10% of light: reported for a look) -> 10.4 and .58.
+LIMITS.update({'Live': {'light': .01, 'mean': 1.4}, 'Small live': {'light': .58, 'mean': 10.4}})
 LIVE_KIND = ('canvas.tau-live-canvas', ['live'])
 LIVE_STATE = "() => TauExplorer.graph.debugState().live.map(s => [s.key, s.state, +s.opacity.toFixed(3), +s.scale.toFixed(3), +s.group.toFixed(3)])"
 LIVE_CONTROLS = [('halo x1.1', {'halo': 1.1}), ('open stars\' phase ignored', {'noPhase': True}), ('nova peak scale 2.0', {'novaPeak': 2.0}), ('core colour #ffffff', {'coreColour': '#ffffff'}),
@@ -3869,7 +3878,8 @@ def live_part(browser):
                 record(name + ': debugState().live equal (looks within .01)', close and len(states[0]) > 0, states)
                 result = mark_compare(name, svg, gl, kind=LIVE_KIND, own=True)
                 print('VALUES', name, json.dumps(result), flush=True)
-                record(within(name), passes(result, 'Live'), result)
+                kind = 'Small live' if cname == 'overview' and ratio == 1 else 'Live'
+                record('Screenshot %s within the %s thresholds (%s)' % (name, kind, ', '.join('%s <= %s' % item for item in limits(kind).items())), passes(result, kind), result)
                 if label == 'ratio 1' and cname == 'roadmap framed' and tname == 'twinkle b':
                     for control, test in LIVE_CONTROLS:
                         # At the framing scale one star fills the view: each control at a camera centred on a star it
