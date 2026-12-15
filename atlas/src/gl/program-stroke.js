@@ -1,20 +1,21 @@
 /* Strokes of a width in CSS px (non-scaling strokes): the routes between areas (graph.js, drawGalaxies and paintRoutes;
    inventory 1.16), shown at .6 while one of their two areas is highlighted, and the roadmaps' figures (renderConstellations;
-   1.18), the lines between a resolved roadmap's layers. Step G3's links will be drawn here too.
+   1.18), the lines between a resolved roadmap's layers. Step G3's links share its piece construction (program-link.js).
 
    Each straight piece (scene.js, packStrokes) is one instanced quad round it. Where a piece meets the next piece of its
    curve the two quads share a mitred edge (each vertex shader builds it from both tangents), so that no pixel is drawn
-   twice and none is missed; a curve's ends are butt ends. Coverage is a box filter across the line, in device pixels,
+   twice and none is missed; a curve's ends are butt ends (context.js, STROKE_PIECE_GLSL, shared with the links). Coverage is a box filter across the line, in device pixels,
    from the pixel's place across and along the piece, which the quad's corners carry exactly. A line under a pixel wide
    keeps its light (the box filter's area), as the SVG renderer's hairlines about do. */
 (function () {
   'use strict';
-  const { CAMERA_GLSL, CAMERA_UNIFORMS, COVERAGE_GLSL, STATE_GLSL, NOWHERE } = window.TauGL;
+  const { CAMERA_GLSL, CAMERA_UNIFORMS, COVERAGE_GLSL, STATE_GLSL, STROKE_PIECE_GLSL, NOWHERE } = window.TauGL;
 
   const VERTEX = `#version 300 es
 precision highp float;
 ${CAMERA_GLSL}
 ${STATE_GLSL}
+${STROKE_PIECE_GLSL}
 uniform float u_area;     // the area highlighted (its index in universe.galaxies), or -1
 uniform float u_roadmaps; // the roadmaps' first index in the state texture
 uniform vec3 u_looks;     // the checks' factors (graph-gl.js, LOOKS): the width and the routes' opacity here
@@ -32,30 +33,13 @@ void main() {
   bool route = a_info.y < .5;
   bool on = route ? (u_area >= 0. && (abs(a_info.z - u_area) < .5 || abs(a_info.w - u_area) < .5)) : resolvedOf(stateOf(u_roadmaps + a_info.z)) && shown(stateOf(u_roadmaps + a_info.z));
   if (!on) { gl_Position = ${NOWHERE}; return; }
-  float s = devicePx(), width = a_info.x * u_looks.y, halfW = width * .5 + 1. / s;
-  vec2 s0 = toScreen(a_p0), s1 = toScreen(a_p1), d = s1 - s0;
-  float len = length(d);
-  vec2 t = len > 0. ? d / len : vec2(1., 0.), n = vec2(-t.y, t.x);
-  bool atEnd = a_corner.x > 0.;
-  vec2 joined = atEnd ? a_joins.zw : a_joins.xy;
-  float side = a_corner.y, along;
-  vec2 offset;
-  if (dot(joined, joined) > .25) {
-    // The mitre: the normals of the two pieces averaged; the vertex lies on it where its distance across is halfW (half the width and a device pixel).
-    // (Two pieces that turn back on each other have no mitre: the vertex then lies straight across.)
-    vec2 mn = n + vec2(-joined.y, joined.x), m = dot(mn, mn) > 1e-6 ? normalize(mn) : n;
-    offset = m * (side * halfW / max(dot(m, n), .2));
-    along = dot(offset, t) + (atEnd ? len : 0.);
-  } else {
-    float out_ = (atEnd ? 1. : -1.) / s;
-    offset = n * side * halfW + t * out_;
-    along = (atEnd ? len : 0.) + out_;
-  }
-  v_place = vec2(along, side * halfW);
+  float width = a_info.x * u_looks.y, len;
+  vec2 place, at = strokePiece(a_corner, toScreen(a_p0), toScreen(a_p1), a_joins, width, place, len);
+  v_place = place;
   float alpha = a_paint.a * (route ? u_looks.z : u_figureLook);
   v_paint = vec4(a_paint.rgb * alpha, alpha);
   v_piece = vec4(len, width, dot(a_joins.xy, a_joins.xy) > .25 ? 0. : 1., dot(a_joins.zw, a_joins.zw) > .25 ? 0. : 1.);
-  gl_Position = toClip((atEnd ? s1 : s0) + offset);
+  gl_Position = toClip(at);
 }`;
 
   const FRAGMENT = `#version 300 es

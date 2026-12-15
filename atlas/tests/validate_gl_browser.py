@@ -3339,6 +3339,126 @@ def link_measure(browser):
     ctx.close()
 
 
+# ----- part links (DESIGN-V2-G3.md 10.2) -------------------------------------------------------------------------------
+# Provisional limits (the links' own pixels, mark_compare own=True), to be set at about 1.8 times the first software run's.
+LIMITS.update({'Links': {'light': .12, 'mean': 30.}, 'Links heads': {'light': .15}})
+HIDE_SVG_G3 = HIDE_SVG_G2A.replace('.tau-layer-link, ', '') + '\n#graph svg.tau-above .tau-link-card { display: none !important; }'
+LINK_KIND = ('.tau-layer-link', ['links'])
+# Paper links (the published map has none): from three roadmaps to test:paper-0 (PAPERS puts the papers in), then the
+# universe given again.
+PAPER_EDGES = """id => { const g = TauExplorer.graph, u = TauExplorer.getUniverse();
+  if (!(u.artefactEdges || []).some(e => e.target === 'test:paper-0')) { const others = u.constellations.filter(o => o.id !== id && !o.unmapped).slice(0, 3);
+    u.artefactEdges = (u.artefactEdges || []).concat(others.map((o, i) => ({ source: o.id, target: 'test:paper-0', count: i ? 0 : 2, whole: i === 1 }))); }
+  g.setUniverse(u, { camera: g.captureCamera() }); }"""
+# The active object, a selected and a hovered link, the references: set alike on both pages, drawn now.
+LINK_STATE = """([camera, active, selected, hovered, refs]) => { const g = TauExplorer.graph; g.restoreCamera(camera); g.setReferences(!!refs);
+  g.hoveredId = active; g.selectedLinkId = selected || null; g.hoveredLinkId = hovered || null; if (g.settlePan) g.settlePan(true); g.render(); return g.debugState().links.map(l => l.id); }"""
+# The links' cameras: the roadmap active at the overview; an area with a long link off the chart; the roadmap framed
+# with a layer active (bend 12); the paper active; references on; a reference link at scale 900 whose start is far off
+# the chart; scale 900 on a long curved link; two links crossing where the later passes under the earlier's arrowhead.
+LINK_CAMERAS = """([id, layer]) => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), W = g.width, H = g.height, c = u.byId.get(id), o = g.overviewTransform();
+  const at = (x, y, k) => ({ x: W / 2 - x * k, y: H / 2 - y * k, k, width: W, height: H }), frame = (i, top) => { const t = g.transformWithHeadroom(g.footprint(i), top, 8); return { x: t.x, y: t.y, k: t.k, width: W, height: H }; };
+  const E = TauGLLinksOf(u, id), longest = E.roadmap.sort((a, b) => b.len - a.len)[0], related = E.related.sort((a, b) => b.len - a.len)[0], p = u.byId.get('test:paper-0');
+  const crossing = E.crossing;
+  return { overview: { x: o.x, y: o.y, k: o.k, width: W, height: H }, area: frame(c.galaxyId, 44), roadmap: frame(id, 36), layer: frame(id, 36), paper: at(p.x, p.y, 30),
+    'long link': longest ? at(longest.mx, longest.my, 900) : null, 'reference deep': related ? at(related.ax + (related.bx - related.ax) * .9, related.ay + (related.by - related.ay) * .9, 900) : null,
+    crossing: crossing ? at(crossing.x, crossing.y, crossing.k) : null };
+  function TauGLLinksOf(u, id) {
+    const near = (e, kind) => { const a = u.byId.get(e.source), b = u.byId.get(e.target); return a && b && (e.source === id || e.target === id) ? { kind, ax: a.x, ay: a.y, bx: b.x, by: b.y, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, len: Math.hypot(b.x - a.x, b.y - a.y) } : null; };
+    const roadmap = (u.constellationEdges || []).map(e => near(e, 'roadmap')).filter(Boolean), related = (u.relatedEdges || []).map(e => near(e, 'related')).filter(Boolean);
+    // The tip of an earlier link nearest a later link's chord (map units), and a scale that puts them 1.5 px apart.
+    let crossing = null;
+    roadmap.forEach((a, i) => roadmap.slice(i + 1).forEach(b => { const dx = b.bx - b.ax, dy = b.by - b.ay, L2 = dx * dx + dy * dy || 1, t = Math.max(.1, Math.min(.9, ((a.bx - b.ax) * dx + (a.by - b.ay) * dy) / L2)), d = Math.hypot(b.ax + dx * t - a.bx, b.ay + dy * t - a.by);
+      if (d > 1e-6 && (!crossing || d < crossing.d)) crossing = { d, x: a.bx, y: a.by, k: Math.min(900, 1.5 / d) }; }));
+    return { roadmap, related, crossing };
+  } }"""
+LINK_TESTS = [('width x1.3', {'width': 1.3}), ('arrowheads off', {'noArrows': True}), ('arrowhead size x1.15', {'headSize': 1.15}), ('arrow exclusion off', {'noExclusion': True}),
+              ('dashes off', {'noDash': True}), ('dash phase +4 px', {'dashShift': 4}), ('bend x1.1', {'bend': 1.1}), ('opacity .7', {'opacity': .7}),
+              ('the others at .6 while one is selected', {'others': .6}), ('hovered width 2.4', {'hovered': 2.4}), ('selected colour ACCENT', {'selectedColour': '#dfc186'}),
+              ('paper gap 8/k', {'gap': 8}), ('arrows after all strokes', {'arrowsLast': True})]
+# Which controls a camera can catch (each must fail somewhere it applies).
+LINK_CONTROLS_AT = {'overview': ['width x1.3', 'arrowheads off', 'arrowhead size x1.15', 'bend x1.1', 'opacity .7'], 'roadmap selected': ['the others at .6 while one is selected', 'selected colour ACCENT'],
+                    'roadmap hovered link': ['hovered width 2.4'], 'paper': ['paper gap 8/k'], 'references': ['dashes off'], 'reference deep': ['dash phase +4 px'],
+                    'crossing': ['arrows after all strokes', 'arrow exclusion off']}
+# The arrowheads' boxes (box px) from GL's link state: tip, direction, stroke width.
+HEAD_BOXES = """() => { const g = TauExplorer.graph, st = g.linkState, t = g.transform, f = g.boxFit(); if (!st) return [];
+  return st.links.map((l, i) => { if (!l.arrow) return null; const w = st.looks[i].width, L = 16 / 3 * w, W = 7 / 3 * w, x = f.x + (l.tip[0] * t.k + t.x) * f.fit, y = f.y + (l.tip[1] * t.k + t.y) * f.fit;
+    const bx = x - l.dir[0] * L, by = y - l.dir[1] * L, xs = [x, bx - l.dir[1] * W, bx + l.dir[1] * W], ys = [y, by + l.dir[0] * W, by - l.dir[0] * W];
+    return [Math.min(...xs) - 1, Math.min(...ys) - 1, Math.max(...xs) + 1, Math.max(...ys) + 1]; }).filter(Boolean); }"""
+
+
+def heads_light(svg, gl, da, db):
+    boxes = gl.evaluate(HEAD_BOXES)
+    ratio = da.shape[1] / gl.evaluate("() => TauExplorer.graph.chartBox().width")
+    mask = np.zeros(da.shape[:2], bool)
+    for x0, y0, x1, y1 in boxes:
+        mask[max(0, int(y0 * ratio)):max(0, int(math.ceil(y1 * ratio))), max(0, int(x0 * ratio)):max(0, int(math.ceil(x1 * ratio)))] = True
+    a, b = float(np.abs(da[mask]).sum()), float(np.abs(db[mask]).sum())
+    return {'heads': len(boxes), 'light svg': round(a / 3, 1), 'light gl': round(b / 3, 1), 'light': abs(1 - b / a) if a else float('inf')}
+
+
+def links_part(browser):
+    (ctx_svg, svg), (ctx_gl, gl) = marks_page(browser, {'width': 1440, 'height': 900})
+    svg.add_style_tag(content='.tau-layer-link { display: inline !important; } #graph svg.tau-above .tau-link-card { display: none !important; }')
+    roadmap = svg.evaluate(G3_ROADMAP)
+    for page in (svg, gl):
+        page.evaluate(PAPERS, roadmap); page.evaluate(PAPER_EDGES, roadmap)
+    layer = svg.evaluate("id => { const u = TauExplorer.getUniverse(), n = new Map(); (u.starEdges || []).forEach(e => [e.source, e.target].forEach(i => n.set(i, (n.get(i) || 0) + 1))); return [...n].sort((a, b) => b[1] - a[1])[0][0]; }", roadmap)
+    cams = svg.evaluate(LINK_CAMERAS, [roadmap, layer])
+    numbers['links cameras'] = cams
+    record('Links: the GL page draws with GL', drawing(gl) == 'gl')
+    first = None
+    cases = [('overview', cams['overview'], roadmap, None, None, False), ('area', cams['area'], roadmap, None, None, False), ('layer', cams['layer'], layer, None, None, False),
+             ('paper', cams['paper'], 'test:paper-0', None, None, False), ('references', cams['roadmap'], roadmap, None, None, True), ('reference deep', cams['reference deep'], roadmap, None, None, True),
+             ('long link', cams['long link'], roadmap, None, None, False), ('crossing', cams['crossing'], roadmap, None, None, False),
+             ('roadmap selected', cams['roadmap'], roadmap, 'FIRST', None, False), ('roadmap hovered link', cams['roadmap'], roadmap, None, 'FIRST', False)]
+    for name, camera, active, selected, hovered, refs in cases:
+        if camera is None:
+            record('Links: a camera for %s exists in the data' % name, False); continue
+        ids = [page.evaluate(LINK_STATE, [camera, active, None, None, refs]) for page in (svg, gl)]
+        record('Links %s: the same links on both pages' % name, ids[0] == ids[1] and len(ids[0]) > 0, ids)
+        first = ids[0][0] if ids[0] else None
+        sel = first if selected == 'FIRST' else None
+        hov = first if hovered == 'FIRST' else None
+        for page in (svg, gl):
+            page.evaluate(LINK_STATE, [camera, active, sel, hov, refs])
+        states = [page.evaluate("() => TauExplorer.graph.debugState().links") for page in (svg, gl)]
+        record('Links %s: debugState().links equal (looks)' % name, states[0] == states[1], states)
+        label = 'Links ' + name
+        result = mark_compare(label, svg, gl, kind=LINK_KIND, own=True)
+        record(within(label), passes(result, 'Links'), result)
+        da, db, _, _ = mark_shots(svg, gl, kind=LINK_KIND)
+        heads = heads_light(svg, gl, da, db)
+        numbers[label + ' heads'] = heads
+        if heads['heads']:
+            record('Links %s heads: light within the arrowheads\' boxes (limit %s)' % (name, LIMITS['Links heads']['light']), heads['light'] <= LIMITS['Links heads']['light'], heads)
+        for control in LINK_CONTROLS_AT.get(name, []):
+            gl.evaluate("t => { const g = TauExplorer.graph; g.testLinks = t; g.render(); }", dict(LINK_TESTS)[control])
+            bad = mark_compare('Control %s, %s' % (label, control), svg, gl, kind=LINK_KIND, own=True, keep=False)
+            cda, cdb, _, _ = mark_shots(svg, gl, kind=LINK_KIND)
+            bad_heads = heads_light(svg, gl, cda, cdb)
+            gl.evaluate("() => { const g = TauExplorer.graph; g.testLinks = null; g.render(); }")
+            record('Control %s, %s fails' % (label, control), not passes(bad, 'Links') or bad_heads['light'] > LIMITS['Links heads']['light'], [bad, bad_heads])
+    ctx_svg.close(); ctx_gl.close()
+    # Ratio 1 and 2, a phone, a chart under 160 px: the roadmap selected with its links.
+    for label, viewport, ratio, extra in (('ratio 2', {'width': 1440, 'height': 900}, 2, {}), ('phone', {'width': 390, 'height': 844}, 2, {'is_mobile': True, 'has_touch': True}),
+                                          ('under 160 px', {'width': 568, 'height': 320}, 1, {})):
+        pages = []
+        for renderer in ('svg', 'gl'):
+            ctx, page = open_page(browser, renderer, viewport=viewport, device_scale_factor=ratio, **extra)
+            page.add_style_tag(content=HIDE_CONTROLS + (HIDE_SVG_G3 if renderer == 'svg' else ''))
+            page.evaluate("() => TauExplorer.graph.setLanded({})")
+            page.evaluate("id => TauExplorer.openItem(id)", roadmap); page.mouse.move(2, 2); settle(page, 1200)
+            pages.append((ctx, page))
+        (ctx_svg, svg), (ctx_gl, gl) = pages
+        camera = svg.evaluate("() => TauExplorer.graph.captureCamera()")
+        for page in (svg, gl):
+            page.evaluate(LINK_STATE, [camera, None, None, None, False])
+        result = mark_compare('Links ' + label, svg, gl, kind=LINK_KIND, own=True)
+        record(within('Links ' + label), passes(result, 'Links'), result)
+        ctx_svg.close(); ctx_gl.close()
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch(headless=True, args=LAUNCH, **({'executable_path': chrome} if gpu and chrome else {}))
     probe = browser.new_page()
@@ -3347,7 +3467,7 @@ with sync_playwright() as p:
     numbers['context'] = info
     record('A WebGL2 context is available', bool(info), info)
     for part, run in (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks), ('names', names), ('namepix', namepix), ('picking', picking), ('highlight', highlight), ('stops', stops), ('hovercost', hovercost), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors),
-                      ('linkmeasure', link_measure)):
+                      ('linkmeasure', link_measure), ('links', links_part)):
         if only in (None, part):
             profile_mark(part)
             run(browser)

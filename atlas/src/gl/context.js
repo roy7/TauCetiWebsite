@@ -157,6 +157,38 @@ float strokeCover(float d, float w) { return clamp(min(d + w * .5, .5) - max(d -
 float discCover(float d, float r) { float e = max(r, .75); return clamp(sqrt(e * e - 1. / 12.) - d + .5, 0., 1.) * (r * r) / (e * e); }
 `;
 
+  // A straight piece of a stroke `width` CSS px wide from s0 to s1 (screen px), drawn on an instanced quad (corner x: -1
+  // at its start, 1 at its end; y: the side). Where it meets the piece before or after it on its curve (joins: their
+  // unit tangents, 0, 0 at a butt end) the quads share a mitred edge, so that no pixel is drawn twice and none is
+  // missed. Returns the vertex's screen place; place: (along, across) the piece in CSS px from its start, for the
+  // fragment's coverage; len: the piece's length in px. Shared by the routes' and figures' strokes (program-stroke.js)
+  // and the links (program-link.js).
+  const STROKE_PIECE_GLSL = `
+vec2 strokePiece(vec2 corner, vec2 s0, vec2 s1, vec4 joins, float width, out vec2 place, out float len) {
+  float s = devicePx(), halfW = width * .5 + 1. / s;
+  vec2 d = s1 - s0;
+  len = length(d);
+  vec2 t = len > 0. ? d / len : vec2(1., 0.), n = vec2(-t.y, t.x);
+  bool atEnd = corner.x > 0.;
+  vec2 joined = atEnd ? joins.zw : joins.xy;
+  float side = corner.y, along;
+  vec2 offset;
+  if (dot(joined, joined) > .25) {
+    // The mitre: the normals of the two pieces averaged; the vertex lies on it where its distance across is halfW (half the width and a device pixel).
+    // (Two pieces that turn back on each other have no mitre: the vertex then lies straight across.)
+    vec2 mn = n + vec2(-joined.y, joined.x), m = dot(mn, mn) > 1e-6 ? normalize(mn) : n;
+    offset = m * (side * halfW / max(dot(m, n), .2));
+    along = dot(offset, t) + (atEnd ? len : 0.);
+  } else {
+    float out_ = (atEnd ? 1. : -1.) / s;
+    offset = n * side * halfW + t * out_;
+    along = (atEnd ? len : 0.) + out_;
+  }
+  place = vec2(along, side * halfW);
+  return (atEnd ? s1 : s0) + offset;
+}
+`;
+
   // The texture that the passes drawing specks as one shape (the areas' dust, the landed clouds) draw into before they
   // compose it onto the chart: the drawing buffer's size and a margin round it, so that a speck whose centre lies just
   // past the chart's edge (a point is dropped whole when its centre is outside the viewport) still shows its part.
@@ -234,6 +266,6 @@ bool activeOf(uvec2 state) { return (state.g & 1u) != 0u; }
   // A clip-space position outside the view: a mark not shown has every corner there, so its triangles cover no pixel.
   const NOWHERE = 'vec4(2., 2., 2., 1.)';
 
-  window.TauGL = { createContext, program, vertexArray, addQuad, tableTexture, high, low, FrameLoop, CAMERA_GLSL, CAMERA_UNIFORMS, COVERAGE_GLSL, setCamera, scratch,
+  window.TauGL = { createContext, program, vertexArray, addQuad, tableTexture, high, low, FrameLoop, CAMERA_GLSL, CAMERA_UNIFORMS, COVERAGE_GLSL, STROKE_PIECE_GLSL, setCamera, scratch,
     stateTexture, STATE_GLSL, setState, NOWHERE, drawRuns };
 })();

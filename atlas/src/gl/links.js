@@ -147,7 +147,8 @@
   // clipped each camera frame, clipDashed), then its arrowhead if it has one; in list order, so that each arrowhead lies
   // over its own stroke and under the later links. → { data (Float32Array, room for `extra` more instances at its
   // tail), count, n (pieces per link), first (each link's first instance), dashed (each dashed link's instance) }.
-  function build(links, scale, extra, max) {
+  // arrowsLast (a control, graph.testLinks): every arrowhead after all the strokes.
+  function build(links, scale, extra, max, arrowsLast) {
     const n = counts(links, scale, DRAW_SAG, max), heads = links.filter(l => l.arrow).length;
     const total = n.reduce((a, b) => a + b, 0) + heads, data = new Float32Array((total + (extra || 0)) * LINK_FLOATS), first = new Int32Array(links.length), dashed = [];
     let i = 0;
@@ -155,10 +156,12 @@
       first[slot] = i;
       if (link.reference) dashed.push([slot, i]);
       i = writeSpans(data, i, link, n[slot], 0, 1, slot);
-      if (link.arrow) put(data, i++, link.tip[0], link.tip[1], link.tip[0], link.tip[1], link.dir[0], link.dir[1], link.dir[0], link.dir[1], link.tip, 0, slot, 1);
+      if (link.arrow && !arrowsLast) i = head(data, i, link, slot);
     });
+    if (arrowsLast) links.forEach((link, slot) => { if (link.arrow) i = head(data, i, link, slot); });
     return { data, count: i, n, first, dashed };
   }
+  function head(out, i, link, slot) { put(out, i, link.tip[0], link.tip[1], link.tip[0], link.tip[1], link.dir[0], link.dir[1], link.dir[0], link.dir[1], link.tip, 0, slot, 1); return i + 1; }
   // The hit polylines at `scale` (a level): per link the curve's points at t_j = j / n and the t_j.
   function hitLines(links, scale) {
     const n = counts(links, scale, HIT_SAG);
