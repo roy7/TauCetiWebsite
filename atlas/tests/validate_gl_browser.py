@@ -3414,25 +3414,30 @@ LINK_CAMERAS = """([id, layer]) => { const g = TauExplorer.graph, u = TauExplore
   } }"""
 # A crossing made for the controls 'arrows after all strokes' and 'arrow exclusion off' (no real camera had an arrowhead
 # under a later link's stroke: those controls changed no pixel there): two edges added after the roadmap's own, to a
-# roadmap X and to a roadmap Y whose curve from the active one passes nearest X's centre (the first link's arrowhead
-# tip) in its middle (t .3 to .7). Returns the camera on that tip at the scale that puts the curve 2 px from it (at
-# most 900), or null.
-CROSSING_EDGES = """id => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), R = u.byId.get(id), W = g.width, H = g.height;
+# roadmap X and to a roadmap Y whose curve from the active one passes nearest the middle of the first link's arrowhead
+# (3 px back from its tip, X's centre, along its end tangent) at three times the overview's scale (roadmaps there are
+# beacons: nothing is drawn over the links; the first try, at the scale putting the curve 2 px from the tip, k 4.2,
+# had X's layers over the tip: 4 own pixels). Returns the camera centred on that arrowhead's middle, or null.
+CROSSING_EDGES = """id => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), R = u.byId.get(id), W = g.width, H = g.height, k = 3 * g.overviewTransform().k;
+  const curve = (B, bx, by) => { const ax = R.x, ay = R.y, dx = bx - ax, dy = by - ay, len = Math.max(1, Math.hypot(dx, dy)), bend = Math.min(60, len * .1);
+    return [ax, ay, (ax + bx) / 2 - dy / len * bend, (ay + by) / 2 + dx / len * bend, bx, by]; };
+  const at = (c, t) => { const v = 1 - t; return [v * v * c[0] + 2 * v * t * c[2] + t * t * c[4], v * v * c[1] + 2 * v * t * c[3] + t * t * c[5]]; };
+  const mid = X => { const c = curve(null, X.x, X.y), dx = c[4] - c[2], dy = c[5] - c[3], L = Math.hypot(dx, dy) || 1; return [X.x - dx / L * 3 / k, X.y - dy / L * 3 / k]; };
   let made = (u.constellationEdges || []).filter(e => e.test === 'crossing');
   if (!made.length) {
-    const cs = u.constellations.filter(c => !c.unmapped && c.id !== id && Number.isFinite(c.x)), on = (Y, t) => { const ax = R.x, ay = R.y, dx = Y.x - ax, dy = Y.y - ay, len = Math.max(1, Math.hypot(dx, dy)), bend = Math.min(60, len * .1);
-      const mx = (ax + Y.x) / 2 - dy / len * bend, my = (ay + Y.y) / 2 + dx / len * bend, v = 1 - t; return [v * v * ax + 2 * v * t * mx + t * t * Y.x, v * v * ay + 2 * v * t * my + t * t * Y.y]; };
+    const cs = u.constellations.filter(c => !c.unmapped && c.id !== id && Number.isFinite(c.x)), heads = cs.map(X => [X, mid(X)]);
     let best = null;
-    for (const Y of cs) for (let i = 0; i <= 40; i++) { const t = .3 + .4 * i / 40, [px, py] = on(Y, t);
-      for (const X of cs) { if (X === Y) continue; const d = Math.hypot(px - X.x, py - X.y); if (!best || d < best.d) best = { d, X, Y, t }; } }
+    for (const Y of cs) { const c = curve(null, Y.x, Y.y); for (let i = 0; i <= 40; i++) { const t = .3 + .4 * i / 40, [px, py] = at(c, t);
+      for (const [X, [hx, hy]] of heads) { if (X === Y) continue; const d = Math.hypot(px - hx, py - hy); if (!best || d < best.d) best = { d, X, Y, t }; } } }
     if (!best) return null;
-    for (let i = -100; i <= 100; i++) { const t = best.t + i / 4000, [px, py] = on(best.Y, t), d = Math.hypot(px - best.X.x, py - best.X.y); if (d < best.d) best = { ...best, d, t }; }
+    const c = curve(null, best.Y.x, best.Y.y), [hx, hy] = mid(best.X);
+    for (let i = -100; i <= 100; i++) { const t = best.t + i / 4000, [px, py] = at(c, t), d = Math.hypot(px - hx, py - hy); if (d < best.d) best = { ...best, d, t }; }
     made = [{ source: id, target: best.X.id, count: 1, test: 'crossing', d: best.d }, { source: id, target: best.Y.id, count: 1, test: 'crossing' }];
     u.constellationEdges = (u.constellationEdges || []).concat(made);
     g.setUniverse(u, { camera: g.captureCamera() });
   }
-  const X = u.byId.get(made[0].target), k = Math.min(900, 2 / Math.max(made[0].d, 1e-9));
-  return { x: W / 2 - X.x * k, y: H / 2 - X.y * k, k, width: W, height: H, d: made[0].d, X: made[0].target, Y: made[1].target }; }"""
+  const [hx, hy] = mid(u.byId.get(made[0].target));
+  return { x: W / 2 - hx * k, y: H / 2 - hy * k, k, width: W, height: H, d: made[0].d, px: made[0].d * k, X: made[0].target, Y: made[1].target }; }"""
 LINK_TESTS = [('width x1.3', {'width': 1.3}), ('arrowheads off', {'noArrows': True}), ('arrowhead size x1.15', {'headSize': 1.15}), ('arrow exclusion off', {'noExclusion': True}),
               ('dashes off', {'noDash': True}), ('dash phase +4 px', {'dashShift': 4}), ('bend x1.1', {'bend': 1.1}), ('opacity .7', {'opacity': .7}),
               ('the others at .6 while one is selected', {'others': .6}), ('hovered width 2.4', {'hovered': 2.4}), ('selected colour ACCENT', {'selectedColour': '#dfc186'}),
@@ -3513,7 +3518,9 @@ def links_part(browser):
         except ValueError as error:  # no pixel of the links' own (numpy: an empty mask): recorded, the next camera goes on
             record('Links %s: the links have pixels of their own on the SVG page' % name, False, str(error)[:200]); continue
         print('VALUES', label, json.dumps(result), flush=True)
-        lim = 'Deep links' if name in ('long link', 'crossing') else 'Near links' if name in ('roadmap selected', 'roadmap hovered link') else 'Links'
+        # The crossing at three times the overview's scale (CROSSING_EDGES): the ordinary 'Links' limits (were 'Deep
+        # links' while its camera was at a deep scale).
+        lim = 'Deep links' if name == 'long link' else 'Near links' if name in ('roadmap selected', 'roadmap hovered link') else 'Links'
         record('Screenshot %s within the %s thresholds (%s)' % (label, lim, ', '.join('%s <= %s' % item for item in limits(lim).items())), passes(result, lim), result)
         da, db, _, _ = mark_shots(svg, gl, kind=LINK_KIND)
         heads = heads_light(svg, gl, da, db)
@@ -3881,7 +3888,11 @@ def fbo_identity(browser):
 # 'Small live': the overview (grow 1: halo 5.5 CSS px, core 1.15) at ratio 1 mean 4.8-5.8, light .17-.32 (GL less
 # light than the SVG's canvas sprites, quarter-octave sprites drawn down: antialiasing of shapes of a few px, declared in
 # design 13 as such, but over 10% of light: reported for a look); at ratio 2 and the phone mean 1.2-3.6 -> 10.4 and .58.
-LIMITS.update({'Live': {'light': .01, 'mean': 1.4}, 'Small live': {'light': .58, 'mean': 10.4}})
+# G3 run 3: the live core filled as the canvas fills its arc (program-live.js): the overview's numbers fell to mean
+# 1.0-1.5 (reduced motion 1.8 software), light .003-.013 (reduced motion software .023); GPU mean <= 1.54, light <= .004.
+# 'Small live' tightened to about 1.8 times those: mean 3.3, light .04 (were 10.4 and .58). The ordinary 'Live' limits
+# (mean 1.4, light .01) are not met by the software overview (mean 1.43-1.81) and stay for the other cameras.
+LIMITS.update({'Live': {'light': .01, 'mean': 1.4}, 'Small live': {'light': .04, 'mean': 3.3}})
 LIVE_KIND = ('canvas.tau-live-canvas', ['live'])
 # One open star on every mapped roadmap with layers (the z-order control's test universe of stars).
 LIVE_MANY = """() => TauExplorer.getUniverse().constellations.filter(c => !c.unmapped && (c.starIds || []).length).map((c, i) => ({ key: (93000 + i) + '@' + c.id, roadmapId: c.id, number: 93000 + i, title: 'Check ' + i, url: 'https://example.invalid/m' + i, user: 'checker', state: 'open', fresh: false }))"""
