@@ -3749,6 +3749,153 @@ def fbo_identity(browser):
         ctx.close()
 
 
+# ----- parts live and livetiming (DESIGN-V2-G3.md 10.2, 10.3) ------------------------------------------------------------
+LIMITS.update({'Live': {'light': .1, 'mean': 20.}})
+LIVE_KIND = ('canvas.tau-live-canvas', ['live'])
+LIVE_STATE = "() => TauExplorer.graph.debugState().live.map(s => [s.key, s.state, +s.opacity.toFixed(3), +s.scale.toFixed(3), +s.group.toFixed(3)])"
+LIVE_CONTROLS = [('halo x1.1', {'halo': 1.1}), ('open stars\' phase ignored', {'noPhase': True}), ('nova peak scale 2.0', {'novaPeak': 2.0}), ('core colour #ffffff', {'coreColour': '#ffffff'}),
+                 ('linear easing', {'linear': True}), ('a merged star drawn as closed', {'mergedAsClosed': True}), ('the group fade on the halo only', {'groupHaloOnly': True})]
+
+
+def live_pages(browser, viewport, ratio, motion='no-preference', extra=None):
+    pages = []
+    for renderer in ('svg', 'gl'):
+        ctx, page = open_page(browser, renderer, viewport=viewport, device_scale_factor=ratio, reduced_motion=motion, **(extra or {}))
+        # GL draws no names in these parts (open_page): the SVG's names' layer hidden too.
+        page.add_style_tag(content=HIDE_CONTROLS + ('#graph svg.tau-above { visibility: hidden !important; }' if renderer == 'svg' else ''))
+        page.evaluate("() => TauExplorer.graph.setLanded({})")
+        home(page); page.mouse.move(2, 2)
+        pages.append((ctx, page))
+    return pages
+
+
+def live_at(svg, gl, items, ages, camera):
+    for page in (svg, gl):
+        camera_to(page, camera)
+    T = svg.evaluate(LIVE_AT, [items, ages])
+    gl.evaluate("([items, ages, T]) => { const g = TauExplorer.graph, stars = {}; items.forEach((it, i) => { const state = it.state === 'merged' ? 'merged' : it.state === 'closed' ? 'closed' : it.fresh ? 'new' : 'open'; stars[it.key] = { state, age: ages[i], born: ages[i] + 1234 }; });"
+                " g.testClock = T; const st = g.captureState(); st.live = items; st.stars = stars; g.restoreState(st); }", [items, ages, T])
+    svg.evaluate(FREEZE_SVG, T)
+    gl.evaluate("() => TauExplorer.graph.render()")
+    settle(svg, 150); settle(gl, 150)
+
+
+def live_part(browser):
+    for label, viewport, ratio, motion, extra in (('ratio 1', {'width': 1440, 'height': 900}, 1, 'no-preference', None), ('ratio 2', {'width': 1440, 'height': 900}, 2, 'no-preference', None),
+                                                  ('phone', {'width': 390, 'height': 844}, 2, 'no-preference', {'is_mobile': True, 'has_touch': True}), ('reduced motion', {'width': 1440, 'height': 900}, 1, 'reduce', None)):
+        (ctx_svg, svg), (ctx_gl, gl) = live_pages(browser, viewport, ratio, motion, extra)
+        roadmap = svg.evaluate(G3_ROADMAP)
+        items = svg.evaluate(LIVE_ITEMS, roadmap)
+        overview = svg.evaluate("() => TauExplorer.graph.captureCamera()")
+        framed = svg.evaluate("id => { const g = TauExplorer.graph, t = g.transformWithHeadroom(g.footprint(id), 36, 8); return { x: t.x, y: t.y, k: t.k, width: g.width, height: g.height }; }", roadmap)
+        times = (('twinkle a', [1000, 3100, 500, 2000]), ('twinkle b', [2700, 4200, 960, 2000]), ('twinkle c', [6100, 1500, 4000, 2000]))
+        if label != 'ratio 1':
+            times = times[:1]
+        for cname, camera in (('overview', overview), ('roadmap framed', framed)):
+            for tname, ages in times:
+                live_at(svg, gl, items, ages, camera)
+                name = 'Live %s, %s, %s' % (label, cname, tname)
+                states = [svg.evaluate(LIVE_STATE), gl.evaluate(LIVE_STATE)]
+                close = len(states[0]) == len(states[1]) and all(a[:2] == b[:2] and all(abs(x - y) <= .01 for x, y in zip(a[2:], b[2:])) for a, b in zip(states[0], states[1]))
+                record(name + ': debugState().live equal (looks within .01)', close and len(states[0]) > 0, states)
+                result = mark_compare(name, svg, gl, kind=LIVE_KIND, own=True)
+                record(within(name), passes(result, 'Live'), result)
+                if label == 'ratio 1' and cname == 'roadmap framed' and tname == 'twinkle b':
+                    for control, test in LIVE_CONTROLS:
+                        gl.evaluate("t => { const g = TauExplorer.graph; g.testLive = t; g.render(); }", test)
+                        bad = mark_compare('Control %s, %s' % (name, control), svg, gl, kind=LIVE_KIND, own=True, keep=False)
+                        gl.evaluate("() => { const g = TauExplorer.graph; g.testLive = null; g.render(); }")
+                        record('Control %s, %s fails' % (name, control), not passes(bad, 'Live'), bad)
+        # Names over a star (z-order): a star whose halo meets a name's box; the names drawn before the stars must fail.
+        live_at(svg, gl, items, [1000, 3100, 500, 2000], framed)
+        gl.evaluate("() => { const g = TauExplorer.graph; g.testNames = undefined; g.render(); }")
+        overlap = gl.evaluate("""() => { const d = TauExplorer.graph.debugState(); for (const s of d.live) for (const b of d.labelBoxes) if (s.x + s.r > b.x && s.x - s.r < b.x + b.w && s.y + s.r > b.y && s.y - s.r < b.y + b.h) return [s.key, b.id]; return null; }""")
+        numbers['live %s names over a star' % label] = overlap
+        if label == 'ratio 1':
+            record('Live: a star under a name\'s box at the roadmap camera (for the z-order control)', overlap is not None, overlap)
+            if overlap:
+                svg.add_style_tag(content='#graph svg.tau-above { visibility: visible !important; }')
+                a, b = shot(svg), shot(gl)
+                gl.evaluate("() => { const g = TauExplorer.graph; g.testLive = { namesFirst: true }; g.render(); }")
+                c = shot(gl)
+                gl.evaluate("() => { const g = TauExplorer.graph; g.testLive = null; g.render(); }")
+                record('Live control, names drawn before the stars changes the picture where they meet', float(np.abs(c - b).sum()) > 0)
+        ctx_svg.close(); ctx_gl.close()
+
+
+LIVE_FRAMES = """async ms => { const g = TauExplorer.graph, d0 = g.debugState().gl, f0 = d0.frames, t0 = d0.topFrames; await new Promise(r => setTimeout(r, ms));
+  const d1 = g.debugState().gl; return { frames: d1.frames - f0, topFrames: d1.topFrames - t0, live: d1.live }; }"""
+
+
+def live_timing(browser):
+    (ctx_svg, svg), (ctx_gl, gl) = live_pages(browser, {'width': 1440, 'height': 900}, 1)
+    ctx_svg.close()
+    roadmap = gl.evaluate(G3_ROADMAP)
+    items = gl.evaluate(LIVE_ITEMS, roadmap)
+    framed = gl.evaluate("id => { const g = TauExplorer.graph, t = g.transformWithHeadroom(g.footprint(id), 36, 8); return { x: t.x, y: t.y, k: t.k, width: g.width, height: g.height }; }", roadmap)
+    camera_to(gl, framed); settle(gl, 400)
+    # Twinkling only (open stars, real clock): 15 top frames a second, no map part.
+    gl.evaluate("items => TauExplorer.graph.setLive(items.filter(i => i.state === 'open' && !i.fresh))", items); settle(gl, 400)
+    got = gl.evaluate(LIVE_FRAMES, 2000)
+    numbers['livetiming twinkle'] = got
+    record('Livetiming: twinkling stars in view give 26-32 top frames in 2 s and no map frame', 26 <= got['topFrames'] <= 32 and got['frames'] == 0, got)
+    # A nova: top frames at the display rate until 8 s, then none for a merged-only view.
+    gl.evaluate("items => TauExplorer.graph.setLive(items.filter(i => i.state === 'merged'))", items); settle(gl, 100)
+    early = gl.evaluate(LIVE_FRAMES, 2000)
+    gl.wait_for_timeout(6500)
+    late = gl.evaluate(LIVE_FRAMES, 2000)
+    numbers['livetiming nova'] = [early, late]
+    record('Livetiming: a nova draws top frames at the display rate, then none after 8 s', early['topFrames'] >= 50 and late['topFrames'] == 0 and early['frames'] == 0, [early, late])
+    # No star in view: none.
+    gl.evaluate("items => TauExplorer.graph.setLive(items.filter(i => i.state === 'open' && !i.fresh))", items)
+    gl.evaluate("() => { const g = TauExplorer.graph, c = g.captureCamera(); g.restoreCamera({ ...c, x: c.x + 20000, y: c.y + 20000 }); }"); settle(gl, 400)
+    got = gl.evaluate(LIVE_FRAMES, 2000)
+    record('Livetiming: no star in view, no frame', got['topFrames'] == 0 and got['frames'] == 0, got)
+    camera_to(gl, framed); settle(gl, 300)
+    # A camera drag: every frame has a map part.
+    box = gl.evaluate("() => TauExplorer.graph.chartBox()")
+    before = gl.evaluate("() => { const d = TauExplorer.graph.debugState().gl; return [d.frames, d.topFrames]; }")
+    gl.mouse.move(box['left'] + 700, box['top'] + 450); gl.mouse.down()
+    for i in range(20):
+        gl.mouse.move(box['left'] + 700 + i * 6, box['top'] + 450 + i * 3)
+        gl.evaluate("() => new Promise(r => requestAnimationFrame(() => r()))")
+    gl.mouse.up()
+    after = gl.evaluate("() => { const d = TauExplorer.graph.debugState().gl; return [d.frames, d.topFrames]; }")
+    record('Livetiming: during a drag every frame has a map part', after[0] - before[0] >= 15 and (after[1] - before[1]) - (after[0] - before[0]) <= 3, [before, after])
+    # A map request made while a top frame is queued is drawn in that same callback.
+    same = gl.evaluate("""() => new Promise(r => { const g = TauExplorer.graph, d0 = g.debugState().gl; g.scheduleTop(); g.scheduleRender();
+      requestAnimationFrame(() => requestAnimationFrame(() => { const d1 = g.debugState().gl; r({ frames: d1.frames - d0.frames, topFrames: d1.topFrames - d0.topFrames }); })); })""")
+    record('Livetiming: a map request made while a top frame is queued is drawn in that callback', same['frames'] >= 1, same)
+    # Export after restoreState with ages: the exported circles' opacities equal debugState().live within .02.
+    gl.evaluate("([items, ages]) => { const g = TauExplorer.graph, stars = {}; items.forEach((it, i) => { const state = it.state === 'merged' ? 'merged' : it.state === 'closed' ? 'closed' : it.fresh ? 'new' : 'open'; stars[it.key] = { state, age: ages[i], born: ages[i] }; }); const st = g.captureState(); st.live = items; st.stars = stars; g.restoreState(st); }", [items, [1000, 1500, 960, 2000]])
+    exported = gl.evaluate("""() => { const g = TauExplorer.graph; g.testClock = performance.now(); const live = g.debugState().live, text = g.exportSVG(); g.testClock = null;
+      const doc = new DOMParser().parseFromString(text, 'image/svg+xml'), out = [];
+      doc.querySelectorAll('g.tau-live').forEach(el => { const c = el.querySelector('circle.tau-live-halo'), m = /opacity:\\s*([\\d.e-]+)/.exec(c.getAttribute('style') || ''); out.push(m ? +m[1] : null); });
+      return { live: live.map(s => [s.key, s.opacity]), exported: out }; }""")
+    numbers['livetiming export'] = exported
+    ops = sorted(o for _, o in exported['live'])
+    ex = sorted(o for o in exported['exported'] if o is not None and o > 0)
+    record('Livetiming: the export\'s circles\' opacities equal debugState().live within .02', len(ops) == len(ex) and all(abs(a - b) <= .02 for a, b in zip(ops, ex)), exported)
+    ctx_gl.close()
+    # Reduced motion: no frame in 2 s.
+    (ctx_svg, svg), (ctx_gl, gl) = live_pages(browser, {'width': 1440, 'height': 900}, 1, 'reduce')
+    ctx_svg.close()
+    camera_to(gl, framed); gl.evaluate("items => TauExplorer.graph.setLive(items)", items); settle(gl, 400)
+    got = gl.evaluate(LIVE_FRAMES, 2000)
+    record('Livetiming: reduced motion, no frame in 2 s', got['topFrames'] == 0 and got['frames'] == 0, got)
+    # Context loss: lost and restored (map, stars and names back, M remade); then lost for over 2 s: the SVG renderer.
+    gl.evaluate("() => { const g = TauExplorer.graph; g.testClock = performance.now(); g.testNames = undefined; g.render(); }")
+    read = "() => { const g = TauExplorer.graph, gl = g.gl; g.render(); const a = new Uint8Array(gl.drawingBufferWidth * gl.drawingBufferHeight * 4); gl.readPixels(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight, gl.RGBA, gl.UNSIGNED_BYTE, a); let h = 0; for (let i = 0; i < a.length; i += 7) h = (h * 31 + a[i]) >>> 0; return h; }"
+    before = gl.evaluate(read)
+    gl.evaluate("() => { const g = TauExplorer.graph; g.__lose = g.gl.getExtension('WEBGL_lose_context'); g.__lose.loseContext(); }"); gl.wait_for_timeout(300)
+    gl.evaluate("() => TauExplorer.graph.__lose.restoreContext()"); settle(gl, 800)
+    after = gl.evaluate(read)
+    record('Livetiming: after a lost and restored context the frame (map, stars, names) is the one before', before == after, [before, after])
+    gl.evaluate("() => { const g = TauExplorer.graph; g.__lose = g.gl.getExtension('WEBGL_lose_context'); g.__lose.loseContext(); }"); gl.wait_for_timeout(2600)
+    record('Livetiming: a context lost for over 2 s falls back to the SVG renderer', drawing(gl) == 'svg', drawing(gl))
+    ctx_gl.close()
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch(headless=True, args=LAUNCH, **({'executable_path': chrome} if gpu and chrome else {}))
     probe = browser.new_page()
@@ -3757,7 +3904,7 @@ with sync_playwright() as p:
     numbers['context'] = info
     record('A WebGL2 context is available', bool(info), info)
     for part, run in (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks), ('names', names), ('namepix', namepix), ('picking', picking), ('highlight', highlight), ('stops', stops), ('hovercost', hovercost), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors),
-                      ('linkmeasure', link_measure), ('links', links_part), ('picking-links', picking_links), ('card', card_part), ('stops-links', stops_links), ('liveclock', live_clock), ('fboidentity', fbo_identity)):
+                      ('linkmeasure', link_measure), ('links', links_part), ('picking-links', picking_links), ('card', card_part), ('stops-links', stops_links), ('liveclock', live_clock), ('fboidentity', fbo_identity), ('live', live_part), ('livetiming', live_timing)):
         if only in (None, part):
             profile_mark(part)
             run(browser)

@@ -126,7 +126,7 @@
       if (this.mapTex) this.mapTex.release();
       this.mapTex = TauGL.mapTarget(gl); this.mapCopy = TauGL.mapCopy(gl); this.mapValid = false;
       this.programs = { field: TauGLField.create(gl), polar: TauGLPolar.create(gl), sun: TauGLSun.create(gl), dust: TauGLDust.create(gl, this.scratch), landed: TauGLLanded.create(gl, this.scratch),
-        strokes: TauGLStrokes.create(gl), links: TauGLLinkProgram.create(gl), roadmaps: TauGLRoadmaps.create(gl), stars: TauGLStars.create(gl), artefacts: TauGLArtefacts.create(gl), names: TauGLNames.program.create(gl), rings: TauGLRings.create(gl) };
+        strokes: TauGLStrokes.create(gl), links: TauGLLinkProgram.create(gl), live: TauGLLive.create(gl), roadmaps: TauGLRoadmaps.create(gl), stars: TauGLStars.create(gl), artefacts: TauGLArtefacts.create(gl), names: TauGLNames.program.create(gl), rings: TauGLRings.create(gl) };
       // The names' text atlas (text-atlas.js): its pages are the context's, made again with it (2.3: a context restored
       // resets the atlas). testAtlasSize (checks only): its pages' size in texels.
       if (this.textAtlas) this.textAtlas.destroy();
@@ -432,6 +432,12 @@
       this.onTouchStart = event => { this.gestureTouches = Math.max(this.gestureTouches, event.touches.length); if (event.touches.length >= 2) this.suppressClicksUntil = Infinity; };
       this.onTouchEnd = event => { if (event.touches && event.touches.length) return; if (this.gestureTouches >= 2) this.suppressClicksUntil = Date.now() + 700; this.gestureTouches = 0; };
       this.onBeforePrint = () => this.printStart(); this.onAfterPrint = () => this.printEnd();
+      // The stars' frames stop while the tab is hidden and with reduced motion (8.3): a top frame when either changes.
+      this.reducedMotion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+      this.onMotion = () => this.scheduleTop();
+      this.onVisibility = () => { if (!document.hidden) this.scheduleTop(); };
+      listen(this.reducedMotion, this.onMotion, true);
+      document.addEventListener('visibilitychange', this.onVisibility);
       // Fonts loaded (2.1): every width measured again, every cell rasterised again, the names placed again.
       this.onFonts = () => { if (this.destroyed) return; this.measure.clear(); this.fontsVersion++; if (this.textAtlas) this.textAtlas.reset(); this.atlasGeneration++; this.scheduleRender(); };
       if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', this.onFonts);
@@ -498,6 +504,7 @@
         window.removeEventListener('beforeprint', this.onBeforePrint); window.removeEventListener('afterprint', this.onAfterPrint);
         if (document.fonts && document.fonts.removeEventListener) document.fonts.removeEventListener('loadingdone', this.onFonts);
         listen(this.forcedColours, this.forcedChanged, false); if (this.unwatchRatio) this.unwatchRatio();
+        listen(this.reducedMotion, this.onMotion, false); document.removeEventListener('visibilitychange', this.onVisibility);
       };
     }
 
@@ -820,12 +827,55 @@
       if (this.ruleTween && started < this.ruleTween.start + this.ruleTween.duration) this.loop.request();
       else this.ruleTween = null;
     }
-    // The frame's top part over the map (8.2): the names, last (graph.js's names' SVG over the map; the stars come
-    // before them in step 9). The names' quads were made by the last map part; nothing is solved or rasterised here.
+    // The frame's top part over the map (8.2): the open pull requests' stars (graph.js's stars' canvas over the map's
+    // SVG), then the names (its names' SVG over that). The names' quads were made by the last map part; nothing is
+    // solved or rasterised here. testLive.namesFirst (a control): the names before the stars.
     topPass(frame) {
-      return this.programs.names.draw(frame, 'names', this.textAtlas.textures);
+      const p = this.programs, names = () => p.names.draw(frame, 'names', this.textAtlas.textures), test = this.testLive || {};
+      let draws = test.namesFirst ? names() : 0;
+      draws += this.livePass(frame);
+      if (!test.namesFirst) draws += names();
+      return draws;
     }
-
+    // The open pull requests' stars of this frame (8.2, 8.3): those within reach of the box (5.5 grow 2.3 fit + 2 px,
+    // a merged star's largest) with something to show, at now(), in placement order; then the next frame asked for as
+    // their change wants (live-stars.js, wake): the next animation frame while one appears, flares or fades, a timer at
+    // 15 a second while they only twinkle; none when hidden, with reduced motion, under a test clock, or at rest. Any top
+    // frame drawn first clears the timer. liveStats.ms: its script time.
+    livePass(frame) {
+      const started = performance.now(), LS = TauGLLiveStars, p = this.programs.live;
+      clearTimeout(this.liveTimer); this.liveTimer = 0;
+      const shown = this.liveShown(), list = this.livePacked || (this.livePacked = []);
+      let n = 0;
+      shown.stars.forEach(s => { const e = list[n] || (list[n] = [0, 0, 0, 0, 0]); n++; e[0] = s.mx; e[1] = s.my; e[2] = s.opacity; e[3] = s.scale; e[4] = s.group; });
+      p.fill(list, n);
+      const draws = n ? p.draw(frame, shown.grow * shown.fit, this.testLive) : 0;
+      const wake = LS.wake(shown.change, document.hidden, shown.still, this.testClock);
+      if (wake === 'frame') this.scheduleTop();
+      else if (wake === 'timer') this.liveTimer = setTimeout(() => { this.liveTimer = 0; this.scheduleTop(); }, 1000 / LS.LIVE_FPS - 8);
+      this.liveStats = { count: n, ms: performance.now() - started, change: shown.change, wake };
+      return draws;
+    }
+    // The stars drawn now (at now(), the present camera): { stars: [{ key, state, x, y (box px), mx, my (map), r,
+    // opacity, scale, group }], change, grow, fit, still }.
+    liveShown() {
+      const LS = TauGLLiveStars, stars = this.liveStars || [], out = [], t = this.transform, k = t.k, fit = this.boxFit(), grow = LS.grow(k), test = this.testLive;
+      const still = !!(this.reducedMotion && this.reducedMotion.matches), now = this.now(), [bw, bh] = this.box || [0, 0], look = this.liveLook || (this.liveLook = {});
+      let change = 0;
+      if (!(bw > 0 && bh > 0)) return { stars: out, change, grow, fit: fit.fit, still };
+      const reach = LS.LIVE_HALO * grow * 2.3 * fit.fit + 2;
+      for (const s of stars) {
+        const clock = this.liveClocks.get(s.key);
+        if (!clock) continue;
+        const x = fit.x + (s.x * k + t.x) * fit.fit, y = fit.y + (s.y * k + t.y) * fit.fit;
+        if (x + reach < 0 || y + reach < 0 || x - reach > bw || y - reach > bh) continue;
+        LS.look(s, clock, now, still, look, test);
+        if (look.change > change) change = look.change;
+        if (look.group <= 0 || look.opacity <= 0) continue;
+        out.push({ key: s.key, state: clock.state, x, y, mx: s.x, my: s.y, r: LS.LIVE_HALO * grow * fit.fit, opacity: look.opacity, scale: look.scale, group: look.group });
+      }
+      return { stars: out, change, grow, fit: fit.fit, still };
+    }
     // ----- names (DESIGN-V2-G2B.md) -------------------------------------------------------------------------
     // The atlas's scale: device pixels per chart CSS pixel (the box's fit under 160 px included, 2.2).
     atlasScale(frame) { return .5 * (frame.px[0] + frame.px[1]) * this.boxFit().fit; }
@@ -1528,8 +1578,9 @@
         diskState: this.diskState || null,
         // DESIGN-V2-G3.md 9: the links drawn (the card and the open pull requests' stars come with their steps).
         links: this.linksState(), card: this.card ? this.card.state(this.boxFit()) : null,
-        gl: { links: this.linkStats(), topFrames: this.topFrames || 0, topMs: this.topMs === undefined ? null : this.topMs, copy: this.copyMethod || null,
-          memory: { mapTexture: this.mapTex ? this.mapTex.bytes : 0, scratch: this.scratch ? this.scratch.bytes : 0, links: this.programs && this.programs.links ? this.programs.links.bytes() : 0,
+        live: this.liveShown().stars.map(({ key, state, x, y, r, opacity, scale, group }) => ({ key, state, x, y, r, opacity, scale, group })),
+        gl: { links: this.linkStats(), live: this.liveStats || null, topFrames: this.topFrames || 0, topMs: this.topMs === undefined ? null : this.topMs, copy: this.copyMethod || null,
+          memory: { mapTexture: this.mapTex ? this.mapTex.bytes : 0, scratch: this.scratch ? this.scratch.bytes : 0, links: this.programs && this.programs.links ? this.programs.links.bytes() : 0, live: this.programs && this.programs.live ? this.programs.live.bytes() : 0,
             atlasTexels: this.nameStats ? this.nameStats.texels : null },
           frames: this.frames, draws: this.draws, frameMs: this.lastFrameMs, passMs: this.passMs === undefined ? null : this.passMs, lost: this.lost, failed: this.failed, buffer: [this.gl.drawingBufferWidth, this.gl.drawingBufferHeight], twinMs: this.twinMs === undefined ? null : this.twinMs, twinLabelsDue: this.twinLabelsDue === undefined ? null : this.twinLabelsDue, routeMs: this.programs && this.programs.strokes ? this.programs.strokes.buildMs : null, keepMs: this.keepMs === undefined ? null : this.keepMs, names: this.nameStats || null, tooltip: this.tooltip ? this.tooltip.state() : null, stops: { count: this.stopsStats.count, pending: !!this.stopsPending, refreshes: this.stopsStats.refreshes, ms: this.stopsStats.ms }, pick: { ms: this.moveMs === undefined ? null : this.moveMs, pickMs: this.pickMs === undefined ? null : this.pickMs, version: this.pickVersion || 0 } }
       };
@@ -1671,7 +1722,7 @@
     destroy() {
       if (this.destroyed) return;
       this.destroyed = true; this.loop.stop();
-      clearTimeout(this.focusTimer); clearTimeout(this.lostTimer); clearTimeout(this.diskTimer); clearTimeout(this.pressTimer); clearTimeout(this.stopsTimer);
+      clearTimeout(this.focusTimer); clearTimeout(this.lostTimer); clearTimeout(this.diskTimer); clearTimeout(this.pressTimer); clearTimeout(this.stopsTimer); clearTimeout(this.liveTimer);
       if (this.stopsIdle && window.cancelIdleCallback) window.cancelIdleCallback(this.stopsIdle);
       if (this.observer) this.observer.disconnect();
       if (this.pixelObserver) this.pixelObserver.disconnect();

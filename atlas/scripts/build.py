@@ -407,6 +407,7 @@ def build(output: Path, blueprints: Path | None = None, variant: str | None = No
         "GL_LANDED": "src/gl/program-landed.js",
         "GL_STROKE": "src/gl/program-stroke.js",
         "GL_LINKPROGRAM": "src/gl/program-link.js",
+        "GL_LIVEPROGRAM": "src/gl/program-live.js",
         "GL_ROADMAP": "src/gl/program-roadmap.js",
         "GL_STAR": "src/gl/program-star.js",
         "GL_ARTEFACT": "src/gl/program-artefact.js",
