@@ -13,6 +13,8 @@ failed or did not finish.
 A part named equivalence-gl:SEQ (DESIGN-V2-G2C.md 9.3) runs the equivalence checker's GL mode for one sequence instead:
 validate_equivalence_browser.py --renderers svg,gl --site SITE --scope g2c --only SEQ [--gpu], SITE the folder that
 holds the page's atlas/ (from the page URL in SUITE ARGS), with --gpu and --chrome PATH passed on. --parts equivalence-gl runs every G2c sequence.
+G3 (DESIGN-V2-G3.md 10): --parts g3 runs G3's parts (PARTS_G3); equivalence-g3:SEQ a sequence with --scope g3, and
+--parts equivalence-g3 every one of them.
 """
 import json
 import os
@@ -26,18 +28,23 @@ from pathlib import Path
 # Longest first (software, 2026-12-10, 16 processes on 72 cores: marks 1428 s, screenshots 1089, clouds 1006, pixels
 # 539, camera 285, export 284, fallback 134, session 104, shapes 12).
 PARTS = ['names', 'namepix', 'picking', 'highlight', 'stops', 'hovercost', 'marks', 'screenshots', 'clouds', 'pixels', 'camera', 'export', 'fallback', 'session', 'shapes']
+# Step G3's parts (DESIGN-V2-G3.md 10.2): --parts names them (not in the default list until their first run is timed).
+PARTS_G3 = ['linkmeasure', 'links', 'picking-links', 'card', 'stops-links', 'liveclock', 'fboidentity', 'live', 'livetiming', 'picking-live']
 HERE = Path(__file__).resolve().parent
 # The sequences of the checker's scope g2c (validate_equivalence_browser.py, G2C_LEAST).
 EQUIVALENCE = ['overview', 'names', 'stars', 'focus', 'selected', 'tauceti', 'camera', 'coarse-focus-selected', 'same-frame',
                'hover-travel', 'touch-hits', 'pinch', 'click-across', 'focus-press', 'keys', 'tooltips', 'tooltips-phone']
+# The sequences of scope g3 (DESIGN-V2-G3.md 10.1): jobs equivalence-g3:NAME.
+EQUIVALENCE_G3 = ['overview', 'names', 'stars', 'focus', 'selected', 'tauceti', 'camera', 'phone', 'coarse-focus-selected', 'same-frame', 'hover-travel', 'touch-hits', 'pinch',
+                  'click-across', 'focus-press', 'keys', 'tooltips', 'tooltips-phone', 'references', 'paper-links', 'link-card', 'link-keys', 'live']
 
 
 def command(part, args):
-    if not part.startswith('equivalence-gl:'):
+    if not part.startswith('equivalence-gl:') and not part.startswith('equivalence-g3:'):
         return [sys.executable, str(HERE / 'validate_gl_browser.py'), '--only', part, *args]
     page = next((a for a in args if not a.startswith('--') and ('index.html' in a or a.startswith('file:'))), None)
     site = Path(page.replace('file://', '')).resolve().parents[1] if page else HERE.parents[1]
-    return [sys.executable, str(HERE / 'validate_equivalence_browser.py'), '--renderers', 'svg,gl', '--site', str(site), '--scope', 'g2c',
+    return [sys.executable, str(HERE / 'validate_equivalence_browser.py'), '--renderers', 'svg,gl', '--site', str(site), '--scope', 'g3' if part.startswith('equivalence-g3:') else 'g2c',
             '--only', part.split(':', 1)[1], *(['--gpu'] if '--gpu' in args else []),
             *(['--chrome', args[args.index('--chrome') + 1]] if '--gpu' in args and '--chrome' in args else [])]
 
@@ -47,7 +54,7 @@ def main():
     take = lambda flag, default: (args.pop(args.index(flag) + 1), args.remove(flag))[0] if flag in args else default
     jobs = int(take('--jobs', 4))
     parts = take('--parts', ','.join(PARTS)).split(',')
-    parts = [q for p in parts for q in (['equivalence-gl:' + e for e in EQUIVALENCE] if p == 'equivalence-gl' else [p])]
+    parts = [q for p in parts for q in (['equivalence-gl:' + e for e in EQUIVALENCE] if p == 'equivalence-gl' else ['equivalence-g3:' + e for e in EQUIVALENCE_G3] if p == 'equivalence-g3' else PARTS_G3 if p == 'g3' else [p])]
     base = Path(tempfile.gettempdir())
     logs = Path(take('--logs', str(base)))
     logs.mkdir(parents=True, exist_ok=True)
