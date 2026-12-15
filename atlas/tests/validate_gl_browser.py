@@ -1006,6 +1006,15 @@ def mark_compare(name, svg, gl, svg_hide=None, keep=True, kind=ALL_MARKS, focus=
     more than 2 levels (faint thin lines: the figure's)."""
     da, db, a, b = mark_shots(svg, gl, svg_hide, kind)
     whole = np.abs(da - db)
+    near = None
+    if focus is not None and own:
+        # Both: the focus' pixels among the own ones (G3 links; the focus mask made on the full picture first).
+        ratio = da.shape[1] / svg.evaluate("() => TauExplorer.graph.chartBox().width")
+        yy, xx = np.mgrid[0:da.shape[0], 0:da.shape[1]]
+        near = np.zeros(da.shape[:2], bool)
+        for x, y in focus:
+            near |= (xx - x * ratio) ** 2 + (yy - y * ratio) ** 2 <= (7 * ratio) ** 2
+        focus = None
     if own:
         global own_mask
         if svg_hide is None:
@@ -1014,7 +1023,8 @@ def mark_compare(name, svg, gl, svg_hide=None, keep=True, kind=ALL_MARKS, focus=
             # has none (a dash's gap filled: the control 'dashes off') counts.
             if own == 'union':
                 own_mask = own_mask | (np.abs(db).max(axis=2) > 2)
-        da, db = da[own_mask][:, None, :], db[own_mask][:, None, :]
+        use = own_mask & near if near is not None else own_mask
+        da, db = da[use][:, None, :], db[use][:, None, :]
     if focus is not None:
         ratio = da.shape[1] / svg.evaluate("() => TauExplorer.graph.chartBox().width")
         yy, xx = np.mgrid[0:da.shape[0], 0:da.shape[1]]
@@ -3366,7 +3376,12 @@ def link_measure(browser):
 
 # ----- part links (DESIGN-V2-G3.md 10.2) -------------------------------------------------------------------------------
 # Provisional limits (the links' own pixels, mark_compare own=True), to be set at about 1.8 times the first software run's.
-LIMITS.update({'Links': {'light': .12, 'mean': 30.}, 'Links heads': {'light': .15}})
+# From the software run on v2-g3-4 (rh-b, 2026-12-15; union own-mask), at about 1.8 times the largest measured:
+# 'Links' (whole-chart cameras: overview, area, layer, paper, references, ratio 2, phone, under 160 px): mean <= 13.5,
+# light <= .007 -> mean 24, light .015; heads <= .030 -> .054. 'Near links' (the hovered or selected link, within 7 px
+# of it): mean 17.2 -> 31, light and heads as 'Links'. 'Deep links' (scale 900: the long link, the reference deep; the crossing within 7 px): mean
+# <= 29.4, light <= .060, heads <= .083 -> 53, .11, .15. (Were .12 / 30 and heads .15, provisional.)
+LIMITS.update({'Links': {'light': .015, 'mean': 24.}, 'Links heads': {'light': .054}, 'Near links': {'light': .015, 'mean': 31.}, 'Near links heads': {'light': .054}, 'Deep links': {'light': .11, 'mean': 53.}, 'Deep links heads': {'light': .15}})
 HIDE_SVG_G3 = HIDE_SVG_G2A.replace('.tau-layer-link, ', '') + '\n#graph svg.tau-above .tau-link-card { display: none !important; }'
 LINK_KIND = ('.tau-layer-link', ['links'])
 # Paper links (the published map has none): from three roadmaps to test:paper-0 (PAPERS puts the papers in), then the
@@ -3419,17 +3434,25 @@ def heads_light(svg, gl, da, db):
     for x0, y0, x1, y1 in boxes:
         mask[max(0, int(y0 * ratio)):max(0, int(math.ceil(y1 * ratio))), max(0, int(x0 * ratio)):max(0, int(math.ceil(x1 * ratio)))] = True
     a, b = float(np.abs(da[mask]).sum()), float(np.abs(db[mask]).sum())
-    return {'heads': len(boxes), 'light svg': round(a / 3, 1), 'light gl': round(b / 3, 1), 'light': abs(1 - b / a) if a else float('inf')}
+    # No light in the boxes on either page (the heads hidden under marks or off the chart): nothing apart.
+    return {'heads': len(boxes), 'light svg': round(a / 3, 1), 'light gl': round(b / 3, 1), 'light': abs(1 - b / a) if a else 0. if not b else float('inf')}
 
 
 def links_part(browser):
     (ctx_svg, svg), (ctx_gl, gl) = marks_page(browser, {'width': 1440, 'height': 900})
     svg.add_style_tag(content='.tau-layer-link { display: inline !important; } #graph svg.tau-above .tau-link-card { display: none !important; }')
+    # The card hidden on GL too (its own svg over the canvas: it covered part of the selected link, 23% of its light).
+    gl.add_style_tag(content='svg.tau-gl-card { display: none !important; }')
     roadmap = svg.evaluate(G3_ROADMAP)
     for page in (svg, gl):
         page.evaluate(PAPERS, roadmap); page.evaluate(PAPER_EDGES, roadmap)
     layer = svg.evaluate("id => { const u = TauExplorer.getUniverse(), n = new Map(); (u.starEdges || []).forEach(e => [e.source, e.target].forEach(i => n.set(i, (n.get(i) || 0) + 1))); return [...n].sort((a, b) => b[1] - a[1])[0][0]; }", roadmap)
     cams = svg.evaluate(LINK_CAMERAS, [roadmap, layer])
+    # The long link at scale 900 on its curve's middle (the chord's middle lies off the curve by its bend, off the chart).
+    gl.evaluate(LINK_STATE, [cams['overview'], roadmap, None, None, False])
+    cams['long link'] = gl.evaluate("""() => { const g = TauExplorer.graph, st = g.linkState, L = TauGLLinks; if (!st || !st.links.length) return null;
+      const l = st.links.slice().sort((a, b) => Math.hypot(b.c[4] - b.c[0], b.c[5] - b.c[1]) - Math.hypot(a.c[4] - a.c[0], a.c[5] - a.c[1]))[0], p = L.point(l, .5);
+      return { x: g.width / 2 - p[0] * 900, y: g.height / 2 - p[1] * 900, k: 900, width: g.width, height: g.height }; }""")
     numbers['links cameras'] = cams
     record('Links: the GL page draws with GL', drawing(gl) == 'gl')
     first = None
@@ -3438,6 +3461,9 @@ def links_part(browser):
              ('long link', cams['long link'], roadmap, None, None, False), ('crossing', cams['crossing'], roadmap, None, None, False),
              ('roadmap selected', cams['roadmap'], roadmap, 'FIRST', None, False), ('roadmap hovered link', cams['roadmap'], roadmap, None, 'FIRST', False)]
     for name, camera, active, selected, hovered, refs in cases:
+        if name == 'reference deep' and not gpu:
+            # SVG software raster of a dashed path at scale 900 took over 90 s a picture on the rental: GPU run only.
+            numbers['links reference deep'] = 'GPU run only'; continue
         if camera is None:
             record('Links: a camera for %s exists in the data' % name, False); continue
         ids = [page.evaluate(LINK_STATE, [camera, active, None, None, refs]) for page in (svg, gl)]
@@ -3450,25 +3476,33 @@ def links_part(browser):
         states = [page.evaluate("() => TauExplorer.graph.debugState().links") for page in (svg, gl)]
         record('Links %s: debugState().links equal (looks)' % name, states[0] == states[1], states)
         label = 'Links ' + name
+        # One link's look (hovered, selected) or one crossing is a small share of the chart's link pixels: those cameras
+        # are compared within 7 px of that link (or of the crossing at the chart's centre).
+        focus = None
+        if name in ('roadmap selected', 'roadmap hovered link') and first:
+            focus = gl.evaluate("id => TauExplorer.graph.linkPoints(id, Array.from({ length: 101 }, (_, i) => i / 100))", first)
+        elif name == 'crossing':
+            focus = [gl.evaluate("() => [TauExplorer.graph.chartBox().width / 2, TauExplorer.graph.chartBox().height / 2]")]
         try:
-            result = mark_compare(label, svg, gl, kind=LINK_KIND, own='union')
+            result = mark_compare(label, svg, gl, kind=LINK_KIND, own='union', focus=focus)
         except ValueError as error:  # no pixel of the links' own (numpy: an empty mask): recorded, the next camera goes on
             record('Links %s: the links have pixels of their own on the SVG page' % name, False, str(error)[:200]); continue
         print('VALUES', label, json.dumps(result), flush=True)
-        record(within(label), passes(result, 'Links'), result)
+        lim = 'Deep links' if name in ('long link', 'reference deep', 'crossing') else 'Near links' if name in ('roadmap selected', 'roadmap hovered link') else 'Links'
+        record('Screenshot %s within the %s thresholds (%s)' % (label, lim, ', '.join('%s <= %s' % item for item in limits(lim).items())), passes(result, lim), result)
         da, db, _, _ = mark_shots(svg, gl, kind=LINK_KIND)
         heads = heads_light(svg, gl, da, db)
         numbers[label + ' heads'] = heads
         print('VALUES', label + ' heads', json.dumps(heads), flush=True)
         if heads['heads']:
-            record('Links %s heads: light within the arrowheads\' boxes (limit %s)' % (name, LIMITS['Links heads']['light']), heads['light'] <= LIMITS['Links heads']['light'], heads)
+            record('Links %s heads: light within the arrowheads\' boxes (limit %s)' % (name, LIMITS[lim + ' heads']['light']), heads['light'] <= LIMITS[lim + ' heads']['light'], heads)
         for control in LINK_CONTROLS_AT.get(name, []):
             gl.evaluate("t => { const g = TauExplorer.graph; g.testLinks = t; g.render(); }", dict(LINK_TESTS)[control])
-            bad = mark_compare('Control %s, %s' % (label, control), svg, gl, kind=LINK_KIND, own='union', keep=False)
+            bad = mark_compare('Control %s, %s' % (label, control), svg, gl, kind=LINK_KIND, own='union', keep=False, focus=focus)
             cda, cdb, _, _ = mark_shots(svg, gl, kind=LINK_KIND)
             bad_heads = heads_light(svg, gl, cda, cdb)
             gl.evaluate("() => { const g = TauExplorer.graph; g.testLinks = null; g.render(); }")
-            record('Control %s, %s fails' % (label, control), not passes(bad, 'Links') or bad_heads['light'] > LIMITS['Links heads']['light'], [bad, bad_heads])
+            record('Control %s, %s fails' % (label, control), not passes(bad, lim) or bad_heads['light'] > LIMITS[lim + ' heads']['light'], [bad, bad_heads])
     ctx_svg.close(); ctx_gl.close()
     # Ratio 1 and 2, a phone, a chart under 160 px: the roadmap selected with its links.
     for label, viewport, ratio, extra in (('ratio 2', {'width': 1440, 'height': 900}, 2, {}), ('phone', {'width': 390, 'height': 844}, 2, {'is_mobile': True, 'has_touch': True}),
@@ -3819,9 +3853,9 @@ def fbo_identity(browser):
 # ----- parts live and livetiming (DESIGN-V2-G3.md 10.2, 10.3) ------------------------------------------------------------
 # From the first software run (rh-b, v2-g3-4, 2026-12-15) at about 1.8 times the largest measured: stars of grow 2 or
 # more (the roadmap framed; ratio 2 and the phone also at the overview) mean <= .77, light <= .005 -> 1.4 and .01.
-# 'Small live': the overview at ratio 1 (halo 5.5 px, core 1.15 px, one device px each): mean 4.8-5.8, light .17-.32
-# (GL less light than the SVG's canvas sprites, quarter-octave sprites drawn down; antialiasing of shapes of a few px,
-# declared in design 13 as such, but over 10% of light: reported for a look) -> 10.4 and .58.
+# 'Small live': the overview (grow 1: halo 5.5 CSS px, core 1.15) at ratio 1 mean 4.8-5.8, light .17-.32 (GL less
+# light than the SVG's canvas sprites, quarter-octave sprites drawn down: antialiasing of shapes of a few px, declared in
+# design 13 as such, but over 10% of light: reported for a look); at ratio 2 and the phone mean 1.2-3.6 -> 10.4 and .58.
 LIMITS.update({'Live': {'light': .01, 'mean': 1.4}, 'Small live': {'light': .58, 'mean': 10.4}})
 LIVE_KIND = ('canvas.tau-live-canvas', ['live'])
 LIVE_STATE = "() => TauExplorer.graph.debugState().live.map(s => [s.key, s.state, +s.opacity.toFixed(3), +s.scale.toFixed(3), +s.group.toFixed(3)])"
@@ -3878,7 +3912,7 @@ def live_part(browser):
                 record(name + ': debugState().live equal (looks within .01)', close and len(states[0]) > 0, states)
                 result = mark_compare(name, svg, gl, kind=LIVE_KIND, own=True)
                 print('VALUES', name, json.dumps(result), flush=True)
-                kind = 'Small live' if cname == 'overview' and ratio == 1 else 'Live'
+                kind = 'Small live' if cname == 'overview' else 'Live'
                 record('Screenshot %s within the %s thresholds (%s)' % (name, kind, ', '.join('%s <= %s' % item for item in limits(kind).items())), passes(result, kind), result)
                 if label == 'ratio 1' and cname == 'roadmap framed' and tname == 'twinkle b':
                     for control, test in LIVE_CONTROLS:
