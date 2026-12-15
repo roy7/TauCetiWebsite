@@ -407,15 +407,30 @@ test('fixture: the link tier equals the SVG page\'s picks at the recorded points
   const fx = JSON.parse(readFileSync(LINKS_FIXTURE, 'utf8')), u = fx.universe;
   u.byId = new Map(u.nodes.map(n => [n.id, n]));
   const index = LK.index(u);
-  let checked = 0;
+  let checked = 0, knife = 0;
   fx.cases.forEach(c => {
     const links = LK.list(u, index, c.active, c.k, c.showReferences), resolved = new Set(c.resolved), cam = c.camera, fit = c.fit || {fit: 1, x: 0, y: 0};
     const hit = LK.hitLines(links, LK.level(c.k * fit.fit));
     const picks = links.map((l, i) => { const [s, t] = LK.cut(l, c.k, id => resolved.has(id)); return {id: l.id, source: l.source, target: l.target, c: l.c, poly: hit[i].poly, ts: hit[i].ts, cut: [s, t], box: LK.cutBox(l, hit[i], s, t)}; });
     const f = frame({camera: {x: cam.x, y: cam.y, k: cam.k}, fit, box: [1e6, 1e6], lists: {roadmaps: [], stars: [], artefacts: []}, names: [], sun: null, links: picks});
-    c.picks.forEach(([x, y, want]) => { if (want && want[1] !== 'link') return; const got = P.at(f, x, y); assert.equal(got ? got.id : null, want ? want[0] : null, `${c.name} at ${x},${y}`); checked++; });
+    // Left out: points the SVG page found covered (fourth element: its controls or a phone's sheet over the chart; pick()
+    // is null there for that alone), and knife-edge points, within .06 px of the 7 px band's edge of a link the two
+    // answers differ on (Blink's stroke hit test and the hit polyline, sag <= .05 px, are each that close to the exact
+    // curve; counted, at most 1% of the points).
+    const edge = (id, x, y) => { const i = links.findIndex(l => l.id === id); if (i < 0) return false; const [s, t] = picks[i].cut, l = links[i], X = q => [fit.x + (q[0] * cam.k + cam.x) * fit.fit, fit.y + (q[1] * cam.k + cam.y) * fit.fit];
+      const d = u => { const q = X(LK.point(l, u)); return Math.hypot(q[0] - x, q[1] - y); }, N = 2000;
+      let j0 = 0; for (let j = 1; j <= N; j++) if (d(s + (t - s) * j / N) < d(s + (t - s) * j0 / N)) j0 = j;
+      // Refined by ternary search between the neighbouring samples (a quadratic's distance has one minimum there).
+      let lo = s + (t - s) * Math.max(0, j0 - 1) / N, hi = s + (t - s) * Math.min(N, j0 + 1) / N;
+      for (let n = 0; n < 100; n++) { const a = lo + (hi - lo) / 3, b = hi - (hi - lo) / 3; if (d(a) < d(b)) hi = b; else lo = a; }
+      return Math.abs(d((lo + hi) / 2) - 7) < .06; };
+    c.picks.forEach(([x, y, want, covered]) => { if (covered || (want && want[1] !== 'link')) return; const got = P.at(f, x, y), g = got ? got.id : null, w = want ? want[0] : null;
+      checked++;
+      if (g !== w && ((g && edge(g, x, y)) || (w && edge(w, x, y)))) { knife++; return; }
+      assert.equal(g, w, `${c.name} at ${x},${y}`); });
   });
   assert.ok(checked > 100, 'checked ' + checked);
+  assert.ok(knife <= checked / 100, `knife-edge points ${knife} of ${checked}`);
 });
 
 test('card (G3, 4.3): present while a card is shown', () => {

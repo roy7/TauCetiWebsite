@@ -198,7 +198,7 @@ test('fixture: list and cut equal the SVG page\'s links', {skip: !existsSync(FIX
   const index = L.index(u);
   fx.cases.forEach(c => {
     const links = L.list(u, index, c.active, c.k, c.showReferences), resolved = new Set(c.resolved);
-    assert.deepEqual(links.map(l => l.id), c.links.map(l => l.id), c.name);
+    assert.deepEqual([...links.map(l => l.id)], c.links.map(l => l.id), c.name);  // spread: an array of the module's realm (vm) is not deep-equal to this one's
     links.forEach((l, i) => {
       const s = c.links[i], path = nums(s.path), hit = nums(s.hit), [cs, ct] = L.cut(l, c.k, id => resolved.has(id));
       [...l.c].forEach((v, j) => close(v, path[j], 1e-9, c.name + ' path'));

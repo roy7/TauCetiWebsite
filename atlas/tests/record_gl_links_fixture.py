@@ -14,12 +14,30 @@ import json
 import sys
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
 
 REPO = Path(__file__).resolve().parents[1]
 args = [a for a in sys.argv[1:]]
 url = (args[0] if args else (REPO / 'index.html').as_uri()).split('#')[0]
 out = Path(args[1]) if len(args) > 1 else REPO / 'tests' / 'fixtures' / 'gl' / 'links.json'
+
+
+def trim(fixture):
+    """The edges that touch no object made active in a case never reach a list: each is kept as an empty pair, so that
+    the others keep their places (a link's id is its edge's index); the related edges' citations (unread by the links'
+    code) dropped; the nodes the kept edges and the active objects name. 13.8 MB down to about 3."""
+    active = {c['active'] for c in fixture['cases'] if c['active']}
+    u, keep = fixture['universe'], set(active)
+    for key in ('starEdges', 'constellationEdges', 'relatedEdges', 'artefactEdges'):
+        u[key] = [{k: v for k, v in e.items() if k != 'citations'} if e['source'] in active or e['target'] in active else {'source': '', 'target': ''} for e in u[key]]
+        keep |= {e[end] for e in u[key] for end in ('source', 'target')}
+    u['nodes'] = [n for n in u['nodes'] if n['id'] in keep]
+    return fixture
+
+if __name__ == '__main__' and len(sys.argv) > 1 and sys.argv[1] == '--trim':
+    path = Path(sys.argv[2]); path.write_text(json.dumps(trim(json.loads(path.read_text())), separators=(',', ':'))); sys.exit(0)
+
+
+from playwright.sync_api import sync_playwright  # noqa: E402 (after --trim, which needs no browser)
 
 SETUP = """() => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), n = new Map();
   (u.constellationEdges || []).forEach(e => [e.source, e.target].forEach(id => n.set(id, (n.get(id) || 0) + 1)));
@@ -53,12 +71,18 @@ RECORD = """([name, active, refs]) => { const g = TauExplorer.graph, u = g.unive
       dash: p.getAttribute('stroke-dasharray'), arrow: !!p.getAttribute('marker-end'), label: h.getAttribute('aria-label') }; });
   const picks = [];
   hits.forEach(h => { const m = h.getScreenCTM(), L = h.getTotalLength(), pt = f => { const p = h.getPointAtLength(L * f), q = new DOMPoint(p.x, p.y).matrixTransform(m); return [q.x - b.left, q.y - b.top]; };
-    [.05, .25, .5, .75, .95].forEach(f => { const a = pt(f), c = pt(Math.min(1, f + .01)), dx = c[0] - a[0], dy = c[1] - a[1], len = Math.hypot(dx, dy) || 1, nx = -dy / len, ny = dx / len;
+    // The normal from a chord .002 of the length wide centred on the point (a chord .01 long from it tilted the normal
+    // on curved links enough to put an 'across 7.3 px' point at 7.0 px: knife-edge).
+    [.05, .25, .5, .75, .95].forEach(f => { const a = pt(f), c0 = pt(f - .001), c = pt(f + .001), dx = c[0] - c0[0], dy = c[1] - c0[1], len = Math.hypot(dx, dy) || 1, nx = -dy / len, ny = dx / len;
       [0, 6.7, 7.3, -6.7, -7.3].forEach(o => picks.push([a[0] + nx * o, a[1] + ny * o])); });
     // .3 px beyond and before each butt end of the hit curve (the cut), along the curve.
     [0, 1].forEach(f => { const a = pt(f), c = pt(f ? .99 : .01), dx = a[0] - c[0], dy = a[1] - c[1], len = Math.hypot(dx, dy) || 1;
       [.3, -.3].forEach(o => picks.push([a[0] + dx / len * o, a[1] + dy / len * o])); }); });
-  const inside = picks.filter(([x, y]) => x >= 0 && y >= 0 && x < b.width && y < b.height).map(([x, y]) => { const p = g.pick(x, y); return [x, y, p ? [p.id, p.tier] : null]; });
+  // A fourth element, true, where the point is covered (the topmost element there is outside the chart: the page's
+  // controls, a phone's sheet), where pick() finds nothing for that reason alone. Points within 1 px of the box's edge left out.
+  const graph = document.getElementById('graph');
+  const inside = picks.filter(([x, y]) => x >= 1 && y >= 1 && x < b.width - 1 && y < b.height - 1).map(([x, y]) => { const p = g.pick(x, y), top = document.elementFromPoint(b.left + x, b.top + y);
+    return [x, y, p ? [p.id, p.tier] : null, !(top && graph.contains(top))]; });
   const resolved = u.constellations.filter(c => c.resolved).map(c => c.id);
   let card = null;
   if (links.length) { g.selectedLinkId = links[0].id; g.render(); const d = g.debugState(); card = d.card; g.selectedLinkId = null; g.render(); }
@@ -108,5 +132,6 @@ with sync_playwright() as p:
     ctx.close()
     browser.close()
 out.parent.mkdir(parents=True, exist_ok=True)
-out.write_text(json.dumps(fixture, separators=(',', ':')))
+
+out.write_text(json.dumps(trim(fixture), separators=(',', ':')))
 print('wrote', out, len(fixture['cases']), 'cases; largest link counts', json.dumps(setup['largest']))

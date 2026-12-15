@@ -118,17 +118,30 @@ test('place: graph.js\'s spot, period, phase and title; an umbrella\'s pull requ
   assert.deepEqual([out[1].x, out[1].y, out[1].state], [x8, y8, 'merged']);
 });
 
-// The SVG page's looks sampled every 50 ms for 10 s after entry (record_gl_live_fixture.py): equal within .01 after one
-// start offset fitted per run (the CSS start lag), at most 20 ms, the per-star residual spread at most 5 ms.
-test('fixture: look equals the SVG page\'s sampled looks (one fitted start offset per run)', {skip: !existsSync(FIXTURE) && 'no fixture (record_gl_live_fixture.py, on a machine for browser runs)'}, () => {
+// The SVG page's looks sampled every 50 ms for 10 s after entry (record_gl_live_fixture.py). Each sample carries
+// performance.now() and the document timeline's time (tl: the frame's, which CSS's computed values are at); each star
+// its CSS animations' start (cssStart). The twinkle is graph.js's own arithmetic on now(); the nova, appearance and fade
+// are CSS at tl from cssStart: live-stars.js's look at those times equals the samples within .01. One CSS start per run:
+// every star's within 5 ms of the run's. The start lag (CSS start - the clock's since) is the time to the page's next
+// style update after setLive: the design believed it under 20 ms (a frame); measured 137.6 ms on the software rental's
+// SVG page at 1440x900 (setLive's own frame is long there), so it is reported and bounded at 250 ms, not 20 (changed
+// check, G3 run 2026-12-15; the clocks start at the state change: declared difference, design 13).
+test('fixture: look equals the SVG page\'s sampled looks (CSS at its own start and the timeline\'s time)', {skip: !existsSync(FIXTURE) && 'no fixture (record_gl_live_fixture.py, on a machine for browser runs)'}, () => {
   const fx = JSON.parse(readFileSync(FIXTURE, 'utf8'));
   for (const run of fx.runs) {
     const stars = new Map(run.stars.map(s => [s.key, s]));
-    const error = (offset, key) => { let worst = 0; run.samples.forEach(sm => sm.looks.forEach(l => { if (key && l.key !== key) return; const s = stars.get(l.key), o = LS.look(s, {state: s.state, since: s.since + offset, born: s.born}, sm.now, run.still, {}); worst = Math.max(worst, Math.abs(o.opacity - l.opacity), Math.abs(o.scale - l.scale), Math.abs(o.group - l.group)); })); return worst; };
-    let best = 0, bestErr = Infinity;
-    for (let off = 0; off <= 20; off += .5) { const e = error(off); if (e < bestErr) { bestErr = e; best = off; } }
-    assert.ok(bestErr <= .01, `${run.name}: worst ${bestErr} at offset ${best} ms`);
-    // Per star: its own best offset within 5 ms of the run's.
-    run.stars.forEach(s => { let b = 0, be = Infinity; for (let off = 0; off <= 25; off += .5) { const e = error(off, s.key); if (e < be) { be = e; b = off; } } assert.ok(Math.abs(b - best) <= 5 || be <= .002, `${run.name} ${s.key}: offset ${b} vs ${best}`); });
+    const starts = run.stars.filter(s => s.cssStart != null).map(s => s.cssStart - s.since);
+    if (starts.length) {
+      assert.ok(Math.max(...starts) - Math.min(...starts) <= 5, `${run.name}: CSS starts spread ${starts}`);
+      assert.ok(Math.max(...starts) <= 250, `${run.name}: CSS start lag ${starts}`);
+    }
+    let worst = 0, at = null;
+    run.samples.forEach(sm => sm.looks.forEach(l => {
+      const s = stars.get(l.key), clock = {state: s.state, since: s.cssStart != null ? s.cssStart : s.since, born: s.born};
+      const js = LS.look(s, clock, sm.now, run.still, {}), css = LS.look(s, clock, sm.tl, run.still, {});
+      const o = s.state === 'merged' ? css : {opacity: js.opacity, scale: js.scale, group: css.group};
+      ['opacity', 'scale', 'group'].forEach(k => { const e = Math.abs(o[k] - l[k]); if (e > worst) { worst = e; at = [s.key, k, sm.tl - clock.since, o[k], l[k]]; } });
+    }));
+    assert.ok(worst <= .01, `${run.name}: worst ${worst} at ${JSON.stringify(at)}`);
   }
 });

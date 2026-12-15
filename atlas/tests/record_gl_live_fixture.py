@@ -2,7 +2,7 @@
 """Records the fixture of the GL renderer's open pull requests' stars (DESIGN-V2-G3.md 10.4) from the SVG renderer's
 page: open, new, merged, closed stars and an umbrella's, put beside the roadmap with the most links; on the real clock,
 graph.js's starLook (CSS read back for the nova, appearance and fade) sampled every 50 ms for 10 s after their entry,
-with performance.now() and each star's clock (state, since, born) and its period and phase; once with motion, once with
+with performance.now(), the document timeline's time and each star's clock (state, since, born), its CSS animations' start and its period and phase; once with motion, once with
 reduced motion. gl-live.test.mjs fits one start offset per run (the CSS start lag) and compares live-stars.js's look.
 
   python3 atlas/tests/record_gl_live_fixture.py [PAGE_URL] [OUT]   (default: index.html beside atlas/, and
@@ -33,8 +33,12 @@ SAMPLE = """async items => { const g = TauExplorer.graph, still = !!(g.reducedMo
   while (performance.now() < end) {
     await new Promise(r => setTimeout(r, 50));
     const now = performance.now(), looks = [];
-    for (const s of g.layers.live.node().children) { if (!s.__data__) continue; g.starLook(s, now, still, look); looks.push({ key: s.__data__.key, opacity: look.opacity, scale: look.scale, group: look.group }); }
-    samples.push({ now, looks });
+    for (const s of g.layers.live.node().children) { if (!s.__data__) continue; g.starLook(s, now, still, look); looks.push({ key: s.__data__.key, opacity: look.opacity, scale: look.scale, group: look.group });
+      // When its CSS animations (nova, appear, fade; not the twinkle) began, on the document timeline (performance.now()'s origin).
+      const st = stars.find(x => x.key === s.__data__.key);
+      if (st && st.cssStart == null && s.getAnimations) { const a = s.getAnimations({ subtree: true }).filter(a => a.animationName !== 'tau-live-twinkle' && a.startTime != null); if (a.length) st.cssStart = Math.min(...a.map(a => a.startTime)); } }
+    // tl: the document timeline's time, which CSS's computed values are at (the frame's), beside performance.now().
+    samples.push({ now, tl: document.timeline.currentTime, looks });
   }
   return { still, stars, samples }; }"""
 
