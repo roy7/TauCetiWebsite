@@ -738,13 +738,13 @@ def neutral_diff(a, b, tip=False, focus_head=None, notes=None, drag=False):
     # at the time each page was read, since the GL page comes to rest later.
     if RENDERERS and 'suppress' in a and 'suppress' in b and qa.get('clicksSuppressed') != qb.get('clicksSuppressed'):
         da, db = a['suppress'], b['suppress']
-        # The flags differ: excused only where both deadlines were set by a pinch's end (numbers), within 1 s of each
-        # other (the pages' pinches end apart by however long the two browsers took to take its touches: up to 0.6 s
-        # seen under load), and each page was read within 1 s of its own deadline (the window's end fell between the
-        # two reads). That the tap in the window did nothing is compared (selectedId); that each deadline is the pinch's
+        # The flags differ: excused only where both deadlines were set by a pinch's end (numbers), within 1.5 s of each
+        # other (the pages' pinches end apart by however long the two browsers took to take its touches: 0.6 s seen at
+        # load 60, 1.05 s at load 70 with GPU pages, rh-b), and each page was read within 1.5 s of its own deadline (the
+        # window's end fell between the two reads). That the tap in the window did nothing is compared (selectedId); that each deadline is the pinch's
         # end + 700 ms is checked in the pinch sequence (pinch_deadlines).
         num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
-        if num(da) and num(db) and abs(da - db) <= 1000 and 'now' in a and 'now' in b and abs(a['now'] - da) <= 1000 and abs(b['now'] - db) <= 1000:
+        if num(da) and num(db) and abs(da - db) <= 1500 and 'now' in a and 'now' in b and abs(a['now'] - da) <= 1500 and abs(b['now'] - db) <= 1500:
             qa.pop('clicksSuppressed', None); qb.pop('clicksSuppressed', None)
             excused.append(f'clicksSuppressed read on either side of the window\'s end (deadlines {db - da:+d} ms apart)')
     # By id, as G2b's checks compare them (the order collected differs between the renderers: the SVG's DOM order).
