@@ -4045,7 +4045,10 @@ def picking_live(browser):
     record('Picking live: a closed star just after its fade ends picks what lies below on both (no frame between)', centre is not None and got[0] == got[1] and (got[0] is None or got[0][1] != 'live'), got)
     # A click opens the star's page on both (window.open stubbed), also within 700 ms of a pinch on GL (not suppressed).
     opened = []
-    live_at(svg, gl, items, [1000, 3100, 500, 2000], framed)
+    # The camera on the clicked star itself (at the framing scale the stars lie wider apart than the chart).
+    on_first = gl.evaluate("([c, key]) => { const g = TauExplorer.graph, s = (g.liveStars || []).find(q => q.key === key); if (!s) return c;"
+                           " return { x: g.width / 2 - s.x * c.k, y: g.height / 2 - s.y * c.k, k: c.k, width: g.width, height: g.height }; }", [framed, items[0]['key']])
+    live_at(svg, gl, items, [1000, 3100, 500, 2000], on_first)
     for page in (svg, gl):
         page.evaluate("() => { window.__opened = []; window.open = (u, t, f) => { window.__opened.push([u, t, f]); return null; }; }")
         s = page.evaluate("k => { const s = TauExplorer.graph.screenOf(k), b = TauExplorer.graph.chartBox(); return [b.left + s.x, b.top + s.y]; }", items[0]['key'])
