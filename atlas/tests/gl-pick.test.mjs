@@ -422,3 +422,18 @@ test('card (G3, 4.3): present while a card is shown', () => {
   assert.ok(P.present(frame({card: true}), {tier: 'card', id: null}));
   assert.ok(!P.present(frame({card: false}), {tier: 'card', id: 'r1'}));
 });
+
+// ----- the live tier (G3, DESIGN-V2-G3.md 8.4) -----
+test('live tier: the halo\'s nominal radius, visible at the pick\'s time, over papers; the last placed wins; present by clock', () => {
+  const shown = new Set(['k1', 'k2']);
+  const live = {stars: [{key: 'k1', x: 405, y: 470, r: 5.5, url: 'u1'}, {key: 'k2', x: 408, y: 470, r: 5.5, url: 'u2'}, {key: 'k3', x: 600, y: 600, r: 11, url: 'u3'}], keys: new Set(['k1', 'k2', 'k3']), visible: k => shown.has(k)};
+  const f = frame({live});
+  assert.deepEqual({...P.at(f, 405, 470)}, {id: 'k2', kind: 'live', tier: 'live', index: 1, url: 'u2'}, 'over the paper; the later star wins');
+  assert.equal(P.at(f, 405 - 5.4, 470).id, 'k1');
+  assert.equal(P.at(f, 600 + 10.9, 600), null, 'a faded star is passed over');
+  shown.add('k3');
+  assert.equal(P.at(f, 600 + 10.9, 600).id, 'k3');
+  assert.equal(P.at(f, 600 + 11.1, 600), null, 'no band');
+  assert.equal(P.at(frame({live, test: {liveRadius: 1.05}}), 600 + 11.3, 600).id, 'k3', 'control: radius 1.05');
+  assert.ok(P.present(f, {tier: 'live', id: 'k3'})); assert.ok(!P.present(f, {tier: 'live', id: 'k9'}));
+});

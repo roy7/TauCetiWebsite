@@ -263,6 +263,26 @@
       const a = Math.max(0, Math.min(bw, X(x0))), b = Math.max(0, Math.min(bh, Y(y0))), c = Math.max(0, Math.min(bw, X(x1))), d = Math.max(0, Math.min(bh, Y(y1)));
       return { x: a, y: b, w: Math.max(1, c - a), h: Math.max(1, d - b) };
     }
+    // The open pull requests' stars as picking reads them (pick.js, live; 8.4): those within reach of the box at this
+    // frame's camera, box px and nominal radius; whether one shows anything is asked at the pick's time (now()).
+    livePicks() {
+      const LS = TauGLLiveStars, stars = this.liveStars || [], t = this.transform, k = t.k, fit = this.boxFit(), grow = LS.grow(k), [bw, bh] = this.box && this.box[0] > 0 ? this.box : [this.width, this.height];
+      const reach = LS.LIVE_HALO * grow * 2.3 * fit.fit + 2, list = [];
+      stars.forEach(s => {
+        if (!this.liveClocks.has(s.key)) return;
+        const x = fit.x + (s.x * k + t.x) * fit.fit, y = fit.y + (s.y * k + t.y) * fit.fit;
+        if (x + reach < 0 || y + reach < 0 || x - reach > bw || y - reach > bh) return;
+        list.push({ key: s.key, x, y, r: LS.LIVE_HALO * grow * fit.fit, url: s.url });
+      });
+      return { stars: list, keys: new Set(this.liveClocks.keys()), visible: key => !this.liveFaded(key) };
+    }
+    // Whether a star shows nothing now (its look at now(): opacity or group at 0; graph.js, liveFaded).
+    liveFaded(key) {
+      const star = (this.liveStars || []).find(s => s.key === key), clock = this.liveClocks.get(key);
+      if (!star || !clock) return true;
+      const look = TauGLLiveStars.look(star, clock, this.now(), !!(this.reducedMotion && this.reducedMotion.matches), {}, this.testLive);
+      return look.opacity <= 0 || look.group <= 0;
+    }
     // The links as picking reads them (pick.js, link): kept while the geometry and cut are those of the last frame.
     linkPicks() {
       const st = this.linkState;
@@ -592,7 +612,7 @@
     // The tooltip's owner (6): what is under the mouse, if it has a title (roadmaps, layers, papers drawn, the sun with a
     // disk; not names).
     tooltipUpdate(moved, x, y) {
-      const under = this.hover.under, titled = under && (under.tier === 'roadmap' || under.tier === 'star' || under.tier === 'artefact' || under.tier === 'core');
+      const under = this.hover.under, titled = under && (under.tier === 'roadmap' || under.tier === 'star' || under.tier === 'artefact' || under.tier === 'core' || under.tier === 'live');
       this.tooltip.update(TauGLHover.key(under), titled ? this.tooltipOf(under.id) : null, moved, x, y, this.isCoarse);
     }
 
@@ -1296,7 +1316,7 @@
         camera: { x: t.x, y: t.y, k: t.k }, fit: this.boxFit(), box: bw > 0 && bh > 0 ? [bw, bh] : [this.width, this.height], coarse: this.isCoarse,
         lists: this.visibleMarks, flags: this.state.bytes, offsets: pass.offsets, roadmaps: pass.roadmaps,
         stars: { x: pass.stars.x, y: pass.stars.y, r: pass.stars.r, nearest: pass.stars.nearest, progress: base.starProgress }, artefacts: pass.artefacts,
-        ids: base.ids, sun: scene.sun, disk: !!this.universe.disk, names: this.nameHits, links: this.linkPicks(), card: !!(this.card && this.card.shown), test: this.testPick || null
+        ids: base.ids, sun: scene.sun, disk: !!this.universe.disk, names: this.nameHits, links: this.linkPicks(), card: !!(this.card && this.card.shown), live: this.livePicks(), test: this.testPick || null
       };
       this.pickVersion = (this.pickVersion || 0) + 1;
       // The first pointer move on a page took 4.6 ms (software, hovercost; 3.4 of it the pick), the others well under 1:
@@ -1379,6 +1399,13 @@
       if (sun && id === sun.id) {
         const rect = this.visibleRect(.15), reach = sun.r * 2.1;
         return sun.x + reach > rect.x && sun.x - reach < rect.x + rect.w && sun.y + reach > rect.y && sun.y - reach < rect.y + rect.h ? at(sun.x, sun.y, sun.r * k) : null;
+      }
+      // An open pull request's star (graph.js 2652-2656): its halo, unless faded or beyond the stars' reach of the box.
+      if (!u.byId.has(id)) {
+        const star = (this.liveStars || []).find(s => s.key === id);
+        if (!star || !this.liveClocks.has(id) || this.liveFaded(id)) return null;
+        const LS = TauGLLiveStars, grow = LS.grow(k), place = at(star.x, star.y, LS.LIVE_HALO * grow), [width, height] = this.box || [0, 0], reach = LS.LIVE_HALO * grow * 2.3 * fit.fit + 2;
+        return place.x + reach < 0 || place.y + reach < 0 || place.x - reach > width || place.y - reach > height ? null : place;
       }
       const drawn = this.drawnMark(id);
       if (!drawn) return null;
@@ -1513,6 +1540,7 @@
       const u = this.universe;
       if (!u || id == null) return null;
       if (u.core && id === u.core.id) return u.disk ? TauGLPick.SUN_TITLE : null;
+      if (!u.byId.has(id)) { const star = (this.liveStars || []).find(s => s.key === id); return star && this.liveClocks.has(id) && !this.liveFaded(id) ? star.title : null; }
       return this.drawnMark(id) ? this.textsOf(id).title : null;
     }
 

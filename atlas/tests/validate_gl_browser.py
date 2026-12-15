@@ -3896,6 +3896,59 @@ def live_timing(browser):
     ctx_gl.close()
 
 
+# ----- part picking-live (DESIGN-V2-G3.md 10.2 "picking", the stars) -------------------------------------------------------
+# Both pages with the fixture's stars at frozen clocks: the 24 px grid; each non-merged star's edge at R -+ .3 px in 8
+# directions; the tooltip text, screenOf; a faded star's centre picks what lies below on both; a click opens its URL.
+LIVE_EDGES = """() => { const g = TauExplorer.graph, out = []; g.debugState().live.forEach(s => { if (s.state === 'merged') return;
+  for (let d = 0; d < 8; d++) { const a = d * Math.PI / 4 + .1; [-.3, .3].forEach(o => out.push([s.x + Math.cos(a) * (s.r + o), s.y + Math.sin(a) * (s.r + o), s.key, o])); } }); return out; }"""
+
+
+def picking_live(browser):
+    (ctx_svg, svg), (ctx_gl, gl) = live_pages(browser, {'width': 1440, 'height': 900}, 1)
+    roadmap = svg.evaluate(G3_ROADMAP)
+    items = svg.evaluate(LIVE_ITEMS, roadmap)
+    framed = svg.evaluate("id => { const g = TauExplorer.graph, t = g.transformWithHeadroom(g.footprint(id), 36, 8); return { x: t.x, y: t.y, k: t.k, width: g.width, height: g.height }; }", roadmap)
+    for cname, camera in (('roadmap framed', framed), ('overview', svg.evaluate("() => TauExplorer.graph.captureCamera()"))):
+        live_at(svg, gl, items, [1000, 3100, 500, 2000], camera)
+        problems = []
+        a, b = svg.evaluate(PICK_GRID, 24), gl.evaluate(PICK_GRID, 24)
+        problems += [['grid', x, y, p, q] for (x, y, p), (_, _, q) in zip(a, b) if p != q]
+        edges = gl.evaluate(LIVE_EDGES)
+        pts = [[e[0], e[1]] for e in edges]
+        if pts:
+            ps, pg = svg.evaluate(PICKS, pts), gl.evaluate(PICKS, pts)
+            problems += [['edge', *e, p, q] for e, p, q in zip(edges, ps, pg) if p != q]
+        record('Picking live %s: GL pick equals SVG pick on the grid and at the stars\' edges (%d edge points)' % (cname, len(edges)), not problems and len(edges) > 0, problems[:10])
+        tips = [page.evaluate("keys => keys.map(k => [TauExplorer.graph.tooltipOf(k), TauExplorer.graph.screenOf(k)])", [i['key'] for i in items]) for page in (svg, gl)]
+        same = all(x[0] == y[0] and ((x[1] is None) == (y[1] is None)) and (x[1] is None or all(abs(x[1][k] - y[1][k]) <= .01 for k in 'xyr')) for x, y in zip(*tips))
+        record('Picking live %s: tooltipOf and screenOf of each star equal' % cname, same, tips)
+        if cname == 'roadmap framed':
+            gl.evaluate("t => { const g = TauExplorer.graph; g.testPick = t; g.render(); }", {'liveRadius': 1.05})
+            pg = gl.evaluate(PICKS, pts)
+            gl.evaluate("() => { const g = TauExplorer.graph; g.testPick = null; g.render(); }")
+            record('Picking live control, radius 1.05 fails', any(p != q for p, q in zip(svg.evaluate(PICKS, pts), pg)))
+    # A closed star 1 ms after its fade ends: its centre picks what lies below on both, with no frame between.
+    live_at(svg, gl, items, [1000, 3100, 500, 2000], framed)
+    centre = gl.evaluate("k => { const s = TauExplorer.graph.screenOf(k); return s ? [s.x, s.y] : null; }", items[3]['key'])
+    got = []
+    for page in (svg, gl):
+        got.append(page.evaluate("([k, p]) => { const g = TauExplorer.graph; g.testClock += 2001; if (g.layers) for (const s of g.layers.live.node().children) if (s.getAnimations) s.getAnimations({ subtree: true }).forEach(a => { if (a.animationName !== 'tau-live-twinkle') a.currentTime = g.testClock - s.__since; }); const h = g.pick(p[0], p[1]); return h ? [h.id, h.tier] : null; }", [items[3]['key'], centre]))
+    record('Picking live: a closed star just after its fade ends picks what lies below on both (no frame between)', centre is not None and got[0] == got[1] and (got[0] is None or got[0][1] != 'live'), got)
+    # A click opens the star's page on both (window.open stubbed), also within 700 ms of a pinch on GL (not suppressed).
+    opened = []
+    live_at(svg, gl, items, [1000, 3100, 500, 2000], framed)
+    for page in (svg, gl):
+        page.evaluate("() => { window.__opened = []; window.open = (u, t, f) => { window.__opened.push([u, t, f]); return null; }; }")
+        s = page.evaluate("k => { const s = TauExplorer.graph.screenOf(k), b = TauExplorer.graph.chartBox(); return [b.left + s.x, b.top + s.y]; }", items[0]['key'])
+        page.mouse.click(s[0], s[1]); settle(page, 200)
+        if page is gl:
+            page.evaluate("() => { TauExplorer.graph.suppressClicksUntil = Date.now() + 700; }")
+            page.mouse.click(s[0], s[1]); settle(page, 200)
+        opened.append(page.evaluate("() => window.__opened"))
+    record('Picking live: a click opens the star\'s page on both (and on GL within 700 ms of a pinch)', opened[0] and opened[0][0][0] == items[0]['url'] and opened[1][:1] == opened[0][:1] and len(opened[1]) == 2, opened)
+    ctx_svg.close(); ctx_gl.close()
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch(headless=True, args=LAUNCH, **({'executable_path': chrome} if gpu and chrome else {}))
     probe = browser.new_page()
@@ -3904,7 +3957,7 @@ with sync_playwright() as p:
     numbers['context'] = info
     record('A WebGL2 context is available', bool(info), info)
     for part, run in (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks), ('names', names), ('namepix', namepix), ('picking', picking), ('highlight', highlight), ('stops', stops), ('hovercost', hovercost), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors),
-                      ('linkmeasure', link_measure), ('links', links_part), ('picking-links', picking_links), ('card', card_part), ('stops-links', stops_links), ('liveclock', live_clock), ('fboidentity', fbo_identity), ('live', live_part), ('livetiming', live_timing)):
+                      ('linkmeasure', link_measure), ('links', links_part), ('picking-links', picking_links), ('card', card_part), ('stops-links', stops_links), ('liveclock', live_clock), ('fboidentity', fbo_identity), ('live', live_part), ('livetiming', live_timing), ('picking-live', picking_live)):
         if only in (None, part):
             profile_mark(part)
             run(browser)

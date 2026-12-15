@@ -32,7 +32,9 @@
   //   stars, artefacts }, sun { id, x, y, r } or null, disk (bool), names (nameHits: boxes in box px), links (G3: per
   //   link in drawn order { id, source, target, c (the curve: a, m, b), poly, ts (the hit polyline: map points at its
   //   parameters), cut [s, t], box [x0, y0, x1, y1] (map units, the cut polyline's) }), test (checks only: { radius,
-  //   band, firstWins, order, linkBand (px, 7), roundEnds, untrimmed }).
+  //   band, firstWins, order, linkBand (px, 7), roundEnds, untrimmed, liveRadius }), live (G3: { stars: [{ key, x, y,
+  //   r, url }] the open pull requests' stars within reach, box px and the halo's radius, in placement order; keys: a Set
+  //   of the keys with a clock; visible(key): whether its look at the pick's time shows anything }).
   // Returns { id, kind, tier, index } (index: into the tier's arrays; -1 for names and the sun) or null.
   function at(input, x, y) {
     const [width, height] = input.box;
@@ -88,6 +90,19 @@
         return Math.hypot(m.x[j] - mx, m.y[j] - my) <= Math.max(roadmapHitR(r, m.spacing[j], resolved, k, input.coarse) * g + b, beacon);
       });
       return i < 0 ? null : { id: input.ids.roadmaps[i], kind: 'constellation', tier: 'roadmap', index: i };
+    },
+    // An open pull request's star (DESIGN-V2-G3.md 8.4): within its halo's nominal radius (5.5 grow fit px; the nova's
+    // scale not applied, 7.10) and showing something at the time of the pick (its look then, not the last frame's);
+    // the star placed last wins. No band: a painted fill, no stroke.
+    live(input, mx, my, x, y, test) {
+      const L = input.live;
+      if (!L || !L.stars.length) return null;
+      const g = test.liveRadius || 1;
+      for (let i = L.stars.length - 1; i >= 0; i--) {
+        const s = L.stars[i];
+        if (Math.hypot(s.x - x, s.y - y) <= s.r * g && L.visible(s.key)) return { id: s.key, kind: 'live', tier: 'live', index: i, url: s.url };
+      }
+      return null;
     },
     // A link (DESIGN-V2-G3.md 5.2): within 7 box px (its hit path's 14 px non-scaling stroke) of its hit curve, the
     // curve cut at [s, t] with butt ends, tested in map units on the hit polyline; the link drawn last wins.
@@ -182,6 +197,8 @@
     if (pick.tier === 'core') return !!(input.sun && input.disk && input.sun.id === pick.id);
     if (pick.tier === 'name') return (input.names || []).some(h => h.takesPointer && h.id === pick.id && h.kind === pick.kind);
     if (pick.tier === 'link') return (input.links || []).some(l => l.id === pick.id);
+    // A star is there while its key has a clock (its SVG group would still be in the DOM), faded or not (8.4).
+    if (pick.tier === 'live') return !!(input.live && input.live.keys.has(pick.id));
     // The link card (G3, 4.3): present while a card is shown (its DOM's events feed the machine).
     if (pick.tier === 'card') return !!input.card;
     return false;
