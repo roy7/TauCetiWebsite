@@ -4047,7 +4047,7 @@ def live_timing(browser):
     gl.evaluate("items => { const i = items.find(x => x.state === 'merged'), n = i.number + 10, it = { ...i, number: n, key: n + '@' + i.roadmapId, state: 'open', fresh: false }; TauExplorer.graph.__ownSetLive([it]); window.__novaItem = it; }", items)
     settle(gl, 300)
     gl.evaluate("() => TauExplorer.graph.__ownSetLive([{ ...window.__novaItem, state: 'merged' }])")
-    nova_at = gl.evaluate("c => { const g = TauExplorer.graph, s = (g.liveStars || [])[0]; if (s) g.restoreCamera({ x: g.width / 2 - s.x * c.k, y: g.height / 2 - s.y * c.k, k: c.k, width: g.width, height: g.height }); g.render(); const c = s && g.liveClocks.get(s.key); return s ? [s.key, s.state, g.debugState().live.length, c && g.now() - c.since, g.testClock, c && TauGLLiveStars.look(s, c, g.now(), false, {})] : null; }", framed); settle(gl, 100)
+    nova_at = gl.evaluate("c => { const g = TauExplorer.graph, s = (g.liveStars || [])[0]; if (s) g.restoreCamera({ x: g.width / 2 - s.x * c.k, y: g.height / 2 - s.y * c.k, k: c.k, width: g.width, height: g.height }); g.render(); const ck = s && g.liveClocks.get(s.key); return s ? [s.key, s.state, g.debugState().live.length, ck && g.now() - ck.since, g.testClock, ck && TauGLLiveStars.look(s, ck, g.now(), false, {})] : null; }", framed); settle(gl, 100)
     numbers['livetiming nova star'] = nova_at
     early = gl.evaluate(LIVE_FRAMES, 2000)
     gl.wait_for_timeout(6500)
