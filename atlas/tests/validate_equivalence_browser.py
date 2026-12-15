@@ -663,6 +663,18 @@ def name_edge(point, side, record):
     return False
 
 
+# Camera transforms are compared with a relative tolerance of 1e-9 (each number): the GL page on a GPU build came out
+# 13 digits equal (camera sequence, step 6, transform.x), float noise in the same arithmetic, not a different camera.
+TRANSFORM_RTOL = 1e-9
+
+
+def transform_noise(x, y):
+    """Whether two transforms ([x, y, k] or {x, y, k}) differ by float noise only (TRANSFORM_RTOL), not exactly equal."""
+    if isinstance(x, dict) and isinstance(y, dict) and x.keys() == y.keys(): x, y = [x[k] for k in sorted(x)], [y[k] for k in sorted(y)]
+    if not (isinstance(x, list) and isinstance(y, list) and len(x) == len(y) and x != y): return False
+    return all(isinstance(u, (int, float)) and isinstance(v, (int, float)) and abs(u - v) <= TRANSFORM_RTOL * max(abs(u), abs(v)) for u, v in zip(x, y))
+
+
 def neutral_diff(a, b, tip=False, focus_head=None, notes=None, drag=False):
     """What differs between two neutral records of the same step (GL mode), most telling first: [text]. focus_head:
     the head's own expected focus at a step where it may differ from the base's (DESIGN-V2-G2C.md 9.1). notes: a list
@@ -676,10 +688,12 @@ def neutral_diff(a, b, tip=False, focus_head=None, notes=None, drag=False):
     if focus_head is not None:
         if sb['focus'] != focus_head: out.append(f'state.focus: head {sb["focus"]}, expected {focus_head}')
         sa.pop('focus'); sb.pop('focus')
+    if transform_noise(sa.get('transform'), sb.get('transform')): sb['transform'] = sa['transform']
     if sa != sb:
         p, x, y = json_diff(sa, sb)
         out.append(f'state{p}: {both_at(x, y)}')
     qa, qb = dict(a['query']), dict(b['query'])
+    if transform_noise(qa.get('transform'), qb.get('transform')): qb['transform'] = qa['transform']
     # GL mode: the clicks' suppression after a pinch (700 ms) is compared by whether a deadline is set, not by the flag
     # at the time each page was read, since the GL page comes to rest later.
     if RENDERERS and 'suppress' in a and 'suppress' in b:
