@@ -390,6 +390,40 @@ COVERED = """() => { const g = TauExplorer.graph, box = g.chartBox();
   return null; }"""
 
 
+# The G3 queries (DESIGN-V2-G3.md 9) against the DOM they read: debugState().links against the link paths, linkPoints
+# against the hit paths' own points, debugState().card against the card's rects, debugState().live against the stars'
+# groups (and the canvas drawn).
+G3_QUERIES = """() => { const g = TauExplorer.graph, d = g.debugState(), box = g.chartBox(), out = { bad: [] };
+  const paths = [...document.querySelectorAll('#graph path.tau-link')], hits = [...document.querySelectorAll('#graph path.tau-link-hit')];
+  out.links = d.links.length; if (d.links.length !== paths.length) out.bad.push(['links count', d.links.length, paths.length]);
+  d.links.forEach((l, i) => { const p = paths[i], h = hits[i];
+    if (!p || p.__data__.id !== l.id) out.bad.push(['link order', i, l.id]);
+    if (h && (h.getAttribute('data-source') !== l.source || h.getAttribute('data-target') !== l.target)) out.bad.push(['link ends', l.id]);
+    if (p && (+p.getAttribute('stroke-width') !== l.width || p.classList.contains('is-selected') !== l.selected)) out.bad.push(['link look', l.id, l.width, l.selected]);
+    if (h) { const m = h.getScreenCTM(), L = h.getTotalLength(), mine = g.linkPoints(l.id, [0, .5, 1]);
+      [0, .5, 1].forEach((f, j) => { const q = new DOMPoint(h.getPointAtLength(L * f).x, h.getPointAtLength(L * f).y).matrixTransform(m);
+        if (Math.hypot(q.x - box.left - mine[j][0], q.y - box.top - mine[j][1]) > .01) out.bad.push(['linkPoints', l.id, f]); }); } });
+  const card = document.querySelector('.tau-link-card');
+  if (!!card !== !!d.card) out.bad.push(['card presence', !!card, !!d.card]);
+  if (card && d.card) { const r = card.querySelector('.tau-link-card-box').getBoundingClientRect();
+    if (Math.abs(r.left - box.left - d.card.x) > 1.2 || Math.abs(r.top - box.top - d.card.y) > 1.2 || Math.abs(r.width - d.card.w) > 1.2 || Math.abs(r.height - d.card.h) > 1.2) out.bad.push(['card box', [r.left - box.left, r.top - box.top, r.width, r.height], d.card]);
+    d.card.ends.forEach(e => { const el = card.querySelector('[data-end][data-node-id="' + CSS.escape(e.id) + '"] rect'), b = el && el.getBoundingClientRect();
+      if (!b || Math.abs(b.left - box.left - e.box.x) > .6 || Math.abs(b.top - box.top - e.box.y) > .6) out.bad.push(['card end', e.id]); });
+    out.card = { caption: d.card.caption, prefixes: d.card.ends.map(e => e.prefix) }; }
+  out.live = d.live.length;
+  d.live.forEach(s => { const sc = g.screenOf(s.key); if (!sc || Math.abs(sc.x - s.x) > .01 || Math.abs(sc.y - s.y) > .01) out.bad.push(['live place', s.key]); });
+  const canvas = document.querySelector('canvas.tau-live-canvas'); if (d.live.length && (!canvas || canvas.style.display === 'none')) out.bad.push(['live canvas hidden']);
+  return out; }"""
+# testClock (DESIGN-V2-G3.md 9, 10.3): with it set, the stars' looks do not move with real time, and a camera travel
+# started meanwhile reaches its end (the camera keeps the real clock).
+TEST_CLOCK = """async () => { const g = TauExplorer.graph, wait = ms => new Promise(done => setTimeout(done, ms));
+  // The CSS animations (nova, appear, fade) run on the document's timeline, which testClock does not move: paused (10.3).
+  const anims = g.layers.live.node().getAnimations({ subtree: true }); anims.forEach(x => x.pause());
+  g.testClock = performance.now(); const a = JSON.stringify(g.debugState().live); await wait(500); const b = JSON.stringify(g.debugState().live); anims.forEach(x => x.play());
+  const target = g.universe.constellations.find(c => !c.unmapped), before = g.captureCamera(); g.zoomTo(target.id, true); await wait(1600);
+  const after = g.captureCamera(), busy = g.busy; g.testClock = null; return { still: a === b, stars: JSON.parse(a).length, moved: JSON.stringify(before) !== JSON.stringify(after), busy }; }"""
+
+
 ROADMAP = """() => { const u = TauExplorer.getUniverse(), g = TauExplorer.graph, links = new Map();
   (u.constellationEdges || []).forEach(e => [e.source, e.target].forEach(id => links.set(id, (links.get(id) || 0) + 1)));
   return u.constellations.filter(c => !c.unmapped && c.starIds.length >= 5 && links.get(c.id)).sort((a, b) => links.get(b.id) - links.get(a.id) || (a.id < b.id ? -1 : 1))[0].id; }"""
@@ -440,12 +474,16 @@ with sync_playwright() as p:
     settle(page, 1200)
     record('Roadmap: it is selected with its links shown', page.evaluate("id => TauExplorer.graph.selectedId === id && !!document.querySelector('.tau-link-hit')", roadmap))
     check_camera(page, 'Roadmap selected, links shown')
+    q = page.evaluate(G3_QUERIES)
+    record('G3 queries: debugState().links, linkPoints agree with the link paths', not q['bad'] and q['links'] > 0, q)
     link = page.evaluate(LINK_POINT)
     record('Roadmap: a link is picked somewhere', link is not None, link)
     page.mouse.click(link['x'], link['y'])
     page.mouse.move(2, 2)
     settle(page, 400)
     card = page.evaluate(CARD)
+    q = page.evaluate(G3_QUERIES)
+    record('G3 queries: debugState().card agrees with the card\'s rects', not q['bad'] and q.get('card') is not None, q)
     record('Link card: pick on an end gives its object and on the card nothing to act on, both tier card', card is not None and card['selected'] == link['id']
            and card['end']['hit'] == {'id': card['end']['node'], 'kind': 'card', 'tier': 'card'} and card['body'] == {'id': None, 'kind': 'card', 'tier': 'card'}, card)
     grid = page.evaluate(GRID, 24)
@@ -461,6 +499,10 @@ with sync_playwright() as p:
     page.mouse.move(found[0]['x'] - 20, found[0]['y'] - 20)
     page.mouse.move(found[0]['x'], found[0]['y'], steps=4)
     young_stars(page, roadmap, 99900)
+    q = page.evaluate(G3_QUERIES)
+    record('G3 queries: debugState().live agrees with screenOf, the canvas drawn', not q['bad'] and q['live'] > 0, q)
+    clock = page.evaluate(TEST_CLOCK)
+    record('testClock: the stars\' looks stand still, a travel started meanwhile completes', clock['still'] and clock['stars'] > 0 and clock['moved'] and not clock['busy'], clock)
     round_trip(page, 'Layer hovered')
     point_at(page, 'Layer', 'star', hover=False)
     home(page)

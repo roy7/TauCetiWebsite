@@ -530,7 +530,7 @@
       // A star's circles are drawn on the canvas (drawStars) and stay here unseen, where they take the pointer as they did;
       // in forced colours and in print they are seen. Each star flickers at its own slow rhythm and phase, like starlight,
       // from when it appeared.
-      const enter = join.enter().append('g').property('__born', () => performance.now());
+      const enter = join.enter().append('g').property('__born', () => this.now());
       enter.append('circle').attr('class', 'tau-live-halo').attr('r', LIVE_HALO).attr('fill', `url(#${this.id}-live-star)`);
       enter.append('circle').attr('class', 'tau-live-core').attr('r', LIVE_CORE);
       enter.append('title');
@@ -539,7 +539,7 @@
       // reads them back.
       const all = enter.merge(join).attr('class', d => 'tau-live' + (liveState(d) === 'open' ? '' : ' tau-live-' + liveState(d)));
       // When each star entered the state it shows (captureState): a change of its class starts that state's animation.
-      const stamp = performance.now();
+      const stamp = this.now();
       all.each(function (d) { const state = liveState(d); if (this.__state !== state) { this.__state = state; this.__since = stamp; } });
       all.selectAll('circle').style('--twinkle', function () { return this.parentNode.__data__.period + 's'; })
         .style('animation-delay', function () {
@@ -617,7 +617,7 @@
       context.setTransform(1, 0, 0, 1, 0, 0); context.globalAlpha = 1; context.clearRect(0, 0, width, height); context.fillStyle = LIVE_CORE_FILL;
       // The SVGs fit their view (this.width by this.height, at least 160 a side) into the box, centred: so do the stars.
       const fit = Math.min(boxWidth / this.width, boxHeight / this.height), fitX = (boxWidth - this.width * fit) / 2, fitY = (boxHeight - this.height * fit) / 2;
-      const t = this.transform, k = t.k, grow = this.liveGrow(k), now = performance.now(), still = !!(this.reducedMotion && this.reducedMotion.matches), look = this.liveLook;
+      const t = this.transform, k = t.k, grow = this.liveGrow(k), now = this.now(), still = !!(this.reducedMotion && this.reducedMotion.matches), look = this.liveLook;
       const reach = (LIVE_HALO * grow * 2.3 * fit + 2) * scale;  // 2.3: a merged star's largest
       let change = 0;
       for (let i = 0; i < stars.length; i++) {
@@ -690,7 +690,7 @@
       clearTimeout(this.starTimer); this.starTimer = 0;
       if (this.destroyed) return;
       const change = this.drawStars();
-      if (!change || document.hidden) return;
+      if (!change || document.hidden || this.testClock != null) return;
       if (change > 1) this.queueStars();
       else this.starTimer = setTimeout(() => { this.starTimer = 0; this.queueStars(); }, 1000 / LIVE_FPS - 8);
     }
@@ -2546,7 +2546,7 @@
       const box = { x: -this.transform.x / this.transform.k, y: -this.transform.y / this.transform.k, w: this.width / this.transform.k, h: this.height / this.transform.k };
       const presentation = ['color', 'fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-dasharray', 'stroke-dashoffset', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit',
         'opacity', 'font-family', 'font-size', 'font-style', 'font-weight', 'font-variant', 'letter-spacing', 'word-spacing', 'text-anchor', 'dominant-baseline', 'text-decoration', 'paint-order', 'vector-effect', 'visibility', 'display', 'rx', 'ry'];
-      const now = performance.now(), still = !!(this.reducedMotion && this.reducedMotion.matches), plain = !!(this.plainStars && this.plainStars.matches), look = {};
+      const now = this.now(), still = !!(this.reducedMotion && this.reducedMotion.matches), plain = !!(this.plainStars && this.plainStars.matches), look = {};
       parts.forEach(([original, copied]) => { const copies = [copied, ...copied.querySelectorAll('*')]; [original, ...original.querySelectorAll('*')].forEach((element, index) => {
         const copy = copies[index], tag = element.tagName.toLowerCase();
         if (['style', 'title', 'desc', 'defs'].includes(tag)) return;
@@ -2630,8 +2630,14 @@
       return tier ? { id: d.id, kind: d.level, tier } : undefined;
     }
 
+    // The open pull requests' stars' clock: performance.now(), or graph.testClock (checks only, DESIGN-V2-G3.md 9) when
+    // set, a time in ms that the stars' entry, state changes, looks, pick, export, captureState and restoreState read in
+    // its place (and no timed frames are asked for). Nothing else reads it: d3's transitions and the camera keep the
+    // real clock.
+    now() { return this.testClock != null ? this.testClock : performance.now(); }
+
     // Whether an open pull request's star shows nothing now (starLook: its opacity, or its group's, at 0).
-    liveFaded(star) { const look = this.starLook(star, performance.now(), !!(this.reducedMotion && this.reducedMotion.matches), {}); return look.opacity <= 0 || look.group <= 0; }
+    liveFaded(star) { const look = this.starLook(star, this.now(), !!(this.reducedMotion && this.reducedMotion.matches), {}); return look.opacity <= 0 || look.group <= 0; }
     liveStar(key) { for (const star of this.layers.live.node().children) if (star.__data__ && star.__data__.key === key) return star; return null; }
 
     // Where an object's mark is drawn now, { x, y, r }: its centre in the box's pixels and its radius there (a roadmap's
@@ -2698,7 +2704,7 @@
     // and the open pull requests as last given, and for each star its state (liveState), how long it has been in it
     // (age) and how long it has been shown (born, its twinkle's clock), in milliseconds.
     captureState() {
-      const now = performance.now(), stars = {};
+      const now = this.now(), stars = {};
       for (const star of this.layers.live.node().children) { const d = star.__data__; if (d) stars[d.key] = { state: star.__state, age: now - star.__since, born: now - star.__born }; }
       return JSON.parse(JSON.stringify({ camera: this.captureCamera(), selectedId: this.selectedId, selectedLinkId: this.selectedLinkId, hoveredId: this.hoveredId,
         showReferences: !!this.showReferences, diskState: this.diskState || null, landed: Object.fromEntries(this.landedCounts), live: this.liveItems, stars }));
@@ -2720,7 +2726,7 @@
       this.setLive(state.live || []);
       // The CSS animations run on the document's timeline, whose time is the frame's (it lags performance.now() while a
       // script runs): their start is set on that clock.
-      const now = performance.now(), clock = document.timeline && Number.isFinite(document.timeline.currentTime) ? document.timeline.currentTime : now, saved = state.stars || {};
+      const now = this.now(), clock = document.timeline && Number.isFinite(document.timeline.currentTime) ? document.timeline.currentTime : performance.now(), saved = state.stars || {};
       for (const star of this.layers.live.node().children) {
         const d = star.__data__, was = d && saved[d.key];
         if (!was || was.state !== star.__state || !Number.isFinite(was.age)) continue;
@@ -2753,8 +2759,60 @@
         // Each name shown, its box as placed (renderLabels), in the box's pixels (boxFit); and the disk's state.
         labelBoxes: visible.labels.filter(l => l.shown && l.box).map(l => ({ id: l.id, nodeId: l.nodeId, kind: l.kind, lines: l.lines,
           x: fit.x + l.box.x * fit.fit, y: fit.y + l.box.y * fit.fit, w: l.box.w * fit.fit, h: l.box.h * fit.fit, fallback: !!l.fallback })),
-        diskState: this.diskState || null
+        diskState: this.diskState || null,
+        // Read-only queries for the checks and a second renderer (DESIGN-V2-G3.md 9): the links drawn, the card, the
+        // open pull requests' stars drawn now. They read the DOM and the data and draw nothing.
+        links: this.linksState(), card: this.cardState(fit), live: this.liveState(fit)
       };
+    }
+    // The links drawn, in drawn order: { id, source, target, level, reference, arrow, selected, hovered, width (px),
+    // opacity, colour ('#rrggbb', the stroke as computed), dash (the dasharray, or null) }.
+    linksState() {
+      const hex = value => { const m = /rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)/.exec(value || ''); return m ? '#' + [m[1], m[2], m[3]].map(v => Math.round(+v).toString(16).padStart(2, '0')).join('') : value || null; };
+      return Array.from(this.layers.link.node().querySelectorAll('path.tau-link')).filter(el => el.__data__).map(el => {
+        const d = el.__data__, dash = el.getAttribute('stroke-dasharray');
+        return { id: d.id, source: d.source, target: d.target, level: d.level, reference: !!d.reference, arrow: !!d.arrow, selected: d.id === this.selectedLinkId, hovered: d.id === this.hoveredLinkId,
+          width: +el.getAttribute('stroke-width'), opacity: +el.getAttribute('opacity'), colour: hex(window.getComputedStyle(el).stroke), dash: dash ? dash.trim().split(/[\s,]+/).map(Number) : null };
+      });
+    }
+    // The selected link's card, in the box's px (boxFit): its place and size, caption, and ends ({ id, prefix, label,
+    // box: the end's hit rect }); null when there is none.
+    cardState(fit) {
+      const card = this.overlay.node().querySelector('g.tau-link-card'), d = card && card.__data__;
+      if (!card || !d) return null;
+      const place = /translate\(([-\d.e]+)[ ,]+([-\d.e]+)\)/.exec(card.getAttribute('transform') || ''), x = place ? +place[1] : 0, y = place ? +place[2] : 0, box = card.querySelector('.tau-link-card-box');
+      const at = (px, py, w, h) => ({ x: fit.x + px * fit.fit, y: fit.y + py * fit.fit, w: w * fit.fit, h: h * fit.fit });
+      const ends = Array.from(card.querySelectorAll('[data-end]')).map(end => {
+        const rect = end.querySelector('rect'), text = end.querySelector('text').textContent, prefix = /^(→ |↔ )/.exec(text);
+        return { id: end.getAttribute('data-node-id'), prefix: prefix ? prefix[1] : '', label: prefix ? text.slice(prefix[1].length) : text,
+          box: at(x + +rect.getAttribute('x'), y + +rect.getAttribute('y'), +rect.getAttribute('width'), +rect.getAttribute('height')) };
+      });
+      return { linkId: d.id, ...at(x, y, +box.getAttribute('width'), +box.getAttribute('height')), caption: card.querySelector('.tau-link-card-caption').textContent, ends };
+    }
+    // The open pull requests' stars drawn now (drawStars' reach and look, at now()): { key, state, x, y, r (the halo's
+    // nominal radius), opacity, scale, group } in the box's px.
+    liveState(fit) {
+      const out = [], [width, height] = this.box || [0, 0], t = this.transform, k = t.k, grow = this.liveGrow(k), now = this.now(), still = !!(this.reducedMotion && this.reducedMotion.matches), look = {};
+      if (!(width > 0 && height > 0) || (this.plainStars && this.plainStars.matches)) return out;
+      const reach = LIVE_HALO * grow * 2.3 * fit.fit + 2;
+      for (const star of this.layers.live.node().children) {
+        const d = star.__data__;
+        if (!d) continue;
+        const x = fit.x + (d.x * k + t.x) * fit.fit, y = fit.y + (d.y * k + t.y) * fit.fit;
+        if (x + reach < 0 || y + reach < 0 || x - reach > width || y - reach > height) continue;
+        this.starLook(star, now, still, look);
+        if (look.group <= 0 || look.opacity <= 0) continue;
+        out.push({ key: d.key, state: star.__state, x, y, r: LIVE_HALO * grow * fit.fit, opacity: look.opacity, scale: look.scale, group: look.group });
+      }
+      return out;
+    }
+    // Points along a link's hit curve (its .tau-link-hit, trimmed at both ends) at these fractions of its length, in the
+    // box's px: [[x, y], ...], or null with no such link.
+    linkPoints(id, fractions) {
+      const hit = Array.from(this.layers.link.node().querySelectorAll('path.tau-link-hit')).find(el => el.__data__ && el.__data__.id === id);
+      if (!hit) return null;
+      const box = this.container.getBoundingClientRect(), m = hit.getScreenCTM(), L = hit.getTotalLength();
+      return fractions.map(f => { const p = hit.getPointAtLength(L * f), q = new DOMPoint(p.x, p.y).matrixTransform(m); return [q.x - box.left, q.y - box.top]; });
     }
 
     destroy() {

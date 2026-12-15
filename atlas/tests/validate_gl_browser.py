@@ -3238,6 +3238,107 @@ def picking(browser):
         screen_and_tooltips(label, svg, gl)
         ctx_svg.close(); ctx_gl.close()
 
+# ===== step G3 (DESIGN-V2-G3.md): links, the link card, open pull requests' stars ===================================
+# The roadmap with the most roadmap links (its links span the chart when it is selected).
+G3_ROADMAP = """() => { const u = TauExplorer.getUniverse(), n = new Map();
+  (u.constellationEdges || []).forEach(e => [e.source, e.target].forEach(id => n.set(id, (n.get(id) || 0) + 1)));
+  return u.constellations.filter(c => !c.unmapped && n.get(c.id)).sort((a, b) => n.get(b.id) - n.get(a.id) || (a.id < b.id ? -1 : 1))[0].id; }"""
+# Only the links shown, on the background (SVG page): every other layer, the names, the card and the stars' canvas hidden.
+LINKS_ONLY_SVG = '#graph .tau-viewport > g:not(.tau-layer-link), #graph svg.tau-above, #graph canvas.tau-live-canvas, .graph-tools, .graph-hint, .atlas-progress { visibility: hidden !important; }'
+# A link's drawn curve (graph.js, renderLinks: its data's ends a, m, b) and the camera that puts a point of it (t along
+# the curve) at the chart's centre at scale k.
+LINK_AT = """([id, t, k]) => { const g = TauExplorer.graph, p = [...document.querySelectorAll('#graph path.tau-link')].find(e => e.__data__.id === id), [x0, y0, x1, y1, x2, y2] = p.__data__.ends;
+  const u = 1 - t, x = u * u * x0 + 2 * u * t * x1 + t * t * x2, y = u * u * y0 + 2 * u * t * y1 + t * t * y2, dx = 2 * u * (x1 - x0) + 2 * t * (x2 - x1), dy = 2 * u * (y1 - y0) + 2 * t * (y2 - y1), L = Math.hypot(dx, dy) || 1;
+  return { camera: { x: g.width / 2 - x * k, y: g.height / 2 - y * k, k, width: g.width, height: g.height }, dir: [dx / L, dy / L], centre: [g.width / 2, g.height / 2] }; }"""
+
+
+def lit_profile(image, centre, direction, reach, across=0):
+    """The brightest channel's light along a line through centre (box px) in direction, from -reach to +reach, one
+    sample a pixel; offset across it by `across` px."""
+    cx, cy = centre[0] - direction[1] * across, centre[1] + direction[0] * across
+    out = []
+    for i in range(-reach, reach + 1):
+        x, y = int(round(cx + direction[0] * i)), int(round(cy + direction[1] * i))
+        out.append(int(image[y, x].max()) if 0 <= y < image.shape[0] and 0 <= x < image.shape[1] else 0)
+    return out
+
+
+def link_measure(browser):
+    """Step 1 (DESIGN-V2-G3.md 1.2, 5.3), on the SVG page alone: the arrowhead's size on screen at scales 1, 60 and 900
+    (believed: 5.33 sw long, 2.33 sw half-wide, the same at every scale), the dash's period and phase in px (believed:
+    2 on 6 off from the path's start, in screen px), the light where a stroke at .6 passes under its arrowhead against
+    the arrowhead alone (believed: equal, the path's opacity a group), and whether a press on a link's hit path focuses
+    it (believed: yes). Measured numbers go to numbers['link measure']; each believed value is recorded as a check."""
+    ctx, svg = open_page(browser, 'svg', viewport={'width': 1200, 'height': 800}, device_scale_factor=1)
+    out = numbers.setdefault('link measure', {})
+    roadmap = svg.evaluate(G3_ROADMAP)
+    svg.evaluate("id => TauExplorer.openItem(id)", roadmap)
+    svg.mouse.move(2, 2)
+    settle(svg, 1200)
+    first = svg.evaluate("() => { const p = document.querySelector('#graph path.tau-link'); return p ? p.__data__.id : null; }")
+    record('Link measure: the selected roadmap has links', first is not None)
+    # Press focus first (the page as the user has it).
+    point = svg.evaluate("id => TauExplorer.graph.linkPoints(id, [.5])[0]", first)
+    box = svg.evaluate("() => TauExplorer.graph.chartBox()")
+    svg.mouse.move(box['left'] + point[0], box['top'] + point[1])
+    svg.mouse.down()
+    focused = svg.evaluate("() => { const a = document.activeElement; return a ? a.getAttribute('class') : null; }")
+    svg.mouse.up()
+    out['press focus'] = focused
+    record('Link measure: a press on a link focuses its hit path (5.3, believed)', focused == 'tau-link-hit', focused)
+    svg.mouse.move(2, 2)
+    svg.evaluate("() => { TauExplorer.graph.selectedLinkId = null; TauExplorer.graph.render(); }")
+    svg.add_style_tag(content=LINKS_ONLY_SVG)
+    # The arrowhead: the picture with the marker less the one without, along the tangent at the tip and across it.
+    sizes = {}
+    for k in (1, 60, 900):
+        at = svg.evaluate(LINK_AT, [first, 1, k])
+        camera_to(svg, at['camera']); settle(svg, 400)
+        sw = svg.evaluate("id => +[...document.querySelectorAll('#graph path.tau-link')].find(e => e.__data__.id === id).getAttribute('stroke-width')", first)
+        with_head = shot(svg)
+        svg.evaluate("id => [...document.querySelectorAll('#graph path.tau-link')].find(e => e.__data__.id === id).setAttribute('marker-end', 'none')", first)
+        settle(svg, 100)
+        without = shot(svg)
+        svg.evaluate("() => TauExplorer.graph.render()")
+        diff = np.abs(with_head - without).max(axis=2)
+        along = lit_profile(np.stack([diff] * 3, axis=2), at['centre'], at['dir'], 40)
+        lit = [i - 40 for i, v in enumerate(along) if v > 8]
+        widths = [sum(1 for v in lit_profile(np.stack([diff] * 3, axis=2), [at['centre'][0] - at['dir'][0] * d, at['centre'][1] - at['dir'][1] * d], [-at['dir'][1], at['dir'][0]], 20) if v > 8) for d in (1, 2, 3)]
+        sizes[k] = {'sw': sw, 'length': (max(lit) - min(lit) + 1) if lit else 0, 'tip': max(lit) if lit else None, 'width near base': max(widths)}
+    out['arrowhead'] = sizes
+    record('Link measure: the arrowhead is 5.33 sw long on screen at scales 1, 60 and 900 (within 1.5 px; believed, 1.2)',
+           all(abs(v['length'] - 16 / 3 * v['sw']) <= 1.5 for v in sizes.values()), sizes)
+    # Group opacity: under the arrowhead's middle (the stroke there too) against an arrowhead pixel off the stroke.
+    at = svg.evaluate(LINK_AT, [first, 1, 60])
+    camera_to(svg, at['camera']); settle(svg, 400)
+    image = shot(svg)
+    d, n, c = at['dir'], [-at['dir'][1], at['dir'][0]], at['centre']
+    on = image[int(round(c[1] - d[1] * 4)), int(round(c[0] - d[0] * 4))].tolist()
+    off = image[int(round(c[1] - d[1] * 5 + n[1] * 1.6)), int(round(c[0] - d[0] * 5 + n[0] * 1.6))].tolist()
+    out['group opacity: on the stroke, off it'] = [on, off]
+    record('Link measure: the stroke under its arrowhead does not add light (the path\'s opacity is a group; believed, 1.2)', max(abs(a - b) for a, b in zip(on, off)) <= 6, [on, off])
+    # Dashes: references on, a related link through the centre at scale 1, its light sampled along it.
+    svg.evaluate("() => { TauExplorer.graph.setReferences(true); }"); settle(svg, 400)
+    related = svg.evaluate("() => { const p = [...document.querySelectorAll('#graph path.tau-link')].find(e => e.__data__.reference); return p ? p.__data__.id : null; }")
+    out['related link'] = related
+    if related:
+        at = svg.evaluate(LINK_AT, [related, .5, svg.evaluate("() => TauExplorer.graph.transform.k")])
+        camera_to(svg, at['camera']); settle(svg, 400)
+        image = shot(svg)
+        profile = np.array(lit_profile(image, at['centre'], at['dir'], 160), dtype=float)
+        profile -= profile.mean()
+        corr = [float((profile[:-lag] * profile[lag:]).mean()) for lag in range(2, 20)]
+        period = 2 + int(np.argmax(corr))
+        start = svg.evaluate("""id => { const g = TauExplorer.graph, p = [...document.querySelectorAll('#graph path.tau-link')].find(e => e.__data__.id === id), [x0, y0] = p.__data__.ends, t = g.transform;
+          return [x0 * t.k + t.x, y0 * t.k + t.y]; }""", related)
+        lit = [i - 160 for i, v in enumerate(lit_profile(image, at['centre'], at['dir'], 160)) if v > 40]
+        distance = math.hypot(at['centre'][0] - start[0], at['centre'][1] - start[1])
+        phase = round(((lit[0] + distance) % 8), 2) if lit else None
+        out['dash'] = {'period': period, 'phase of the first lit pixel from the path start (mod 8)': phase}
+        record('Link measure: the reference dash repeats every 8 px on screen (believed, 1.2)', period == 8, out['dash'])
+    ctx.close()
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch(headless=True, args=LAUNCH, **({'executable_path': chrome} if gpu and chrome else {}))
     probe = browser.new_page()
@@ -3245,7 +3346,8 @@ with sync_playwright() as p:
     probe.close()
     numbers['context'] = info
     record('A WebGL2 context is available', bool(info), info)
-    for part, run in (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks), ('names', names), ('namepix', namepix), ('picking', picking), ('highlight', highlight), ('stops', stops), ('hovercost', hovercost), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors)):
+    for part, run in (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks), ('names', names), ('namepix', namepix), ('picking', picking), ('highlight', highlight), ('stops', stops), ('hovercost', hovercost), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors),
+                      ('linkmeasure', link_measure)):
         if only in (None, part):
             profile_mark(part)
             run(browser)
