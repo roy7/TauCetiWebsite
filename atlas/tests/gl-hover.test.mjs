@@ -213,3 +213,32 @@ for (const [name, mtest] of [['pointerResting always false', {noResting: true}],
     assert.ok(failures.length > 0, 'the mutation went unnoticed');
   });
 }
+
+test('resting: exactly 1.5 px away on x or on y is no longer resting; just under is; both axes count', () => {
+  const at = {g: {pointerAtTravel: [10, 10]}};
+  assert.equal(run([['move', R1, 11.5, 10]], at).g.hoveredId, 'r1', '1.5 px on x');
+  assert.equal(run([['move', R1, 10, 11.5]], at).g.hoveredId, 'r1', '1.5 px on y');
+  assert.equal(run([['move', R1, 8.6, 10]], at).g.hoveredId, null, '1.4 px on x');
+  assert.equal(run([['move', R1, 10, 11.2]], at).g.hoveredId, null, '1.2 px on y');
+  assert.equal(run([['move', R1, 10, 12]], at).g.hoveredId, 'r1', 'x at the point, y 2 px away');
+});
+
+test('click: two tiers with the same id are two objects (the key, not the id)', () => {
+  const NR = pick('name', 'r1');
+  assert.equal(H.clickAction(NR, R1, false), null, 'press on r1\'s name, release on r1\'s mark: nothing');
+  assert.equal(H.clickAction(R1, NR, false), null);
+  const m = H.create(); H.press(m, NR); H.release(m, R1, true);
+  assert.equal(H.click(m, R1, false), null);
+});
+
+test('a frame after a press, over the same owner, takes the new pick and keeps the press', () => {
+  const m = H.create(), g = {hoveredId: null, hoveredLinkId: null, diskState: 'closed', isCoarse: false, pointerAtTravel: null, dragging: false};
+  let w = H.move(m, g, R1, 50, 50, always); g.hoveredId = w.hoveredId;
+  H.press(m, R1);
+  const again = {...R1, index: 7};  // the same mark at another index of a new frame's lists
+  w = H.frame(m, g, again, always);
+  assert.equal(w.changed, false, 'no boundary event');
+  assert.equal(m.under.index, 7, 'what is under is the new frame\'s pick');
+  H.release(m, again, true);
+  assert.deepEqual(H.click(m, again, false), {select: 'r1'});
+});

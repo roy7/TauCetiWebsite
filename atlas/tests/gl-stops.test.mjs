@@ -75,3 +75,32 @@ test('boxOf: a square of side 2r, at least 1 px; off the chart when not drawn', 
   assert.deepEqual(plain(S.boxOf({x: 10, y: 20, r: .2})), [9.8, 19.8, 1, 1]);
   assert.deepEqual(plain(S.boxOf(null)), [-2, -2, 1, 1]);
 });
+
+test('a stop\'s box is written again only when an edge moved 1 px or more', () => {
+  // A stand-in DOM, just enough for create and refresh.
+  const el = () => ({style: {}, attrs: {}, children: [], parentNode: null,
+    setAttribute(k, v) { this.attrs[k] = String(v); }, getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }, hasAttribute(k) { return k in this.attrs; }, removeAttribute(k) { delete this.attrs[k]; },
+    addEventListener() {}, appendChild(c) { return this.insertBefore(c, null); },
+    insertBefore(c, ref) { if (c.parentNode) c.parentNode.children = c.parentNode.children.filter(x => x !== c); const i = ref ? this.children.indexOf(ref) : -1; if (i < 0) this.children.push(c); else this.children.splice(i, 0, c); c.parentNode = this; return c; },
+    remove() { if (this.parentNode) { this.parentNode.children = this.parentNode.children.filter(x => x !== this); this.parentNode = null; } },
+    get firstElementChild() { return this.children[0] || null; }, get nextElementSibling() { const p = this.parentNode; return p ? p.children[p.children.indexOf(this) + 1] || null : null; }});
+  const ctx = vm.createContext({document: {createElement: el, activeElement: null}}); ctx.window = ctx;
+  vm.runInContext(readFileSync(join(ROOT, 'atlas/src/gl/stops.js'), 'utf8'), ctx);
+  const layer = ctx.TauGLStops.create(el(), {});
+  const entry = (x, y = 50, r = 4) => ({id: 'r1', kind: 'constellation', label: 'R', title: 'R', expanded: null, box: {x, y, r}});
+  layer.refresh([entry(50)]);
+  const node = layer.elements.get('r1'), box = () => [node.style.left, node.style.top, node.style.width, node.style.height].join(' ');
+  let last = box();
+  const expect = (e, written, what) => { layer.refresh([e]); const now = box(); if (written) assert.notEqual(now, last, what); else assert.equal(now, last, what); last = now; };
+  expect(entry(50.9), false, 'x 0.9 px: not written');
+  expect(entry(51), true, 'x 1 px: written');
+  expect(entry(51, 50.9), false, 'y 0.9 px: not written');
+  expect(entry(51, 51), true, 'y 1 px: written');
+  // One edge at a time moved 1 px out, its opposite kept, the other two .5 px each: written every time.
+  let [x, y, r] = [51, 51, 4];
+  for (const [edge, dx, dy] of [['right', .5, 0], ['bottom', 0, .5], ['left', -.5, 0], ['top', 0, -.5]]) {
+    x += dx; y += dy; r += .5;
+    expect(entry(x, y, r), true, `the ${edge} edge alone 1 px: written`);
+    expect(entry(x + dx * .8, y + dy * .8, r + .4), false, `the ${edge} edge alone .8 px: not written`);
+  }
+});

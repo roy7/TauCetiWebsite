@@ -51,3 +51,14 @@ test('the tooltip: a press holds it until the next move; coarse never; out, hide
   t.destroy(); assert.equal(t.state().shown, false);
   mock.timers.reset();
 });
+
+test('the tooltip: after a press, a frame\'s new owner starts no timer; the next move does', () => {
+  const T = load(), t = T.create();
+  t.update('star|s1', 'S1', true, 100, 100, false); mock.timers.tick(500); assert.equal(t.state().shown, true);
+  t.press();
+  t.update('star|s2', 'S2', false); assert.equal(t.state().pending, false, 'held: no timer on a frame');
+  mock.timers.tick(1000); assert.equal(t.state().shown, false);
+  t.update('star|s2', 'S2', true, 102, 100, false); assert.equal(t.state().pending, true);
+  mock.timers.tick(500); assert.equal(t.state().shown, true); assert.equal(t.state().text, 'S2');
+  t.destroy(); mock.timers.reset();
+});
