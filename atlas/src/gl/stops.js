@@ -11,15 +11,20 @@
 
   // The stops of a frame, in Tab order. input: { sun: { id, label, title, expanded } or null, ids: { roadmaps, stars,
   // artefacts } (scene ids), lists: the pass's lists (indices), textsOf(id) → { label, title }, boxOf(id) → { x, y, r }
-  // or null, test: { reversed } (checks only) }. → [{ id, kind, label, title, expanded, box }]
+  // or null, links (G3): the active object's links in drawn order, [{ id, label, box: { x, y, w, h } }] (the SVG's link
+  // hit paths come after the roadmaps' groups and before the layers': DESIGN-V2-G3.md 7), test: { reversed,
+  // linksFirst } (checks only) }. → [{ id, kind, label, title, expanded, box }]
   function order(input) {
-    const out = [];
+    const out = [], test = input.test || {};
     if (input.sun) out.push({ id: input.sun.id, kind: 'core', label: input.sun.label, title: input.sun.title, expanded: input.sun.expanded, box: input.boxOf(input.sun.id) });
+    const links = () => (input.links || []).forEach(l => out.push({ id: l.id, kind: 'link', label: l.label, title: null, expanded: null, box: l.box }));
+    if (test.linksFirst) links();
     [['roadmaps', 'constellation'], ['stars', 'star'], ['artefacts', 'artefact']].forEach(([list, kind]) => {
+      if (list === 'stars' && !test.linksFirst) links();
       const ids = input.ids[list];
       (input.lists[list] || []).forEach(i => { const id = ids[i], texts = input.textsOf(id); out.push({ id, kind, label: texts.label, title: texts.title, expanded: null, box: input.boxOf(id) }); });
     });
-    if (input.test && input.test.reversed) out.reverse();
+    if (test.reversed) out.reverse();
     return out;
   }
 
@@ -53,7 +58,8 @@
 
   // A box written again only when an edge moved 1 px or more (5.2).
   const moved = (a, b) => !a || !b || Math.abs(a[0] - b[0]) >= 1 || Math.abs(a[1] - b[1]) >= 1 || Math.abs(a[0] + a[2] - b[0] - b[2]) >= 1 || Math.abs(a[1] + a[3] - b[1] - b[3]) >= 1;
-  const boxOf = s => s ? [s.x - s.r, s.y - s.r, Math.max(1, 2 * s.r), Math.max(1, 2 * s.r)] : [-2, -2, 1, 1];
+  // A stop's box: a disc { x, y, r }, or a rectangle { x, y, w, h } (a link's, G3), at least a pixel; off the box with none.
+  const boxOf = s => !s ? [-2, -2, 1, 1] : s.w !== undefined ? [s.x, s.y, Math.max(1, s.w), Math.max(1, s.h)] : [s.x - s.r, s.y - s.r, Math.max(1, 2 * s.r), Math.max(1, 2 * s.r)];
 
   // The layer in container, its handlers: focus(id, element), blur(id, element), key(id, event).
   function create(container, handlers) {

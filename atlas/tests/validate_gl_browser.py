@@ -3587,6 +3587,70 @@ def card_part(browser):
     ctx_svg.close(); ctx_gl.close()
 
 
+# ----- part stops-links (DESIGN-V2-G3.md 10.2 "stops", extended; a part of its own beside G2c's stops) -------------------
+TAB_STOPS_ALL = "() => TauExplorer.graph.tabStops().map(s => [s.id, s.kind, s.label])"
+FOCUS_LINK = """id => { const g = TauExplorer.graph, el = g.stops ? g.stops.elements.get(id) : [...document.querySelectorAll('#graph path.tau-link-hit')].find(e => e.__data__.id === id); if (el) el.focus({ preventScroll: true }); return !!el; }"""
+
+
+def stops_links(browser):
+    pages = []
+    for renderer in ('svg', 'gl'):
+        ctx, page = open_page(browser, renderer, viewport={'width': 1440, 'height': 900}, device_scale_factor=1)
+        page.add_style_tag(content=HIDE_CONTROLS)
+        page.evaluate("() => TauExplorer.graph.setLanded({})")
+        home(page); page.mouse.move(2, 2)
+        pages.append((ctx, page))
+    (ctx_svg, svg), (ctx_gl, gl) = pages
+    roadmap = svg.evaluate(G3_ROADMAP)
+    for page in (svg, gl):
+        page.evaluate("id => TauExplorer.openItem(id)", roadmap); page.mouse.move(2, 2); settle(page, 1200)
+        page.evaluate(STOPS_REST)
+    a, b = svg.evaluate(TAB_STOPS_ALL), gl.evaluate(TAB_STOPS_ALL)
+    record('Stops links: tabStops() with the selected roadmap\'s links equal (ids, kinds, names, order)', a == b and any(k == 'link' for _, k, _ in a), {'svg': a[:40], 'gl': b[:40]})
+    gl.evaluate("() => { const g = TauExplorer.graph; g.testStops = { linksFirst: true }; g.refreshStops(); }")
+    record('Stops links control, links before roadmaps fails', gl.evaluate(TAB_STOPS_ALL) != a)
+    gl.evaluate("() => { const g = TauExplorer.graph; g.testStops = null; g.refreshStops(); }")
+    # A Tab walk from the first link: the same objects, the same focus.
+    first = next(i for i, k, _ in a if k == 'link')
+    walks = []
+    for page in (svg, gl):
+        page.evaluate(FOCUS_LINK, first)
+        seq = [page.evaluate(ACTIVE)]
+        for _ in range(6):
+            page.keyboard.press('Tab'); settle(page, 120); seq.append(page.evaluate(ACTIVE))
+        page.keyboard.press('Shift+Tab'); settle(page, 120); seq.append(page.evaluate(ACTIVE))
+        walks.append(seq)
+    record('Stops links: a Tab walk through the links and Shift+Tab back, the same on both', walks[0] == walks[1], walks)
+    # Enter on a link stop selects it (card shown), no toggle.
+    for page in (svg, gl):
+        page.evaluate(FOCUS_LINK, first); page.keyboard.press('Enter'); settle(page, 300); page.keyboard.press('Enter'); settle(page, 300)
+    sel = [page.evaluate("() => [TauExplorer.graph.selectedLinkId, !!TauExplorer.graph.debugState().card]") for page in (svg, gl)]
+    record('Stops links: Enter twice on a link stop selects it (no toggle), its card shown', sel[0] == sel[1] == [first, True], sel)
+    for page in (svg, gl):
+        page.evaluate("() => { TauExplorer.graph.selectedLinkId = null; TauExplorer.graph.render(); }")
+    # The focus band: focused by the keyboard (Shift+Tab then Tab onto it), its light against the SVG's :focus-visible band.
+    def band_light():
+        out = []
+        for page in (svg, gl):
+            page.evaluate("() => document.activeElement && document.activeElement.blur()"); settle(page, 200)
+            plain = shot(page)
+            page.evaluate(FOCUS_LINK, first); page.keyboard.press('Shift+Tab'); page.keyboard.press('Tab'); settle(page, 300)
+            focused = shot(page)
+            out.append(float(np.abs(focused - plain).sum()) / 3)
+        return out
+    light = band_light()
+    numbers['stops links band light svg, gl'] = light
+    record('Stops links: the focus band\'s light within 20% of the SVG\'s', light[0] > 0 and abs(light[1] / light[0] - 1) <= .2, light)
+    # Within its level: the band follows the cut (zoom 1.3 times about the centre).
+    for page in (svg, gl):
+        page.evaluate("() => { const g = TauExplorer.graph, c = g.captureCamera(), k = c.k * 1.3; g.restoreCamera({ ...c, k, x: g.width / 2 - (g.width / 2 - c.x) * 1.3, y: g.height / 2 - (g.height / 2 - c.y) * 1.3 }); }")
+        settle(page, 400)
+    light = band_light()
+    numbers['stops links band light after a zoom, svg, gl'] = light
+    record('Stops links: after a zoom within the level the band\'s light within 20% of the SVG\'s', light[0] > 0 and abs(light[1] / light[0] - 1) <= .2, light)
+    ctx_svg.close(); ctx_gl.close()
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch(headless=True, args=LAUNCH, **({'executable_path': chrome} if gpu and chrome else {}))
     probe = browser.new_page()
@@ -3595,7 +3659,7 @@ with sync_playwright() as p:
     numbers['context'] = info
     record('A WebGL2 context is available', bool(info), info)
     for part, run in (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks), ('names', names), ('namepix', namepix), ('picking', picking), ('highlight', highlight), ('stops', stops), ('hovercost', hovercost), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors),
-                      ('linkmeasure', link_measure), ('links', links_part), ('picking-links', picking_links), ('card', card_part)):
+                      ('linkmeasure', link_measure), ('links', links_part), ('picking-links', picking_links), ('card', card_part), ('stops-links', stops_links)):
         if only in (None, part):
             profile_mark(part)
             run(browser)

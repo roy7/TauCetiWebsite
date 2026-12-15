@@ -92,7 +92,7 @@
       Object.assign(this.scale.style, { position: 'absolute', left: 0, top: 0, width: '100%', height: '100%', visibility: 'hidden', pointerEvents: 'none' });
       container.appendChild(this.scale);
       // The keyboard stops (stops.js, DESIGN-V2-G2C.md 5), owned by the canvas's group.
-      this.stops = TauGLStops.create(container, { focus: (id, el) => this.stopFocus(id, el), blur: id => this.stopBlur(id), key: (id, event) => this.stopKey(id, event) });
+      this.stops = TauGLStops.create(container, { focus: (id, el) => this.stopFocus(id, el), blur: (id, el) => this.stopBlur(id, el), key: (id, event) => this.stopKey(id, event) });
       // The selected link's card (card.js, DESIGN-V2-G3.md 4): DOM over the canvas, owned by its group after the stops.
       this.card = TauGLCard.create(container, id => { this.selectedLinkId = null; const node = this.universe && this.universe.byId.get(id); this.scheduleRender(); if (node && this.options.onSelect) this.options.onSelect(node); });
       canvas.setAttribute('aria-owns', this.stops.layer.id + ' ' + this.card.svg.id);
@@ -229,7 +229,9 @@
       }
       st.cutMs = performance.now() - cutStart;
       // The focus band (1.3: a link stop showing its focus): the link's pieces cut at [s, t], at the buffer's tail.
-      const bi = this.bandId == null ? -1 : links.findIndex(l => l.id === this.bandId);
+      // Only while its stop still has focus (a stop removed with focus gets no blur).
+      const bandEl = this.bandId == null ? null : this.stops.elements.get(this.bandId);
+      const bi = !bandEl || document.activeElement !== bandEl ? -1 : links.findIndex(l => l.id === this.bandId);
       const bandKey = bi < 0 ? null : [st.geomVersion, bi, st.cuts[2 * bi], st.cuts[2 * bi + 1]];
       if (!same(bandKey, st.bandKey)) {
         const bandStart = performance.now(), tail = st.built.count;
@@ -247,6 +249,16 @@
       }
       st.count = links.length ? st.built.count + st.bandCount : 0;
       return st.count;
+    }
+    // A link stop's box (7): its hit curve's (cut at [s, t]) px bounding box in the box, clipped to the chart; null when
+    // the link is not drawn.
+    linkBox(id) {
+      const st = this.linkState, i = st ? st.links.findIndex(l => l.id === id) : -1;
+      if (i < 0 || !st.boxes) return null;
+      const [x0, y0, x1, y1] = st.boxes[i], t = this.transform, fit = this.boxFit(), [bw, bh] = this.box && this.box[0] > 0 ? this.box : [this.width, this.height];
+      const X = x => fit.x + (x * t.k + t.x) * fit.fit, Y = y => fit.y + (y * t.k + t.y) * fit.fit;
+      const a = Math.max(0, Math.min(bw, X(x0))), b = Math.max(0, Math.min(bh, Y(y0))), c = Math.max(0, Math.min(bw, X(x1))), d = Math.max(0, Math.min(bh, Y(y1)));
+      return { x: a, y: b, w: Math.max(1, c - a), h: Math.max(1, d - b) };
     }
     // The links as picking reads them (pick.js, link): kept while the geometry and cut are those of the last frame.
     linkPicks() {
@@ -1303,12 +1315,12 @@
     // focused stop follows a moving camera meanwhile. testStops.key 'pickVersion' (checks only): due at every frame.
     stopsFrame() {
       const t = this.transform, fit = this.boxFit(), test = this.testStops || {};
-      const key = [this.listsVersion, this.progressVersion, this.diskState, this.universe, test.key === 'pickVersion' ? this.pickVersion : 0];
+      const key = [this.listsVersion, this.linksVersion, this.progressVersion, this.diskState, this.universe, test.key === 'pickVersion' ? this.pickVersion : 0];
       const placement = [t.x, t.y, t.k, this.width, this.height, fit.fit, fit.x, fit.y];
       const same = (a, b) => !!a && a.length === b.length && a.every((v, i) => v === b[i]);
       if (!same(this.stopsKey, key) || !same(this.stopsPlacement, placement)) { this.stopsWanted = [key, placement]; this.scheduleStops(); }
       const focused = document.activeElement;
-      if (focused && focused.__stop && this.stops.elements.get(focused.__stop.id) === focused) this.stops.place(focused.__stop.id, this.screenOf(focused.__stop.id));
+      if (focused && focused.__stop && this.stops.elements.get(focused.__stop.id) === focused) this.stops.place(focused.__stop.id, focused.__stop.kind === 'link' ? this.linkBox(focused.__stop.id) : this.screenOf(focused.__stop.id));
     }
     // 90 ms after the last change, then when the browser is idle (at most 200 ms on), and only with no gesture, travel or
     // frame under way.
@@ -1328,7 +1340,9 @@
       if (!this.pickInput || !this.universe || this.destroyed) return;
       const started = performance.now(), u = this.universe, base = this.markBase(), test = this.testStops || {};
       const open = this.diskState === 'open', sun = u.core && u.disk ? { id: u.core.id, label: TauGLPick.sunLabel(open), title: TauGLPick.SUN_TITLE, expanded: String(open) } : null;
-      const entries = TauGLStops.order({ sun, ids: base.ids, lists: this.visibleMarks, textsOf: id => this.textsOf(id), boxOf: id => this.screenOf(id), test });
+      const st = this.linkState, name = id => { const n = u.byId.get(id); return (n && (n.label || n.title)) || id; };
+      const links = st ? st.links.map(l => ({ id: l.id, label: TauGLLinks.label(l, name), box: this.linkBox(l.id) })) : [];
+      const entries = TauGLStops.order({ sun, ids: base.ids, lists: this.visibleMarks, links, textsOf: id => this.textsOf(id), boxOf: id => this.screenOf(id), test });
       this.stops.refresh(entries, test.reorder === 'rebuild');
       clearTimeout(this.stopsTimer);
       if (this.stopsIdle && window.cancelIdleCallback) window.cancelIdleCallback(this.stopsIdle);
@@ -1339,6 +1353,13 @@
     // A stop's focus: the object hovered (graph.js, bindInteractions), on coarse pointers too; the sun's shows its ring
     // while its focus is visible (by the keyboard, or by script where :focus-visible matches; not by a press).
     stopFocus(id, el) {
+      // A link's stop (7): no hover; its focus band while its focus shows (by the keyboard, as :focus-visible).
+      if (el && el.__stop && el.__stop.kind === 'link') {
+        let visible = false;
+        try { visible = !this.pressFocusing && el.matches(':focus-visible'); } catch (error) { visible = !this.pressFocusing; }
+        this.bandId = visible ? id : null; this.scheduleRender();
+        return;
+      }
       if (this.universe && this.universe.core && id === this.universe.core.id) {
         let visible = false;
         try { visible = !this.pressFocusing && el.matches(':focus-visible'); } catch (error) { visible = !this.pressFocusing; }
@@ -1346,7 +1367,8 @@
       } else this.hoveredId = id;
       this.scheduleRender();
     }
-    stopBlur(id) {
+    stopBlur(id, el) {
+      if (el && el.__stop && el.__stop.kind === 'link') { if (this.bandId === id) { this.bandId = null; this.scheduleRender(); } return; }
       if (this.universe && this.universe.core && id === this.universe.core.id) this.sunRing = false;
       else this.hoveredId = null;
       this.scheduleRender();
@@ -1354,6 +1376,9 @@
     // Enter or Space: the object selected (onSelect), the sun's disk opened or closed.
     stopKey(id, event) {
       if (event.key !== 'Enter' && event.key !== ' ') return;
+      // A link's (graph.js 2281): selected, not toggled, the event not stopped.
+      const el = this.stops.elements.get(id);
+      if (el && el.__stop.kind === 'link') { event.preventDefault(); this.selectedLinkId = id; this.scheduleRender(); return; }
       event.preventDefault(); event.stopPropagation();
       const u = this.universe;
       if (!u) return;
@@ -1377,7 +1402,7 @@
     pickOf(element) {
       const stop = element && element.__stop;
       if (!stop || this.stops.elements.get(stop.id) !== element) return element === this.container || element === this.canvas ? null : undefined;
-      return { id: stop.id, kind: stop.kind, tier: { constellation: 'roadmap', star: 'star', artefact: 'artefact', core: 'core' }[stop.kind] };
+      return { id: stop.id, kind: stop.kind, tier: { constellation: 'roadmap', star: 'star', artefact: 'artefact', core: 'core', link: 'link' }[stop.kind] };
     }
     // The text the browser shows over an object as its tooltip (graph.js, tooltipOf): a roadmap's, layer's or paper's
     // drawn in the last frame, the sun's while there is a disk; else null.

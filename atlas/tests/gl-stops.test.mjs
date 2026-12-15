@@ -124,3 +124,31 @@ test('the layer: gone stops removed from the DOM, aria-expanded dropped when not
   layer.destroy();
   assert.equal(container.children.length, 0, 'the layer is gone');
 });
+
+// G3 (DESIGN-V2-G3.md 7): the links after the roadmaps and before the layers, with their names; rectangles as boxes.
+test('links: provider between roadmaps and layers; boxOf takes rectangles; the linksFirst control moves them', () => {
+  const links = [{id: 'roadmap:4', label: 'Prerequisite: A to B', box: {x: 10, y: 20, w: 30.5, h: .2}}, {id: 'related:1', label: 'Related plans: A to C', box: null}];
+  const out = plain(S.order({...input(), links}));
+  assert.deepEqual(out.map(e => e.id), ['core', 'r3', 'r0', 'r2', 'roadmap:4', 'related:1', 's1', 's2', 'a0']);
+  assert.deepEqual(out.slice(4, 6).map(e => [e.kind, e.label, e.title]), [['link', 'Prerequisite: A to B', null], ['link', 'Related plans: A to C', null]]);
+  assert.deepEqual(plain(S.boxOf({x: 10, y: 20, w: 30.5, h: .2})), [10, 20, 30.5, 1]);
+  assert.deepEqual(plain(S.boxOf({x: 10, y: 20, r: 3})), [7, 17, 6, 6]);
+  assert.deepEqual(plain(S.boxOf(null)), [-2, -2, 1, 1]);
+  const first = plain(S.order({...input({linksFirst: true}), links}));
+  assert.deepEqual(first.map(e => e.id).slice(0, 3), ['core', 'roadmap:4', 'related:1']);
+});
+
+// The links' names against graph.js's aria-label template (links.js, label), on the provider's entries.
+test('links: the stops\' names are graph.js\'s aria-labels', () => {
+  const c = vm.createContext({}); c.window = c;
+  vm.runInContext(readFileSync(join(ROOT, 'atlas/src/gl/links.js'), 'utf8'), c);
+  const src = readFileSync(join(ROOT, 'atlas/src/graph.js'), 'utf8'), aria = /\.attr\('aria-label', d => (`[^`]*`)\)/.exec(src);
+  const svgLabel = vm.runInNewContext('(d, name) => ' + aria[1]);
+  const L = c.TauGLLinks, byId = new Map([['a', {id: 'a', level: 'constellation', x: 0, y: 0, r: 1, label: 'Alpha'}], ['b', {id: 'b', level: 'constellation', x: 9, y: 0, r: 1, title: 'Beta'}], ['p', {id: 'p', level: 'artefact', x: 5, y: 5, r: 1}]]);
+  const u = {byId, constellationEdges: [{source: 'a', target: 'b'}], relatedEdges: [{source: 'b', target: 'a'}], starEdges: [], artefactEdges: [{source: 'a', target: 'p'}]};
+  const name = id => { const n = byId.get(id); return (n && (n.label || n.title)) || id; };
+  const all = [...L.list(u, L.index(u), 'a', 1, true), ...L.list(u, L.index(u), 'p', 1, false)];
+  assert.equal(all.length, 3);
+  const entries = plain(S.order({...input(), links: all.map(l => ({id: l.id, label: L.label(l, name), box: null}))}));
+  all.forEach(l => assert.equal(entries.find(e => e.id === l.id).label, svgLabel(l, name)));
+});
