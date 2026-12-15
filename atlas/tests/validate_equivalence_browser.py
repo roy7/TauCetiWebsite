@@ -877,14 +877,18 @@ def neutral_diff(a, b, tip=False, focus_head=None, notes=None, drag=False):
         drop = set(edge) | set(loose) | set(indisc)
         if drop:
             ra, rb = [x for i, x in enumerate(ra) if i not in drop], [x for i, x in enumerate(rb) if i not in drop]
-    # Grid points on the link card's edge strip (its box within 1.1 px in x and w on the two pages, as the names': text
-    # measurement), where one page has the card and the other what lies under it: left out (noted).
-    cards = [c for c in ((a.get('g3') or {}).get('card'), (b.get('g3') or {}).get('card')) if c]
-    if cards:
+    # Grid points on the link card's edge strip, where one page has the card and the other what lies under it: within
+    # the boxes' width tolerance (1.1 px, as the names': text measurement) plus the grid key's rounding (.5 px) of a side
+    # edge of the card on the page that picks it, inside it vertically (.6): left out (noted).
+    cards = [(a.get('g3') or {}).get('card'), (b.get('g3') or {}).get('card')]
+    if any(cards):
         def card_edge(i):
-            x, y = (int(v) for v in ra[i][0].split(','))
-            x, y = x - a['box'][0], y - a['box'][1]
-            return any(c['y'] - .6 <= y <= c['y'] + c['h'] + .6 and (abs(x - c['x']) <= 1.7 or abs(x - (c['x'] + c['w'])) <= 1.7) for c in cards)
+            for c, p, rec in ((cards[0], ra[i], a), (cards[1], rb[i], b)):
+                if not c or p[2] != 'card': continue
+                x, y = (int(v) for v in p[0].split(','))
+                x, y = x - rec['box'][0], y - rec['box'][1]
+                if c['y'] - .6 <= y <= c['y'] + c['h'] + .6 and (abs(x - c['x']) <= 1.6 or abs(x - (c['x'] + c['w'])) <= 1.6): return True
+            return False
         strip = [i for i in range(min(len(ra), len(rb))) if ra[i] != rb[i] and 'card' in (ra[i][2], rb[i][2]) and card_edge(i)]
         if strip:
             excused.append(f'{len(strip)} grid point(s) on the link card\'s edge strip left out, first base {ra[strip[0]]} / head {rb[strip[0]]}')
@@ -1151,6 +1155,10 @@ class Run:
         keys = [x[0] for x, y in zip(ra, rb) if x != y and 'link' in (x[2], y[2])]
         near = {key for key, k in zip(keys, box['value']) if k < .06}
         if not near: return problems
+        # A cap, so that the rule cannot excuse a moved link: at most 5 such points a step (measured: 2 at most).
+        if len(near) > 5:
+            self.notes.append(f'{len(near)} grid points knife-edge on a link\'s band: over the cap of 5, not excused')
+            return problems
         b2 = json.loads(json.dumps(b))
         b2['reach'] = [x if y[0] in near else y for x, y in zip(ra, rb)] + rb[len(ra):]
         extra = []
@@ -2425,7 +2433,7 @@ def main():
         # failure of the run (the names would then be mostly unchecked). Counted before the report is written, so that
         # its status agrees with the exit status.
         steps_all, reseeded = sum(e.get('steps', 0) for e in report), sum(e.get('reseeded', 0) for e in report)
-        if RENDERERS == ('svg', 'gl') and SCOPE == 'g2c':
+        if RENDERERS == ('svg', 'gl') and SCOPE in ('g2c', 'g3'):
             disk_steps = [n for e in report for n in e.get('notes', []) if 'DISK NAMES RULE' in n]
             moved = sum(int(m.group(1)) for n in disk_steps for m in [re.search(r'(\d+) of \d+ shown, hidden or moved', n)] if m)
             print(f'names re-placed with the GL page\'s widths (Run.measured): {reseeded} of {steps_all} steps; declared differences met: {sum(len(e.get("declared", [])) for e in report)}; '

@@ -1349,7 +1349,8 @@
       if (!input || this.destroyed) return null;
       const cache = this.pickCache;
       if (cache && cache.x === x && cache.y === y && cache.version === this.pickVersion && cache.cover === cover) return cache.hit;
-      const started = performance.now(), card = this.cardAt(x, y);
+      // The card is DOM over the canvas (4.3): an event on the canvas (cover false) is not over it.
+      const started = performance.now(), card = cover ? this.cardAt(x, y) : null;
       if (card) { this.pickMs = performance.now() - started; this.pickCache = { x, y, version: this.pickVersion, cover, hit: card }; return card; }
       let hit = TauGLPick.at(input, x, y);
       if (hit && cover && this.covered(x, y, cover === 'resting')) hit = null;
