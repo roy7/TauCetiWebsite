@@ -82,3 +82,21 @@ test('split: runs cut at an instance keep every instance once, in order', () => 
     assert.ok(b.every(i => i <= at) && a.every(i => i > at), `at ${at}`);
   }
 });
+
+// debugState's resolved flags (pass.resolved): graph.js writes c.resolved onto each roadmap collectScene culls in, and a
+// roadmap out of the cull keeps its last value (false if never in). A travel from the overview to a roadmap and out to
+// an area, replayed with the SVG page's own lists: after the travel the roadmaps out of view stay false in SVG, though
+// their radius on screen is over the threshold (debugState once said r * k >= 18 for every roadmap: G2c's eq failures).
+test('resolved flags as graph.js leaves them on the universe: kept for roadmaps out of the cull', () => {
+  const fresh = inputs(f), bytes = new Uint8Array(fresh.total * 2), R = f.roadmaps.ids.length, index = new Map(f.roadmaps.ids.map((id, i) => [id, i]));
+  const svg = new Uint8Array(R);
+  let formulaDiffers = false;
+  for (const name of ['overview', 'roadmap', 'area', 'over the resolve threshold', 'scale 900 on a layer', 'overview']) {
+    const camera = fixture.cameras.find(c => c.name === name), resolved = new Set(camera.resolved);
+    camera.roadmaps.forEach(id => { svg[index.get(id)] = resolved.has(id) ? 1 : 0; });
+    run(fresh, {rect: camera.rect, k: camera.k, resolve: fixture.resolve}, bytes);
+    assert.deepEqual(Array.from(fresh.resolved), Array.from(svg), `after ${name}`);
+    for (let c = 0; c < R; c++) if ((fresh.roadmaps.r[c] * camera.k >= fixture.resolve && !fresh.roadmaps.unmapped[c]) !== !!svg[c]) formulaDiffers = true;
+  }
+  assert.ok(formulaDiffers, 'the replay reaches a camera where r * k >= 18 is not what graph.js leaves');
+});

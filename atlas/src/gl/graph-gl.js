@@ -1174,7 +1174,9 @@
       const labelBoxes = this.labelBoxes();
       const seen = this.visibleMarks || { areas: [], roadmaps: [], resolved: [], stars: [], artefacts: [] };
       // The names' flags as graph.js writes them onto the universe (names.js keeps them in arrays).
-      const st = this.nameState, roadmapIndex = this.scene ? this.scene.marks.roadmapIndex : new Map(), flag = (list, i) => !!(st && i !== undefined && list[i]);
+      const st = this.nameState, roadmapIndex = this.scene ? this.scene.marks.roadmapIndex : new Map(), flag = (list, i) => !!(list && i !== undefined && list[i]);
+      // graph.js's resolved flags as written onto the universe: kept by the pass (pass.js) for a roadmap out of the cull.
+      const resolvedKept = this.scene ? this.scene.marks.pass.resolved : null;
       return {
         layout: 'universe', width: this.width, height: this.height, transform: { x: this.transform.x, y: this.transform.y, k },
         selectedId: this.selectedId, hoveredId: this.hoveredId, focus: this.focus(), lastFocus: this.lastFocus, busy: this.busy, clicksSuppressed: Date.now() < this.suppressClicksUntil,
@@ -1185,7 +1187,7 @@
         fields: (universe.fields || []).map((f, i) => ({ id: f.id, label: f.label, galaxyIds: f.galaxyIds, labelVisible: flag(st && st.labelVisible, i) })),
         galaxies: universe.galaxies.map((g, i) => ({ id: g.id, label: g.label, fieldId: g.fieldId || null, x: g.x, y: g.y, rx: g.rx, ry: g.ry, count: g.count, headingVisible: flag(st && st.headingVisible, i) })),
         constellations: universe.constellations.map(c => { const progress = this.progressOf(c), node = { progress };
-          return { id: c.id, galaxyId: c.galaxyId, x: c.x, y: c.y, r: c.r, stars: c.starIds.length, resolved: c.r * k >= 18 && !c.unmapped, nameVisible: flag(st && st.nameVisible, roadmapIndex.get(c.id)), progress: TauGLScene.progressValue(progress), hasProgress: hasProgress(node), accent: accentOf(node), unmapped: !!c.unmapped }; }),
+          return { id: c.id, galaxyId: c.galaxyId, x: c.x, y: c.y, r: c.r, stars: c.starIds.length, resolved: flag(resolvedKept, roadmapIndex.get(c.id)), nameVisible: flag(st && st.nameVisible, roadmapIndex.get(c.id)), progress: TauGLScene.progressValue(progress), hasProgress: hasProgress(node), accent: accentOf(node), unmapped: !!c.unmapped }; }),
         stars: universe.stars.map(s => { const progress = this.progressOf(s), node = { progress };
           return { id: s.id, constellationId: s.constellationId, x: s.x, y: s.y, r: s.r, room: s.room, planets: s.planetIds.length, rank: s.rank, dependencyOrderValid: s.dependencyOrderValid, progress: TauGLScene.progressValue(progress), accent: accentOf(node) }; }),
         routes: universe.routes.map(({ source, target, dependencies, witnesses, strong }) => ({ source, target, dependencies, witnesses, strong: !!strong })),

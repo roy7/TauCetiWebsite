@@ -32,6 +32,9 @@
     const set = (index, value) => { const at = index * 2; if (flags[at] !== value) { flags[at] = value; changed = true; } };
     const seen = pass.seen || (pass.seen = new Uint8Array(pass.total));
     seen.fill(0);
+    // graph.js's resolved flag as debugState reads it: collectScene writes it onto each roadmap it culls in, and a roadmap
+    // out of the cull keeps the value it had when last in (false if never): kept here per roadmap, for debugState only.
+    const resolvedKept = pass.resolved || (pass.resolved = new Uint8Array(roadmaps.x.length));
     for (let g = 0; g < areas.x.length; g++) {
       // An area is considered while any of its roadmaps could be in view: its reach and a margin of 40 px.
       if (!meets(areas.x[g], areas.y[g], areas.reach[g] + 40 / k)) continue;
@@ -39,7 +42,7 @@
       for (let c = areas.first[g], end = c + areas.count[g]; c < end; c++) {
         if (!meets(roadmaps.x[c], roadmaps.y[c], roadmaps.r[c] + 40 / k)) continue;
         const resolved = roadmaps.r[c] * k >= view.resolve && !roadmaps.unmapped[c];
-        lists.roadmaps.push(c); seen[off.roadmaps + c] = SHOWN | (resolved ? RESOLVED : 0);
+        lists.roadmaps.push(c); seen[off.roadmaps + c] = SHOWN | (resolved ? RESOLVED : 0); resolvedKept[c] = resolved ? 1 : 0;
         if (!resolved) {
           const n = view.inner, x = roadmaps.x[c], y = roadmaps.y[c];
           if (n && !(x > n.x0 && x < n.x1 && y > n.y0 && y < n.y1)) { lists.edge.push(c); seen[off.roadmaps + c] |= EDGE; }
