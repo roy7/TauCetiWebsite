@@ -124,8 +124,10 @@ test('place: graph.js\'s spot, period, phase and title; an umbrella\'s pull requ
 // are CSS at tl from cssStart: live-stars.js's look at those times equals the samples within .01. One CSS start per run:
 // every star's within 5 ms of the run's. The start lag (CSS start - the clock's since) is the time to the page's next
 // style update after setLive: the design believed it under 20 ms (a frame); measured 137.6 ms on the software rental's
-// SVG page at 1440x900 (setLive's own frame is long there), so it is reported and bounded at 250 ms, not 20 (changed
-// check, G3 run 2026-12-15; the clocks start at the state change: declared difference, design 13).
+// SVG page at 1440x900 (setLive's own frame is long there). The fixture records when setLive returned and the next
+// three animation frames' times: the CSS starts must lie at the frame after the styling one, within 1 ms, which
+// explains the lag with no fixed bound (an older fixture without them: 250 ms). (Changed check,
+// G3 runs 2026-12-15; the clocks start at the state change: declared difference, design 13.)
 test('fixture: look equals the SVG page\'s sampled looks (CSS at its own start and the timeline\'s time)', {skip: !existsSync(FIXTURE) && 'no fixture (record_gl_live_fixture.py, on a machine for browser runs)'}, () => {
   const fx = JSON.parse(readFileSync(FIXTURE, 'utf8'));
   for (const run of fx.runs) {
@@ -133,7 +135,15 @@ test('fixture: look equals the SVG page\'s sampled looks (CSS at its own start a
     const starts = run.stars.filter(s => s.cssStart != null).map(s => s.cssStart - s.since);
     if (starts.length) {
       assert.ok(Math.max(...starts) - Math.min(...starts) <= 5, `${run.name}: CSS starts spread ${starts}`);
-      assert.ok(Math.max(...starts) <= 250, `${run.name}: CSS start lag ${starts}`);
+      if (run.frames) {
+        // The lag explained: CSS starts the animations setLive made at the timeline time of the frame after the one that
+        // first styles them (the first frame begun after setLive returned): measured exactly that frame's timestamp
+        // (rh-b, software: setLive 13 ms, the styling frame 83 ms, start at the next frame, 119.6 ms after the clock).
+        // So lag = setLive's own time + the wait for a frame + that frame's own time; bounded by the run's frames, to 1 ms.
+        const at = run.frames.findIndex(t => t >= run.setLiveEnd), next = run.frames[at + 1];
+        assert.ok(at >= 0 && next !== undefined, `${run.name}: frames ${run.frames} after setLive ${run.setLiveEnd}`);
+        run.stars.filter(s => s.cssStart != null).forEach(s => assert.ok(Math.abs(s.cssStart - next) <= 1, `${run.name}: CSS start ${s.cssStart} vs the frame after the styling frame ${next} (frames ${run.frames}, setLive ended ${run.setLiveEnd})`));
+      } else assert.ok(Math.max(...starts) <= 250, `${run.name}: CSS start lag ${starts}`);  // an older fixture: no frame time
     }
     let worst = 0, at = null;
     run.samples.forEach(sm => sm.looks.forEach(l => {

@@ -113,7 +113,8 @@ void main() {
   colour = v_paint * cover;
 }`;
 
-  const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
+  // Parsed once per colour (the link table is written on every hover or selection change).
+  const RGB = new Map(), rgb = hex => RGB.get(hex) || (RGB.set(hex, [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)), RGB.get(hex));
 
   function create(gl) {
     const prog = TauGL.program(gl, 'links', VERTEX, FRAGMENT, ['a_corner', 'a_p0', 'a_p1', 'a_joins', 'a_tip', 'a_info'], [...CAMERA_UNIFORMS, 'u_table', 'u_test']);

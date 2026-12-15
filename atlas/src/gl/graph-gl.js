@@ -288,6 +288,10 @@
     // frame's camera, box px and nominal radius; whether one shows anything is asked at the pick's time (now()).
     livePicks() {
       const LS = TauGLLiveStars, stars = this.liveStars || [], t = this.transform, k = t.k, fit = this.boxFit(), grow = LS.grow(k), [bw, bh] = this.box && this.box[0] > 0 ? this.box : [this.width, this.height];
+      // Kept while the stars, their clocks' set and the camera and box are those it was made for (a hover's map frame
+      // makes none: 641 objects at the overview otherwise). Whether one shows is still asked at the pick's time.
+      const key = [stars, this.liveClocks, t.x, t.y, k, fit.fit, fit.x, fit.y, bw, bh], kept = this.livePickCache;
+      if (kept && kept.key.every((v, i) => v === key[i])) return kept.value;
       const reach = LS.LIVE_HALO * grow * 2.3 * fit.fit + 2, list = [];
       stars.forEach(s => {
         if (!this.liveClocks.has(s.key)) return;
@@ -295,13 +299,17 @@
         if (x + reach < 0 || y + reach < 0 || x - reach > bw || y - reach > bh) return;
         list.push({ key: s.key, x, y, r: LS.LIVE_HALO * grow * fit.fit, url: s.url });
       });
-      return { stars: list, keys: new Set(this.liveClocks.keys()), visible: key => !this.liveFaded(key) };
+      const value = { stars: list, keys: new Set(this.liveClocks.keys()), visible: key => !this.liveFaded(key) };
+      this.livePickCache = { key, value };
+      return value;
     }
     // Whether a star shows nothing now (its look at now(): opacity or group at 0; graph.js, liveFaded).
     liveFaded(key) {
-      const star = (this.liveStars || []).find(s => s.key === key), clock = this.liveClocks.get(key);
+      // By key (a map made once per placement of the stars, not a search per pick).
+      if (this.liveByKeyOf !== this.liveStars) { this.liveByKeyOf = this.liveStars; this.liveByKey = new Map((this.liveStars || []).map(s => [s.key, s])); }
+      const star = this.liveByKey.get(key), clock = this.liveClocks.get(key);
       if (!star || !clock) return true;
-      const look = TauGLLiveStars.look(star, clock, this.now(), !!(this.reducedMotion && this.reducedMotion.matches), {}, this.testLive);
+      const look = TauGLLiveStars.look(star, clock, this.now(), !!(this.reducedMotion && this.reducedMotion.matches), this.fadedLook || (this.fadedLook = {}), this.testLive);
       return look.opacity <= 0 || look.group <= 0;
     }
     // The links as picking reads them (pick.js, link): kept while the geometry and cut are those of the last frame.
@@ -1721,7 +1729,12 @@
         graph = new TauGraph(box, {});
         // Seeded with this renderer's widths of the names (3.3): the twin places the names as the screen shows them.
         this.seedWidths(graph);
-        const state = this.captureState();
+        // The twin's clock held at this renderer's moment of capture (graph.js reads its test clock where it reads the
+        // time: the twinkle in starLook, restoreState's stamps), so that its export shows the stars as they are now on
+        // this page, as the SVG page's own export does at its call; its making (names settled again, settleTwin) takes
+        // long enough to move a twinkle (G3: .97 written as .83). It also asks for no star frames (paintStars).
+        const at = this.now(), state = this.captureState();
+        graph.testClock = at;
         graph.setUniverse(this.universe, { selectedId: state.selectedId, showReferences: state.showReferences, camera: state.camera });
         if (this.progressValues.size) graph.setProgress(this.progressValues);
         graph.restoreState(state);

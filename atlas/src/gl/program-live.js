@@ -46,7 +46,9 @@ void main() {
     if (f <= u_offsets[i + 1]) { h = mix(u_stops[i], u_stops[i + 1], (f - u_offsets[i]) / (u_offsets[i + 1] - u_offsets[i])); break; }
   }
   if (d > v_radius) h.a = 0.;
-  float op = v_look.x, group = v_look.z, c = discCover(d * s, u_core * v_look.y * s);
+  // The core as the SVG page's canvas fills its arc (Skia: a ramp one device px wide centred on the radius), not the
+  // other discs' area-exact ramp: at the overview the core is about 1 px and that ramp gave 7% less of its light (G3).
+  float op = v_look.x, group = v_look.z, c = edgeCover((u_core * v_look.y - d) * s);
   vec4 halo = vec4(h.rgb * h.a, h.a) * op, core = vec4(u_coreColour, 1.) * op * c;
   vec4 both = core + halo * (1. - op * c);
   colour = u_test2.x > .5 ? core + halo * group * (1. - op * c) : both * group;

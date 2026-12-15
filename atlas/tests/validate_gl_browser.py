@@ -4018,7 +4018,10 @@ def live_timing(browser):
     # display (no vsync), so there the frame comes 58.7 ms after the last: 17 a second, 35 seen in 2 s (G3 run; was 26-32).
     record('Livetiming: twinkling stars in view give 26-36 top frames in 2 s and no map frame', 26 <= got['topFrames'] <= 36 and got['frames'] == 0, got)
     # A nova: top frames at the display rate until 8 s, then none for a merged-only view (the camera on the merged star).
-    gl.evaluate("items => TauExplorer.graph.__ownSetLive(items.filter(i => i.state === 'merged'))", items)
+    # A merged pull request never seen before (a new key): a nova plays once per key, from when it is first seen; the
+    # fixture's merged one was seen at the part's start, over 8 s before this step (its nova over: nothing drawn, on
+    # the SVG page too: diag16, G3 run 3).
+    gl.evaluate("items => TauExplorer.graph.__ownSetLive(items.filter(i => i.state === 'merged').map(i => ({ ...i, number: i.number + 10, key: (i.number + 10) + '@' + i.roadmapId })))", items)
     nova_at = gl.evaluate("c => { const g = TauExplorer.graph, s = (g.liveStars || [])[0]; if (s) g.restoreCamera({ x: g.width / 2 - s.x * c.k, y: g.height / 2 - s.y * c.k, k: c.k, width: g.width, height: g.height }); g.render(); return s ? [s.key, s.state, g.debugState().live.length] : null; }", framed); settle(gl, 100)
     numbers['livetiming nova star'] = nova_at
     early = gl.evaluate(LIVE_FRAMES, 2000)

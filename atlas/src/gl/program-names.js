@@ -73,7 +73,9 @@ void main() {
         g.count = i;
         if (!i) return;  // nothing to send (a length of 0 would send the whole array)
         gl.bindBuffer(gl.ARRAY_BUFFER, g.buffer);
-        gl.bufferData(gl.ARRAY_BUFFER, b, gl.DYNAMIC_DRAW, 0, i * STRIDE);
+        // The buffer made again only when it grows (the array's size); else its first quads written over.
+        if ((g.capacity || 0) < g.bytes.byteLength) { g.capacity = g.bytes.byteLength; gl.bufferData(gl.ARRAY_BUFFER, b, gl.DYNAMIC_DRAW); }
+        else gl.bufferSubData(gl.ARRAY_BUFFER, 0, b, 0, i * STRIDE);
       },
       // Draws a group: textures, the pages.
       draw(frame, name, textures) {

@@ -27,6 +27,11 @@ ITEMS = """() => { const u = TauExplorer.getUniverse(), c = u.constellations.fil
     .concat(umbrella ? [item(91006, umbrella.id, 'open', false)] : []); }"""
 SAMPLE = """async items => { const g = TauExplorer.graph, still = !!(g.reducedMotion && g.reducedMotion.matches), look = {}, samples = [];
   g.setLive(items);
+  // When setLive returned, and the time of the next animation frame (its timestamp: the document timeline's time of
+  // that frame), where the CSS animations it made start: the CSS start lag is setLive's own time plus the wait for it.
+  const setLiveEnd = performance.now(), frames = [];
+  for (let i = 0; i < 3; i++) frames.push(await new Promise(r => requestAnimationFrame(t => r(t))));
+  const firstFrame = frames[0];
   const stars = [...g.layers.live.node().children].filter(s => s.__data__).map(s => ({ key: s.__data__.key, period: s.__data__.period, phase: s.__data__.phase, itemState: s.__data__.state,
     state: s.__state, since: s.__since, born: s.__born }));
   const end = performance.now() + 10000;
@@ -40,7 +45,7 @@ SAMPLE = """async items => { const g = TauExplorer.graph, still = !!(g.reducedMo
     // tl: the document timeline's time, which CSS's computed values are at (the frame's), beside performance.now().
     samples.push({ now, tl: document.timeline.currentTime, looks });
   }
-  return { still, stars, samples }; }"""
+  return { still, stars, samples, setLiveEnd, firstFrame, frames }; }"""
 
 
 with sync_playwright() as p:
