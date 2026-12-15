@@ -3437,7 +3437,9 @@ CROSSING_EDGES = """id => { const g = TauExplorer.graph, u = TauExplorer.getUniv
     g.setUniverse(u, { camera: g.captureCamera() });
   }
   const [hx, hy] = mid(u.byId.get(made[0].target));
-  return { x: W / 2 - hx * k, y: H / 2 - hy * k, k, width: W, height: H, d: made[0].d, px: made[0].d * k, X: made[0].target, Y: made[1].target }; }"""
+  // The later link selected in this case (SELECTED over the first's ACCENT head at .22: the order then shows; both
+  // ACCENT, a stroke over a head of its colour changed nothing, G3 run 3).
+  return { x: W / 2 - hx * k, y: H / 2 - hy * k, k, width: W, height: H, d: made[0].d, px: made[0].d * k, X: made[0].target, Y: made[1].target, later: 'roadmap:' + u.constellationEdges.indexOf(made[1]) }; }"""
 LINK_TESTS = [('width x1.3', {'width': 1.3}), ('arrowheads off', {'noArrows': True}), ('arrowhead size x1.15', {'headSize': 1.15}), ('arrow exclusion off', {'noExclusion': True}),
               ('dashes off', {'noDash': True}), ('dash phase +4 px', {'dashShift': 4}), ('bend x1.1', {'bend': 1.1}), ('opacity .7', {'opacity': .7}),
               ('the others at .6 while one is selected', {'others': .6}), ('hovered width 2.4', {'hovered': 2.4}), ('selected colour ACCENT', {'selectedColour': '#dfc186'}),
@@ -3488,7 +3490,7 @@ def links_part(browser):
     first = None
     cases = [('overview', cams['overview'], roadmap, None, None, False), ('area', cams['area'], roadmap, None, None, False), ('layer', cams['layer'], layer, None, None, False),
              ('paper', cams['paper'], 'test:paper-0', None, None, False), ('references', cams['roadmap'], roadmap, None, None, True), ('reference deep', cams['reference deep'], roadmap, None, None, True),
-             ('long link', cams['long link'], roadmap, None, None, False), ('crossing', cams['crossing'], roadmap, None, None, False),
+             ('long link', cams['long link'], roadmap, None, None, False), ('crossing', cams['crossing'], roadmap, crossings[0]['later'] if crossings[0] else None, None, False),
              ('roadmap selected', cams['roadmap'], roadmap, 'FIRST', None, False), ('roadmap hovered link', cams['roadmap'], roadmap, None, 'FIRST', False)]
     for name, camera, active, selected, hovered, refs in cases:
         if name == 'reference deep' and not gpu:
@@ -3499,7 +3501,7 @@ def links_part(browser):
         ids = [page.evaluate(LINK_STATE, [camera, active, None, None, refs]) for page in (svg, gl)]
         record('Links %s: the same links on both pages' % name, ids[0] == ids[1] and len(ids[0]) > 0, ids)
         first = ids[0][0] if ids[0] else None
-        sel = first if selected == 'FIRST' else None
+        sel = first if selected == 'FIRST' else selected
         hov = first if hovered == 'FIRST' else None
         for page in (svg, gl):
             page.evaluate(LINK_STATE, [camera, active, sel, hov, refs])
