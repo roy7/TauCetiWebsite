@@ -76,11 +76,36 @@ const RULES = [
   ['reset: other tiers keep theirs', [['reset', ['roadmap']], ['frame', N1]], {g: {hoveredId: null}, under: N1, lastMouse: [50, 50]}, {hoveredId: null}],
   ['frame: without a mouse position nothing happens', [['frame', R1]], {}, {hoveredId: null}],
   ['link (G3): its move picks it out away from the hovered node', [['move', L1]], {g: {hoveredId: 'r1'}, under: R1}, {hoveredLinkId: 'star:3', hoveredId: 'r1'}],
-  ['link (G3): leaving it for elsewhere clears both', [['move', null]], {g: {hoveredId: 'r1', hoveredLinkId: 'star:3'}, under: L1}, {hoveredLinkId: null, hoveredId: null}]
+  ['link (G3): leaving it for elsewhere clears both', [['move', null]], {g: {hoveredId: 'r1', hoveredLinkId: 'star:3'}, under: L1}, {hoveredLinkId: null, hoveredId: null}],
+  ['link (G3): leaving it for its hovered roadmap keeps the roadmap', [['move', R1]], {g: {hoveredId: 'r1', hoveredLinkId: 'star:3'}, under: L1}, {hoveredLinkId: null, hoveredId: 'r1'}],
+  ['link (G3): over the hovered node (overHovered) it is not picked out', [['move', L1]], {g: {hoveredId: 'r1', overHovered: () => true}, under: R1}, {hoveredLinkId: null, hoveredId: 'r1'}],
+  ['link (G3): resting after a travel, no pick-out', [['move', L1, 10, 10]], {g: {hoveredId: 'r1', pointerAtTravel: [10, 10]}, under: R1}, {hoveredLinkId: null}],
+  ['link (G3): coarse, its move does nothing and its leave keeps', [['move', L1], ['move', null]], {g: {isCoarse: true, hoveredId: 'r1'}, under: R1}, {hoveredLinkId: null, hoveredId: 'r1'}],
+  ['link (G3): a removed link under the mouse is no leave', [['frame', null, p => p.tier !== 'link']], {g: {hoveredId: 'r1', hoveredLinkId: 'star:3'}, under: L1, lastMouse: [50, 50]}, {hoveredLinkId: 'star:3', hoveredId: 'r1'}],
+  ['card (G3): from a link onto the hovered roadmap\'s card end keeps the roadmap', [['move', pick('card', 'r1')]], {g: {hoveredId: 'r1', hoveredLinkId: 'star:3'}, under: L1}, {hoveredId: 'r1', hoveredLinkId: null}],
+  ['card (G3): from a roadmap onto the card\'s box clears it', [['move', pick('card', null)]], {g: {hoveredId: 'r1'}, under: R1}, {hoveredId: null}],
+  ['card (G3): a move over the card is not leaving the chart (under is the card)', [['move', pick('card', null)]], {g: {}}, {under: null}],
+  ['live (G3): an open pull request has no hover; leaving a roadmap for it clears the roadmap', [['move', pick('live', 'k1')]], {g: {hoveredId: 'r1'}, under: R1}, {hoveredId: null}]
 ];
 
+// G3: the box's click (4.3) and the clicks with the machine's test hooks.
+function boxFailures(mtest) {
+  const out = [], m = H.create(mtest);
+  H.press(m, R1); H.release(m, null, false);
+  const a = plain(H.boxClick(m, true));
+  if (JSON.stringify(a) !== JSON.stringify({clear: true})) out.push('a pointer click on the box clears: ' + JSON.stringify(a));
+  if (m.down !== undefined) out.push('the box click lets the canvas\'s press go');
+  const later = H.click(m, R2, false);
+  if (JSON.stringify(later) !== JSON.stringify({select: 'r2'})) out.push('a later script click on the canvas uses its own pick: ' + JSON.stringify(later));
+  if (H.boxClick(H.create(mtest), false) !== null) out.push('a script click on the box does nothing');
+  const live = pick('live', 'k1', {url: 'u'}), mm = H.create(mtest);
+  H.press(mm, live); H.release(mm, live, true);
+  if (JSON.stringify(H.click(mm, live, true)) !== JSON.stringify({open: 'u'})) out.push('an open pull request opens after a pinch');
+  return out;
+}
+
 function ruleFailures(mtest) {
-  const out = [];
+  const out = boxFailures(mtest);
   for (const [what, steps, start, want] of RULES) {
     const {g, m} = run(steps, start, mtest);
     for (const [k, v] of Object.entries(want)) {
@@ -109,7 +134,13 @@ const CLICKS = [
   ['the sun and a roadmap: nothing', C, R1, false, null],
   ['suppressed after a pinch: a roadmap does nothing', R1, R1, true, null],
   ['suppressed after a pinch: the sun does nothing', C, C, true, null],
-  ['suppressed after a pinch: the background still clears', null, null, true, {clear: true}]
+  ['suppressed after a pinch: the background still clears', null, null, true, {clear: true}],
+  ['G3: the same link toggles it', L1, L1, false, {toggleLink: 'star:3'}],
+  ['G3: a link suppressed after a pinch does nothing', L1, L1, true, null],
+  ['G3: two links: nothing', L1, LG, false, null],
+  ['G3: an open pull request opens its page', pick('live', 'k1', {url: 'https://x.invalid/1'}), pick('live', 'k1', {url: 'https://x.invalid/1'}), false, {open: 'https://x.invalid/1'}],
+  ['G3: an open pull request opens after a pinch too', pick('live', 'k1', {url: 'https://x.invalid/1'}), pick('live', 'k1', {url: 'https://x.invalid/1'}), true, {open: 'https://x.invalid/1'}],
+  ['G3: a link then the bare map clears', L1, null, false, {clear: true}]
 ];
 
 test('the rule table (1.3, 3.1) holds', () => { assert.deepEqual(ruleFailures(), []); });
@@ -207,7 +238,9 @@ test('the recorded SVG path replays through the machine', {skip: !fixture && 'no
 
 // The controls: each mutation must make the rule table or the replay fail.
 for (const [name, mtest] of [['pointerResting always false', {noResting: true}], ['keepsHover applied to a name\'s leave', {keepOnNames: true}],
-  ['a name\'s leave without !coarse', {namesIgnoreCoarse: true}], ['the sun\'s peek-closing leave dropped', {noPeekClose: true}], ['removal by cull as a leave', {removalLeaves: true}]]) {
+  ['a name\'s leave without !coarse', {namesIgnoreCoarse: true}], ['the sun\'s peek-closing leave dropped', {noPeekClose: true}], ['removal by cull as a leave', {removalLeaves: true}],
+  ['G3: a link\'s leave without keepsHover', {linkLeaveNoKeep: true}], ['G3: an open pull request\'s click suppressed by a pinch', {liveSuppressed: true}],
+  ['G3: the card taken as leaving the chart', {cardAsOut: true}], ['G3: no cancel on a box click', {noBoxCancel: true}]]) {
   test(`control: ${name} fails`, () => {
     const failures = ruleFailures(mtest).concat(fixture ? replayFailures(mtest) : []);
     assert.ok(failures.length > 0, 'the mutation went unnoticed');

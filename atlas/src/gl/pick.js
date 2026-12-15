@@ -29,8 +29,10 @@
   //   camera { x, y, k }, fit { fit, x, y }, box [width, height] (CSS px), coarse, lists { roadmaps, stars, artefacts }
   //   (indices, the frame's), flags (the state texture's bytes, two per mark), offsets (pass.offsets), roadmaps { x, y, r,
   //   unmapped, spacing }, stars { x, y, r, nearest, progress (1 with progress) }, artefacts { x, y }, ids { roadmaps,
-  //   stars, artefacts }, sun { id, x, y, r } or null, disk (bool), names (nameHits: boxes in box px), test (checks only:
-  //   { radius, band, firstWins, order }).
+  //   stars, artefacts }, sun { id, x, y, r } or null, disk (bool), names (nameHits: boxes in box px), links (G3: per
+  //   link in drawn order { id, source, target, c (the curve: a, m, b), poly, ts (the hit polyline: map points at its
+  //   parameters), cut [s, t], box [x0, y0, x1, y1] (map units, the cut polyline's) }), test (checks only: { radius,
+  //   band, firstWins, order, linkBand (px, 7), roundEnds, untrimmed }).
   // Returns { id, kind, tier, index } (index: into the tier's arrays; -1 for names and the sun) or null.
   function at(input, x, y) {
     const [width, height] = input.box;
@@ -86,6 +88,36 @@
         return Math.hypot(m.x[j] - mx, m.y[j] - my) <= Math.max(roadmapHitR(r, m.spacing[j], resolved, k, input.coarse) * g + b, beacon);
       });
       return i < 0 ? null : { id: input.ids.roadmaps[i], kind: 'constellation', tier: 'roadmap', index: i };
+    },
+    // A link (DESIGN-V2-G3.md 5.2): within 7 box px (its hit path's 14 px non-scaling stroke) of its hit curve, the
+    // curve cut at [s, t] with butt ends, tested in map units on the hit polyline; the link drawn last wins.
+    link(input, mx, my, x, y, test) {
+      const links = input.links;
+      if (!links || !links.length) return null;
+      const r = (test.linkBand || 7) / (input.camera.k * input.fit.fit), r2 = r * r, butt = !test.roundEnds;
+      for (let n = links.length - 1; n >= 0; n--) {
+        const l = links[n], b = l.box;
+        if (mx < b[0] - r || mx > b[2] + r || my < b[1] - r || my > b[3] + r) continue;
+        const s = test.untrimmed ? 0 : l.cut[0], t = test.untrimmed ? 1 : l.cut[1], c = l.c, ts = l.ts, poly = l.poly;
+        const at = u => { const v = 1 - u; return [v * v * c[0] + 2 * v * u * c[2] + u * u * c[4], v * v * c[1] + 2 * v * u * c[3] + u * u * c[5]]; };
+        // Butt ends: a point behind either end's cap line (across the curve's tangent there) is not on this link.
+        if (butt) {
+          const p = at(s), q = at(Math.min(t, s + 1e-6)), e = at(t), f = at(Math.max(s, t - 1e-6));
+          if ((mx - p[0]) * (q[0] - p[0]) + (my - p[1]) * (q[1] - p[1]) < 0 || (mx - e[0]) * (f[0] - e[0]) + (my - e[1]) * (f[1] - e[1]) < 0) continue;
+        }
+        let [ax, ay] = at(s), j = 0;
+        while (j < ts.length && ts[j] <= s) j++;
+        for (;;) {
+          const last = j >= ts.length || ts[j] >= t, [bx, by] = last ? at(t) : [poly[2 * j], poly[2 * j + 1]];
+          const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
+          const u = L2 > 0 ? Math.max(0, Math.min(1, ((mx - ax) * dx + (my - ay) * dy) / L2)) : 0;
+          const ex = ax + dx * u - mx, ey = ay + dy * u - my;
+          if (ex * ex + ey * ey <= r2) return { id: l.id, kind: 'link', tier: 'link', index: n, source: l.source, target: l.target };
+          if (last) break;
+          ax = bx; ay = by; j++;
+        }
+      }
+      return null;
     },
     core(input, mx, my, x, y, test) {
       const sun = input.sun;
@@ -149,6 +181,9 @@
     if (pick.tier === 'artefact') return pick.index >= 0 && !!(flags[(off.artefacts + pick.index) * 2] & SHOWN) && input.ids.artefacts[pick.index] === pick.id;
     if (pick.tier === 'core') return !!(input.sun && input.disk && input.sun.id === pick.id);
     if (pick.tier === 'name') return (input.names || []).some(h => h.takesPointer && h.id === pick.id && h.kind === pick.kind);
+    if (pick.tier === 'link') return (input.links || []).some(l => l.id === pick.id);
+    // The link card (G3, 4.3): present while a card is shown (its DOM's events feed the machine).
+    if (pick.tier === 'card') return !!input.card;
     return false;
   }
 

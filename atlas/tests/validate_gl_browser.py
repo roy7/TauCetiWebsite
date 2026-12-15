@@ -3459,6 +3459,69 @@ def links_part(browser):
         ctx_svg.close(); ctx_gl.close()
 
 
+# ----- part picking-links (DESIGN-V2-G3.md 10.2 "picking", extended; a part of its own beside G2c's picking) -------------
+# Each link's edges, from GL's own hit polyline (linkPoints): at 5 fractions, points 7 -+ .3 px across; and .3 px beyond
+# and before each butt end. Points within .3 px of another link's band or end skipped.
+LINK_EDGE_POINTS = """() => { const g = TauExplorer.graph, st = g.linkState, out = [], b = g.chartBox(); if (!st) return out;
+  st.links.forEach(l => { const pts = g.linkPoints(l.id, [0, .002, .25, .26, .5, .51, .75, .76, .998, 1]);
+    [[2, 3], [4, 5], [6, 7]].forEach(([i, j]) => { const a = pts[i], c = pts[j], dx = c[0] - a[0], dy = c[1] - a[1], L = Math.hypot(dx, dy) || 1, nx = -dy / L, ny = dx / L;
+      [6.7, 7.3, -6.7, -7.3].forEach(o => out.push([a[0] + nx * o, a[1] + ny * o, l.id, Math.abs(o) < 7])); });
+    [[0, 1], [9, 8]].forEach(([i, j]) => { const a = pts[i], c = pts[j], dx = a[0] - c[0], dy = a[1] - c[1], L = Math.hypot(dx, dy) || 1;
+      [[.3, false], [-.3, true]].forEach(([o, inside]) => out.push([a[0] + dx / L * o, a[1] + dy / L * o, l.id, inside])); }); });
+  return out.filter(p => p[0] >= 0 && p[1] >= 0 && p[0] < b.width && p[1] < b.height); }"""
+
+
+def picking_links_compare(name, svg, gl, test=None, record_it=True):
+    """The 24 px grid (picking_compare's) with the links shown on both pages, and each link's edge points: SVG pick =
+    GL pick. Returns the problems."""
+    if test is not None:
+        gl.evaluate("t => { const g = TauExplorer.graph; g.testPick = t; g.render(); }", test)
+    problems = []
+    grid_s, grid_g = svg.evaluate(PICK_GRID, 24), gl.evaluate(PICK_GRID, 24)
+    rects = svg.evaluate(NAME_RECTS) + gl.evaluate(NAME_RECTS)
+    for (x, y, a), (_, _, b) in zip(grid_s, grid_g):
+        if not near_edge(x, y, rects, 1.2) and a != b:
+            problems.append(['grid', x, y, a, b])
+    points = gl.evaluate(LINK_EDGE_POINTS)
+    pts = [[p[0], p[1]] for p in points]
+    a, b = (svg.evaluate(PICKS, pts), gl.evaluate(PICKS, pts)) if pts else ([], [])
+    for p, x, y_ in zip(points, a, b):
+        if not near_edge(p[0], p[1], rects, .3) and x != y_:
+            problems.append(['link edge', *p, x, y_])
+    if test is not None:
+        gl.evaluate("() => { const g = TauExplorer.graph; g.testPick = null; g.render(); }")
+    if record_it:
+        numbers['picking links ' + name] = {'grid': len(grid_s), 'edge points': len(points), 'problems': len(problems)}
+        record('Picking links %s: GL pick equals SVG pick on the grid and at the links\' edges (%d points)' % (name, len(points)), not problems and len(points) > 0, problems[:10])
+    return problems
+
+
+def picking_links(browser):
+    pages = []
+    for renderer in ('svg', 'gl'):
+        ctx, page = open_page(browser, renderer, viewport={'width': 1440, 'height': 900}, device_scale_factor=1)
+        page.evaluate("() => TauExplorer.graph.setLanded({})")
+        home(page); page.mouse.move(1, 1)
+        pages.append((ctx, page))
+    (ctx_svg, svg), (ctx_gl, gl) = pages
+    roadmap = svg.evaluate(G3_ROADMAP)
+    frame = svg.evaluate("id => { const g = TauExplorer.graph, t = g.transformWithHeadroom(g.footprint(id), 36, 8); return { x: t.x, y: t.y, k: t.k, width: g.width, height: g.height }; }", roadmap)
+    overview = svg.evaluate("() => TauExplorer.graph.captureCamera()")
+    for label, camera in (('overview', overview), ('roadmap framed', frame), ('roadmap framed, 1.8 k (one level)', {**frame, 'k': frame['k'] * 1.8, 'x': frame['x'] * 1.8 - frame['width'] / 2 * .8, 'y': frame['y'] * 1.8 - frame['height'] / 2 * .8})):
+        picking_at(svg, gl, camera, roadmap)
+        picking_links_compare(label, svg, gl)
+    # After the end roadmap resolves: the cut follows its disc (1.08 r).
+    picking_at(svg, gl, frame, roadmap)
+    # Controls (each must fail): band 6.5 px; round ends; link tier under roadmaps; untrimmed hit curve; cut frozen at its level's scale.
+    for label, test in (('band 6.5 px', {'linkBand': 6.5}), ('round ends', {'roundEnds': True}), ('link tier under roadmaps', {'order': ['roadmap', 'link']}), ('untrimmed hit curve', {'untrimmed': True})):
+        record('Picking links control, %s fails' % label, bool(picking_links_compare('control ' + label, svg, gl, test, False)))
+    gl.evaluate("() => { const g = TauExplorer.graph; g.testLinks = { frozenCut: true }; g.render(); }")
+    picking_at(svg, gl, {**frame, 'k': frame['k'] * 1.8, 'x': frame['x'] * 1.8 - frame['width'] / 2 * .8, 'y': frame['y'] * 1.8 - frame['height'] / 2 * .8}, roadmap)
+    record('Picking links control, cut frozen at its level\'s scale fails', bool(picking_links_compare('control frozen cut', svg, gl, None, False)))
+    gl.evaluate("() => { const g = TauExplorer.graph; g.testLinks = null; g.render(); }")
+    ctx_svg.close(); ctx_gl.close()
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch(headless=True, args=LAUNCH, **({'executable_path': chrome} if gpu and chrome else {}))
     probe = browser.new_page()
@@ -3467,7 +3530,7 @@ with sync_playwright() as p:
     numbers['context'] = info
     record('A WebGL2 context is available', bool(info), info)
     for part, run in (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks), ('names', names), ('namepix', namepix), ('picking', picking), ('highlight', highlight), ('stops', stops), ('hovercost', hovercost), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors),
-                      ('linkmeasure', link_measure), ('links', links_part)):
+                      ('linkmeasure', link_measure), ('links', links_part), ('picking-links', picking_links)):
         if only in (None, part):
             profile_mark(part)
             run(browser)

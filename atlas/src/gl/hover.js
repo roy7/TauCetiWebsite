@@ -18,7 +18,10 @@
 
   // test (checks only, each a mutation that the Node controls must catch): noResting (pointerResting always false),
   // keepOnNames (keepsHover applied to a name's leave), namesIgnoreCoarse (a name's leave without the !coarse test),
-  // noPeekClose (the sun's leave never closes a peek), removalLeaves (a mark removed by cull or scale gets a leave).
+  // noPeekClose (the sun's leave never closes a peek), removalLeaves (a mark removed by cull or scale gets a leave);
+  // G3: linkLeaveNoKeep (a link's leave without keepsHover), liveSuppressed (an open pull request's click suppressed
+  // after a pinch), cardAsOut (a move over the card taken as leaving the chart), noBoxCancel (a click on the box keeps
+  // the canvas's press).
   function create(test) { return { under: null, lastMouse: null, down: undefined, up: undefined, test: test || {} }; }
 
   // g: the graph's state as the handlers read it: { hoveredId, hoveredLinkId, diskState, isCoarse, pointerAtTravel,
@@ -48,7 +51,7 @@
     if (NODE.has(from.tier)) { if (!coarse && !keepsHover(w, to)) w.hoveredId = null; }
     else if (from.tier === 'name') { if ((!coarse || m.test.namesIgnoreCoarse) && !(m.test.keepOnNames && keepsHover(w, to))) w.hoveredId = null; }
     else if (from.tier === 'core') { if (w.diskState === 'peek' && !m.test.noPeekClose) setDisk(w, 'closed'); }
-    else if (from.tier === 'link') { if (!coarse) { w.hoveredLinkId = null; if (!keepsHover(w, to)) w.hoveredId = null; } }
+    else if (from.tier === 'link') { if (!coarse) { w.hoveredLinkId = null; if (m.test.linkLeaveNoKeep || !keepsHover(w, to)) w.hoveredId = null; } }
   }
   // The mouseenter of to's element at (x, y).
   function enter(m, g, w, to, x, y) {
@@ -75,6 +78,7 @@
   // the present frame. A link's own mousemove rule (G3) runs on every move over it, not during a drag (1.4.3).
   function move(m, g, pick, x, y, present) {
     m.lastMouse = [x, y];
+    if (m.test.cardAsOut && pick && pick.tier === 'card') pick = null;
     const w = begin(g);
     removal(m, g, w, present, pick);
     transition(m, g, w, pick, x, y);
@@ -113,17 +117,29 @@
     m.down = m.up = undefined;
     if (down === undefined) down = up = pick;
     else if (up === undefined) up = pick;
-    return clickAction(down, up, suppressed);
+    return clickAction(down, up, suppressed, m.test);
+  }
+  // A click whose target is the box itself (G3, 4.3: a press and a release not both on the canvas or both on the card,
+  // their common ancestor the box): with a press or release of the pointer it clears the selection, as the SVG's map
+  // does; a script's click (neither) does nothing. Either way the canvas's kept press is let go, so that it does not
+  // reach a later script click.
+  function boxClick(m, pointed) {
+    if (!m.test.noBoxCancel) cancel(m);
+    return pointed ? { clear: true } : null;
   }
   // { select: id } (onSelect of the node), { zoomTo: id } (a field's name), { toggleDisk: true } (the sun), { clear: true }
-  // (the map's background or the box: select(null, true)), or null (a layer or the viewport: nothing).
-  function clickAction(down, up, suppressed) {
+  // (the map's background or the box: select(null, true)), { toggleLink: id } (a link), { open: url } (an open pull
+  // request's star: not suppressed by a pinch, graph.js 537), or null (a layer or the viewport: nothing). The card's
+  // clicks are its own (its DOM's handlers): none reaches the canvas.
+  function clickAction(down, up, suppressed, test) {
     if (down && up && key(down) === key(up)) {
-      if (suppressed && down.tier !== 'live') return null;
+      if (suppressed && (down.tier !== 'live' || (test && test.liveSuppressed))) return null;
       if (NODE.has(down.tier)) return { select: down.id };
       if (down.tier === 'name') return down.kind === 'field' ? { zoomTo: down.id } : { select: down.id };
       if (down.tier === 'core') return { toggleDisk: true };
-      return null;  // link, live, card: G3
+      if (down.tier === 'link') return { toggleLink: down.id };
+      if (down.tier === 'live') return { open: down.url };
+      return null;
     }
     if (!down || !up) return { clear: true };
     return null;
@@ -133,5 +149,5 @@
   // The cursor over pick (7): every tier that takes the pointer in G2c shows the pointer cursor.
   function cursorOf(pick) { return pick ? 'pointer' : ''; }
 
-  window.TauGLHover = { create, move, out, frame, reset, press, release, cancel, click, clickAction, pressFocus, cursorOf, key, owner, keepsHover, NODE, STOP };
+  window.TauGLHover = { create, move, out, frame, reset, press, release, cancel, click, boxClick, clickAction, pressFocus, cursorOf, key, owner, keepsHover, NODE, STOP };
 })();

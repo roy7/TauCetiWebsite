@@ -11,7 +11,7 @@ import vm from 'node:vm';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const load = files => { const context = vm.createContext({}); context.window = context; files.forEach(f => vm.runInContext(readFileSync(join(ROOT, f), 'utf8'), context)); return context; };
-const G = load(['atlas/src/gl/pass.js', 'atlas/src/gl/pick.js', 'atlas/src/gl/name-styles.js', 'atlas/src/gl/names.js']);
+const G = load(['atlas/src/gl/pass.js', 'atlas/src/gl/pick.js', 'atlas/src/gl/name-styles.js', 'atlas/src/gl/names.js', 'atlas/src/gl/links.js']);
 const P = G.TauGLPick;
 
 // graph.js's roadmapHitR and roadmapBeaconR (top level), and renderStars' hitR (a closure over k and coarse), as text.
@@ -322,4 +322,98 @@ test('touch fixture controls: an 18 or 22 px square, the distance alone, each ch
     const changed = touch.cameras.reduce((n, c) => n + touchReplay(c, test).differ.filter(t => !TOUCH_KNOWN[c.name].includes(t)).length, 0);
     assert.ok(changed > 0, JSON.stringify(test));
   }
+});
+
+// ----- the link tier (G3, DESIGN-V2-G3.md 5) -----
+const LK = G.TauGLLinks;
+// A frame with the links of a made-up roadmap (links.js, list), its hit polylines at the scale's level and cuts.
+function linkFrame(k, fit = 1, test) {
+  const nodes = [{id: 'r0', level: 'constellation', x: 0, y: 0, r: 20, resolved: true}, {id: 'r1', level: 'constellation', x: 600, y: 100, r: 10}, {id: 'r2', level: 'constellation', x: -300, y: 500, r: 5}, {id: 'r3', level: 'constellation', x: 200, y: -400, r: 8}];
+  const u = {byId: new Map(nodes.map(n => [n.id, n])), constellationEdges: [{source: 'r0', target: 'r1'}, {source: 'r2', target: 'r0'}, {source: 'r0', target: 'r3'}], starEdges: [], relatedEdges: [{source: 'r0', target: 'r2'}], artefactEdges: []};
+  const links = LK.list(u, LK.index(u), 'r0', k, true), lvl = LK.level(k * fit), hit = LK.hitLines(links, lvl);
+  const picks = links.map((l, i) => { const [s, t] = LK.cut(l, k, id => !!u.byId.get(id).resolved); return {id: l.id, source: l.source, target: l.target, c: l.c, poly: hit[i].poly, ts: hit[i].ts, cut: [s, t], box: LK.cutBox(l, hit[i], s, t)}; });
+  const f = frame({camera: {x: 5e6, y: 5e6, k}, fit: {fit, x: 0, y: 0}, box: [1e8, 1e8], lists: {roadmaps: [], stars: [], artefacts: []}, names: [], sun: null, links: picks, test});
+  return {f, links, picks};
+}
+// The distance (box px) from a box point to a link's hit curve cut at [s, t] (fine samples of the quadratic), and
+// whether the point lies beyond a butt end (its projection before point(s) or after point(t)).
+function exact(f, link, cut, x, y) {
+  const t = f.camera, fit = f.fit.fit, mx = ((x - f.fit.x) / fit - t.x) / t.k, my = ((y - f.fit.y) / fit - t.y) / t.k;
+  const N = 4000, dist = u => { const p = LK.point(link, u); return Math.hypot(p[0] - mx, p[1] - my); };
+  let best = Infinity, at = 0;
+  for (let i = 0; i <= N; i++) { const d = dist(cut[0] + (cut[1] - cut[0]) * i / N); if (d < best) { best = d; at = i; } }
+  // Refined by golden section between the neighbouring samples.
+  let lo = cut[0] + (cut[1] - cut[0]) * Math.max(0, at - 1) / N, hi = cut[0] + (cut[1] - cut[0]) * Math.min(N, at + 1) / N;
+  for (let i = 0; i < 80; i++) { const a = lo + (hi - lo) * .382, b = lo + (hi - lo) * .618; if (dist(a) < dist(b)) hi = b; else lo = a; }
+  best = Math.min(best, dist((lo + hi) / 2));
+  const end = (u, v) => { const p = LK.point(link, u), q = LK.point(link, v); return (mx - p[0]) * (q[0] - p[0]) + (my - p[1]) * (q[1] - p[1]); };
+  const beyond = end(cut[0], cut[0] + 1e-6) < 0 || end(cut[1], cut[1] - 1e-6) < 0;
+  return {px: best * t.k * fit, beyond};
+}
+
+test('link tier: within 7 px of the cut hit curve with butt ends, on 4,000 random points at three scales', () => {
+  const rnd = random(31);
+  let hits = 0, near = 0;
+  for (const [k, fit] of [[1, 1], [3.7, .6], [140, 1]]) {
+    const {f, links, picks} = linkFrame(k, fit);
+    for (let n = 0; n < 1400; n++) {
+      const i = Math.floor(rnd() * links.length), l = links[i], [s, t] = picks[i].cut, u = s - .05 + rnd() * (t - s + .1), p = LK.point(l, Math.max(0, Math.min(1, u)));
+      const ang = rnd() * 2 * Math.PI, off = rnd() * 10 / (k * fit), mx = p[0] + Math.cos(ang) * off, my = p[1] + Math.sin(ang) * off;
+      const x = f.fit.x + (mx * k + f.camera.x) * fit, y = f.fit.y + (my * k + f.camera.y) * fit;
+      // What the SVG would find: the topmost link whose cut curve is within 7 px, not beyond a butt end.
+      let want = null, unsure = false;
+      for (let j = links.length - 1; j >= 0; j--) {
+        const e = exact(f, links[j], picks[j].cut, x, y);
+        if (Math.abs(e.px - 7) < .1) { unsure = true; break; }
+        if (e.px <= 7 && !e.beyond) { want = links[j].id; break; }
+      }
+      if (unsure) { near++; continue; }
+      const got = P.at(f, x, y);
+      assert.equal(got ? got.id : null, want, `k ${k} fit ${fit} link ${l.id} at ${x},${y}`);
+      if (got) { hits++; assert.equal(got.tier, 'link'); assert.equal(got.source, links.find(q => q.id === got.id).source); }
+    }
+  }
+  assert.ok(hits > 1000, 'hits ' + hits);
+});
+
+test('link tier: under layers and names, over roadmaps; present while listed; controls change answers', () => {
+  const {f, links, picks} = linkFrame(1);
+  const l = links[0], mid = LK.point(l, .5), x = mid[0] + f.camera.x, y = mid[1] + f.camera.y;
+  assert.equal(P.at(f, x, y).id, l.id);
+  // A roadmap under the link's middle: the link wins; a layer over it wins.
+  const withRoadmap = {...f, lists: {...f.lists, roadmaps: [0]}, roadmaps: {x: [mid[0]], y: [mid[1]], r: [5], unmapped: [0], spacing: [200]}, flags: Uint8Array.of(1, 0), ids: {...f.ids, roadmaps: ['c:z']}, offsets: {roadmaps: 0, stars: 1, artefacts: 1}};
+  assert.equal(P.at(withRoadmap, x, y).tier, 'link');
+  const withStar = {...f, lists: {...f.lists, stars: [0]}, stars: {x: [mid[0]], y: [mid[1]], r: [4], nearest: [40], progress: [1]}, flags: Uint8Array.of(0, 0, 1, 0), ids: {...f.ids, stars: ['s:z']}, offsets: {roadmaps: 0, stars: 1, artefacts: 2}};
+  assert.equal(P.at(withStar, x, y).tier, 'star');
+  assert.equal(P.at({...withRoadmap, test: {order: ['roadmap', 'link']}}, x, y).tier, 'roadmap', 'control: link under roadmaps');
+  assert.ok(P.present(f, {tier: 'link', id: l.id})); assert.ok(!P.present(f, {tier: 'link', id: 'roadmap:99'}));
+  // The band: 6.9 px across hits, 7.1 not; band 6.5 (a control) misses at 6.9.
+  const d = l.dir, nx = -d[1], ny = d[0], q = LK.point(l, .5), tan = [l.c[4] - l.c[0], l.c[5] - l.c[1]], tl = Math.hypot(...tan), n2 = [-tan[1] / tl, tan[0] / tl];
+  const tq = (() => { const u = .5, a = [2 * (1 - u) * (l.c[2] - l.c[0]) + 2 * u * (l.c[4] - l.c[2]), 2 * (1 - u) * (l.c[3] - l.c[1]) + 2 * u * (l.c[5] - l.c[3])], m = Math.hypot(...a); return [-a[1] / m, a[0] / m]; })();
+  assert.equal(P.at(f, q[0] + tq[0] * 6.9 + f.camera.x, q[1] + tq[1] * 6.9 + f.camera.y).id, l.id);
+  assert.notEqual((P.at(f, q[0] + tq[0] * 7.1 + f.camera.x, q[1] + tq[1] * 7.1 + f.camera.y) || {}).id, l.id);
+  assert.notEqual((P.at({...f, test: {linkBand: 6.5}}, q[0] + tq[0] * 6.9 + f.camera.x, q[1] + tq[1] * 6.9 + f.camera.y) || {}).id, l.id);
+  // Butt ends: .3 px beyond the cut's end misses, .3 px before hits; round ends (a control) and the untrimmed curve hit beyond.
+  const [s] = picks[0].cut, a = LK.point(l, s), b = LK.point(l, s + 1e-3), u = [(a[0] - b[0]), (a[1] - b[1])], ul = Math.hypot(...u), out = [a[0] + u[0] / ul * .3 + f.camera.x, a[1] + u[1] / ul * .3 + f.camera.y];
+  assert.notEqual((P.at(f, ...out) || {}).id, l.id);
+  assert.equal(P.at(f, a[0] - u[0] / ul * .3 + f.camera.x, a[1] - u[1] / ul * .3 + f.camera.y).id, l.id);
+  assert.equal(P.at({...f, test: {roundEnds: true}}, ...out).id, l.id);
+  assert.equal(P.at({...f, test: {untrimmed: true}}, ...out).id, l.id);
+});
+
+// The SVG page's picks along, across and beyond each recorded link (record_gl_links_fixture.py).
+const LINKS_FIXTURE = join(ROOT, 'atlas/tests/fixtures/gl/links.json');
+test('fixture: the link tier equals the SVG page\'s picks at the recorded points', {skip: !existsSync(LINKS_FIXTURE) && 'no fixture (record_gl_links_fixture.py)'}, () => {
+  const fx = JSON.parse(readFileSync(LINKS_FIXTURE, 'utf8')), u = fx.universe;
+  u.byId = new Map(u.nodes.map(n => [n.id, n]));
+  const index = LK.index(u);
+  let checked = 0;
+  fx.cases.forEach(c => {
+    const links = LK.list(u, index, c.active, c.k, c.showReferences), resolved = new Set(c.resolved), cam = c.camera, fit = c.fit || {fit: 1, x: 0, y: 0};
+    const hit = LK.hitLines(links, LK.level(c.k * fit.fit));
+    const picks = links.map((l, i) => { const [s, t] = LK.cut(l, c.k, id => resolved.has(id)); return {id: l.id, source: l.source, target: l.target, c: l.c, poly: hit[i].poly, ts: hit[i].ts, cut: [s, t], box: LK.cutBox(l, hit[i], s, t)}; });
+    const f = frame({camera: {x: cam.x, y: cam.y, k: cam.k}, fit, box: [1e6, 1e6], lists: {roadmaps: [], stars: [], artefacts: []}, names: [], sun: null, links: picks});
+    c.picks.forEach(([x, y, want]) => { if (want && want[1] !== 'link') return; const got = P.at(f, x, y); assert.equal(got ? got.id : null, want ? want[0] : null, `${c.name} at ${x},${y}`); checked++; });
+  });
+  assert.ok(checked > 100, 'checked ' + checked);
 });

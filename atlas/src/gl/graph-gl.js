@@ -210,8 +210,10 @@
       const resolvedOf = id => { const i = index.get(id); return i !== undefined && !!pass.resolved && !!pass.resolved[i]; };
       if (!st.cuts || st.cuts.length !== 2 * links.length) st.cuts = new Float64Array(2 * links.length).fill(NaN);
       let cutChanged = st.cutsOf !== st.geomVersion;
+      // testLinks.frozenCut (a control): the cut at the level's scale, not the frame's.
+      const cutK = test && test.frozenCut ? lvl / fit : k;
       for (let i = 0; i < links.length; i++) {
-        const [s, t] = L.cut(links[i], k, resolvedOf);
+        const [s, t] = L.cut(links[i], cutK, resolvedOf);
         if (st.cuts[2 * i] !== s || st.cuts[2 * i + 1] !== t) { st.cuts[2 * i] = s; st.cuts[2 * i + 1] = t; cutChanged = true; }
       }
       if (cutChanged) { st.cutsOf = st.geomVersion; st.cutVersion++; st.boxes = links.map((l, i) => L.cutBox(l, st.hit[i], st.cuts[2 * i], st.cuts[2 * i + 1])); }
@@ -243,6 +245,16 @@
       }
       st.count = links.length ? st.built.count + st.bandCount : 0;
       return st.count;
+    }
+    // The links as picking reads them (pick.js, link): kept while the geometry and cut are those of the last frame.
+    linkPicks() {
+      const st = this.linkState;
+      if (!st || !st.links.length) return [];
+      if (st.picksOf !== st.cutVersion) {
+        st.picksOf = st.cutVersion;
+        st.picks = st.links.map((l, i) => ({ id: l.id, source: l.source, target: l.target, c: l.c, poly: st.hit[i].poly, ts: st.hit[i].ts, cut: [st.cuts[2 * i], st.cuts[2 * i + 1]], box: st.boxes[i] }));
+      }
+      return st.picks;
     }
     // What the links' list depends on (linkPass): the scale only while a paper link is among them.
     linkListKey(st) { return [this.universe, this.edgeIndex, this.activeId(), this.showReferences, this.testLinks || null, st && st.paper ? this.transform.k : 0]; }
@@ -462,7 +474,15 @@
 
     // ----- hover, clicks, cursor (DESIGN-V2-G2C.md 3, 7) ------------------------------------------------------
     // The graph's state as the hover rules read it.
-    hoverView() { return { hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId, diskState: this.diskState, isCoarse: this.isCoarse, pointerAtTravel: this.pointerAtTravel, dragging: !!this.dragging }; }
+    hoverView() { return { hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId, diskState: this.diskState, isCoarse: this.isCoarse, pointerAtTravel: this.pointerAtTravel, dragging: !!this.dragging, overHovered: this.overHoveredFn || (this.overHoveredFn = (x, y) => this.overHovered(x, y)) }; }
+    // graph.js, overHovered (2345-2352), copied as it is (no fit term): whether the client point is over the hovered
+    // object, at least ten pixels round its centre; the box's place is the frame's (frameRect).
+    overHovered(clientX, clientY) {
+      const node = this.hoveredId && this.universe ? this.universe.byId.get(this.hoveredId) : null;
+      if (!node || !Number.isFinite(node.x)) return false;
+      const box = this.frameRect || this.container.getBoundingClientRect(), t = this.transform;
+      return Math.hypot(clientX - (box.left + node.x * t.k + t.x), clientY - (box.top + node.y * t.k + t.y)) <= Math.max((node.r || 0) * t.k, 10) + 2;
+    }
     // What the machine returned: the hover set (and a frame), the disk peeked or closed; the cursor follows what is under.
     applyHover(w) {
       if (w && w.changed) {
@@ -478,6 +498,8 @@
       if (action.select !== undefined) { const node = this.universe.byId.get(action.select); if (node && this.options.onSelect) this.options.onSelect(node); }
       else if (action.zoomTo !== undefined) this.zoomTo(action.zoomTo);
       else if (action.toggleDisk) this.toggleDisk();
+      else if (action.toggleLink !== undefined) { this.selectedLinkId = this.selectedLinkId === action.toggleLink ? null : action.toggleLink; this.scheduleRender(); }
+      else if (action.open !== undefined) { if (action.open) window.open(action.open, '_blank', 'noopener'); }
       else if (action.clear) this.select(null, true);
     }
     // The pick at a client point, through the box's place as the last frame placed it (frameRect), read afresh only
@@ -1134,7 +1156,7 @@
         camera: { x: t.x, y: t.y, k: t.k }, fit: this.boxFit(), box: bw > 0 && bh > 0 ? [bw, bh] : [this.width, this.height], coarse: this.isCoarse,
         lists: this.visibleMarks, flags: this.state.bytes, offsets: pass.offsets, roadmaps: pass.roadmaps,
         stars: { x: pass.stars.x, y: pass.stars.y, r: pass.stars.r, nearest: pass.stars.nearest, progress: base.starProgress }, artefacts: pass.artefacts,
-        ids: base.ids, sun: scene.sun, disk: !!this.universe.disk, names: this.nameHits, test: this.testPick || null
+        ids: base.ids, sun: scene.sun, disk: !!this.universe.disk, names: this.nameHits, links: this.linkPicks(), test: this.testPick || null
       };
       this.pickVersion = (this.pickVersion || 0) + 1;
       // The first pointer move on a page took 4.6 ms (software, hovercost; 3.4 of it the pick), the others well under 1:
