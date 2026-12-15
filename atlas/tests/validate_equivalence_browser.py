@@ -752,6 +752,7 @@ def neutral_diff(a, b, tip=False, focus_head=None, notes=None, drag=False):
     boxes_a, boxes_b = la, lb
     names_out = None  # scope g2c: why the names are not compared at this step, or None
     disk_rule = False  # scope g2c, the disk open or peeking: compared without the SVG page's disk names
+    room_nodes = set()  # with disk_rule: the nodes of names shown, hidden or moved where the SVG page's disk names lie
     if SCOPE == 'g2c':
         disk = {sa.get('disk'), sb.get('disk')} - {None, 'closed'}
         if disk and not drag:
@@ -760,18 +761,26 @@ def neutral_diff(a, b, tip=False, focus_head=None, notes=None, drag=False):
             # SVG page shows, at the same box; a name the SVG page shows and GL does not is one its disk names displaced
             # (counted, said); the grid's name picks are compared outside the disk's disc.
             disk_rule = True
-            ra_, rb_ = RENDERERS or ('svg', 'svg')
-            if ra_ == 'svg': la = [x for x in la if x.get('kind') not in DISK_NAME_KINDS]
-            if rb_ == 'svg': lb = [x for x in lb if x.get('kind') not in DISK_NAME_KINDS]
-            ids_a, ids_b = {x['id'] for x in la}, {x['id'] for x in lb}
-            only_b = sorted(ids_b - ids_a)
-            if only_b:
-                out.append(f'labelBoxes with the disk {"/".join(sorted(disk))}: head names not on the base page: {clip(only_b)}')
-            displaced = sorted(ids_a - ids_b)
-            excused.append(f'disk {"/".join(sorted(disk))}: base disk names left out; {len(ids_a & ids_b)} names compared, {len(displaced)} base-only (displaced by its disk names)' + (f': {clip(displaced)}' if displaced else ''))
-            common = ids_a & ids_b
-            la, lb = [x for x in la if x['id'] in common], [x for x in lb if x['id'] in common]
-            boxes_a, boxes_b = la, lb
+            # The SVG page's disk names, and whether a name's box comes within 2 px of one: there the SVG page's
+            # placement had to make room for them (a name moved, hidden, or shown in another's place).
+            dn = [x for x in la + lb if x.get('kind') in DISK_NAME_KINDS]
+            near_disk = lambda x: any(x['x'] < d['x'] + d['w'] + 2 and d['x'] - 2 < x['x'] + x['w'] and x['y'] < d['y'] + d['h'] + 2 and d['y'] - 2 < x['y'] + x['h'] for d in dn)
+            la, lb = [x for x in la if x.get('kind') not in DISK_NAME_KINDS], [x for x in lb if x.get('kind') not in DISK_NAME_KINDS]
+            ba, bb = {x['id']: x for x in la}, {x['id']: x for x in lb}
+            moved = lambda i: not (near(ba[i]['x'], bb[i]['x'], 1.1) and near(ba[i]['w'], bb[i]['w'], 1.1) and near(ba[i]['y'], bb[i]['y'], .01) and near(ba[i]['h'], bb[i]['h'], .01))
+            only = [(i, ba.get(i) or bb[i]) for i in sorted(set(ba) ^ set(bb))] + [(i, ba[i]) for i in sorted(set(ba) & set(bb)) if moved(i)]
+            # Open: the SVG page solves its names with the disk's among them, so any name may move (measured: keys step
+            # 11 moved four names far from any disk name). Every such name is counted, not compared. Peeking: only those
+            # by a disk name (a peek shows none on today's pages).
+            room = [i for i, x in only if 'open' in disk or near_disk(x) or (i in ba and i in bb and near_disk(bb[i]))]
+            strict = [i for i, x in only if i not in room]
+            if strict:
+                out.append(f'labelBoxes with the disk {"/".join(sorted(disk))}: names shown, hidden or moved away from its names: {clip(strict)}')
+            excused.append(f'DISK NAMES RULE, disk {"/".join(sorted(disk))}: {len(dn)} base disk names left out; {len(set(ba) & set(bb)) - len([i for i in room if i in ba and i in bb])} names compared, {len(room)} shown, hidden or moved where its names lie' + (f': {clip(room)}' if room else ''))
+            keep = (set(ba) & set(bb)) - set(room) - set(strict)
+            room_nodes = {(ba.get(i) or bb[i])['nodeId'] for i in room}
+            la, lb = [x for x in la if x['id'] in keep], [x for x in lb if x['id'] in keep]
+            boxes_a, boxes_b = [ba[i] for i in ba], [bb[i] for i in bb]
             for q in (qa, qb): q['visible'] = {k: v for k, v in q['visible'].items() if k != 'labels'}
         elif disk:
             names_out = f'names not compared mid-drag with the disk {"/".join(sorted(disk))} (compared at the release)'
@@ -811,8 +820,9 @@ def neutral_diff(a, b, tip=False, focus_head=None, notes=None, drag=False):
         if edge: excused.append(f'{len(edge)} grid point(s) on a name\'s edge strip left out, first base {ra[edge[0]]} / head {rb[edge[0]]}')
         loose = [i for i in range(min(len(ra), len(rb))) if names_out and ra[i] != rb[i] and 'name' in (ra[i][2], rb[i][2]) and i not in edge]
         # The disk open or peeking: name picks within its disc (where the SVG page's disk names lie) left out, counted.
-        indisc = [i for i in range(min(len(ra), len(rb))) if disk_rule and ra[i] != rb[i] and 'name' in (ra[i][2], rb[i][2]) and i not in edge and (in_disc(ra[i], a) or in_disc(rb[i], b))]
-        if indisc: excused.append(f'{len(indisc)} grid name pick(s) within the disk\'s disc left out')
+        indisc = [i for i in range(min(len(ra), len(rb))) if disk_rule and ra[i] != rb[i] and 'name' in (ra[i][2], rb[i][2]) and i not in edge
+                  and (in_disc(ra[i], a) or in_disc(rb[i], b) or ra[i][1] in room_nodes or rb[i][1] in room_nodes)]
+        if indisc: excused.append(f'{len(indisc)} grid name pick(s) within the disk\'s disc or on names its names moved left out')
         drop = set(edge) | set(loose) | set(indisc)
         if drop:
             ra, rb = [x for i, x in enumerate(ra) if i not in drop], [x for i, x in enumerate(rb) if i not in drop]
@@ -1595,6 +1605,9 @@ def seq_touch_hits(r):
     rid = r.ev(TEST_PAPERS)
     r.do("id => TauExplorer.graph.zoomTo(id, false)", rid); r.snap(f'camera to {rid} (phone)', 400)
     camera = r.ev("() => TauExplorer.graph.captureCamera()")
+    # The app's state here, put back with the camera where a tap changed it (a declared difference, KNOWN_DIFFERENCES,
+    # leaves one page with a paper open): every step after it starts from the same state on both pages.
+    view = r.ev("() => TauExplorer.getState()")
     layer = r.ev("id => TauExplorer.getUniverse().byId.get(id).starIds[0]", rid)
     for oid in (rid, layer, 'test:paper-1'):
         for k in range(4):
@@ -1603,7 +1616,7 @@ def seq_touch_hits(r):
                 r.notes.append(f'{oid}: no boundary along ray {k}'); continue
             for label, pt in (('inside', pts[0]), ('outside', pts[1])):
                 r.page.touchscreen.tap(*pt); r.snap(f'tap {oid} ray {k}, {label} its edge', 1200)
-                r.do("c => { const g = TauExplorer.graph; g.select(null); g.restoreCamera(c); document.activeElement && document.activeElement.blur(); }", camera); r.snap('camera put back', 400)
+                r.do("([c, v]) => { const now = TauExplorer.getState(); if (JSON.stringify(now) !== JSON.stringify(v)) { const change = { ...v }; for (const k in now) if (!(k in v)) change[k] = undefined; TauExplorer.navigate(change); } const g = TauExplorer.graph; g.select(null); g.restoreCamera(c); document.activeElement && document.activeElement.blur(); }", [camera, view]); r.snap('camera put back', 400)
 
 
 def seq_pinch(r):
@@ -1826,6 +1839,11 @@ KNOWN_DIFFERENCES = {
         'SVG: the tap selects nothing (Blink\'s touch adjustment scores the roadmap group\'s DOM box, disc and select ring, '
         'over the paper\'s and re-hit-tests at the tap: background, selection cleared, camera moved); GL picks the paper '
         '(its own hit boxes; matching the DOM box made the grid taps worse, 814 vs 836 of 841). DESIGN-V2-G2C.md, implementation decisions',
+    # The same paper on its fourth ray (step 48; reached once step 44 no longer stops the sequence): the tap lies inside
+    # the roadmap group's DOM box (score 0 against the paper's .54, diag9b on rh-b), the same mechanism.
+    ('touch-hits', 'tap test:paper-1 ray 3, outside its edge'):
+        'as ray 2: SVG selects nothing (the tap lies inside ModularCurves\' group box, score 0 against the paper\'s .54, and its '
+        're-hit-test finds nothing); GL picks the paper. DESIGN-V2-G2C.md, implementation decisions',
 }
 
 # --scope g2c (DESIGN-V2-G2C.md 9.1): the sequences run, with their least step counts once the link steps are left out
@@ -1998,7 +2016,10 @@ def main():
     # failure of the run (the names would then be mostly unchecked).
     steps_all, reseeded = sum(e.get('steps', 0) for e in report), sum(e.get('reseeded', 0) for e in report)
     if RENDERERS == ('svg', 'gl') and SCOPE == 'g2c':
-        print(f'names re-placed with the GL page\'s widths (Run.measured): {reseeded} of {steps_all} steps; declared differences met: {sum(len(e.get("declared", [])) for e in report)}', flush=True)
+        disk_steps = [n for e in report for n in e.get('notes', []) if 'DISK NAMES RULE' in n]
+        moved = sum(int(m.group(1)) for n in disk_steps for m in [re.search(r'(\d+) shown, hidden or moved', n)] if m)
+        print(f'names re-placed with the GL page\'s widths (Run.measured): {reseeded} of {steps_all} steps; declared differences met: {sum(len(e.get("declared", [])) for e in report)}; '
+              f'disk names rule applied at {len(disk_steps)} steps ({moved} names shown, hidden or moved there, not compared)', flush=True)
         if steps_all and reseeded > .1 * steps_all:
             failed += 1
             print(f'FAIL the run: {reseeded} of {steps_all} steps passed only with re-placed names (over 10%)', flush=True)
