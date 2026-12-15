@@ -874,13 +874,15 @@ def clouds(browser):
     record('Sun: a click within 700 ms of a pinch does nothing, as in SVG', a['after a pinch'] == b['after a pinch'] and a['after a pinch'] in ('closed', 'peek'), more)
     record('Sun: nothing picked where a page control lies over it, as in SVG', a['under the zoom button, and beside it'][0] is None and b['under the zoom button, and beside it'][0] is None
            and (a['under the zoom button, and beside it'][1] or {}).get('tier') == (b['under the zoom button, and beside it'][1] or {}).get('tier') == 'core', more)
-    # A finger's move over the sun does not peek (GL; the SVG's mouseenter does not follow a touch drag).
+    # A finger's move over the sun does not peek (the SVG's mouseenter does not follow a touch drag); a pen's does, by
+    # the compatibility mousemove the browser sends after its pointermove (G2c: the hover follows mouse events, as the
+    # SVG's mouseenter does; a script's pointermove brings no mousemove, so the pen's is dispatched as a browser would).
     place = gl.evaluate("() => TauExplorer.graph.screenOf(TauExplorer.getUniverse().core.id)")
-    touched = gl.evaluate("""p => { const g = TauExplorer.graph, b = g.chartBox();
-      g.canvas.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'touch', clientX: b.left + p.x, clientY: b.top + p.y, bubbles: true }));
+    touched = gl.evaluate("""p => { const g = TauExplorer.graph, b = g.chartBox(), at = { clientX: b.left + p.x, clientY: b.top + p.y, bubbles: true };
+      g.canvas.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'touch', ...at }));
       const touch = g.diskState;
-      g.canvas.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'pen', clientX: b.left + p.x, clientY: b.top + p.y, bubbles: true }));
-      const pen = g.diskState; g.canvas.dispatchEvent(new PointerEvent('pointerleave', { bubbles: false })); g.container.dispatchEvent(new PointerEvent('pointerleave'));
+      g.canvas.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'pen', ...at })); g.canvas.dispatchEvent(new MouseEvent('mousemove', at));
+      const pen = g.diskState; g.container.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }));
       return { touch, pen, after: g.diskState }; }""", place)
     numbers['sun under a touch and a pen'] = touched
     record('Sun: a touch does not peek, a pen does (as a mouse)', touched['touch'] == 'closed' and touched['pen'] == 'peek', touched)
