@@ -1515,7 +1515,10 @@ def seq_pinch(r):
     need(picks, 'no roadmap whose mark takes the pointer')
     o = picks[0]
 
-    def pinch(x, y):
+    # The tap within the window is made by each page's own thread right after its pinch, at its own screenOf the
+    # roadmap: the pages' pinches end apart by however long the browsers take (over 0.6 s under load), so a tap made
+    # for both after both pinches could fall outside one page's 700 ms.
+    def pinch(x, y, tap=None):
         def go(side):
             cdp = side.page.context.new_cdp_session(side.page)
             touch = lambda kind, d: cdp.send('Input.dispatchTouchEvent', {'type': kind, 'touchPoints': [] if kind == 'touchEnd' else [{'x': x - d, 'y': y, 'id': 1}, {'x': x + d, 'y': y, 'id': 2}]})
@@ -1524,10 +1527,15 @@ def seq_pinch(r):
                 touch('touchMove', d)
             touch('touchEnd', 0)
             cdp.detach()
-        r.both(go)
-    pinch(o['x'], o['y'])
-    p = r.ev(POINT, o['id']) or o
-    r.page.touchscreen.tap(p['x'], p['y']); r.snap('a tap on the roadmap within 700 ms of the pinch: nothing', 200)
+            if tap:
+                pt = side.page.evaluate("id => { const g = TauExplorer.graph, s = g.screenOf(id), b = g.chartBox(); return s ? [b.left + s.x, b.top + s.y] : null; }", tap)
+                if pt: side.page.touchscreen.tap(*pt)
+                return pt
+        return r.both(go)
+    at = pinch(o['x'], o['y'], tap=o['id'])
+    need(at[0] and at[1], 'the roadmap is not drawn after the pinch')
+    r.mouse = list(at[0])
+    r.snap('a tap on the roadmap within 700 ms of the pinch: nothing', 200)
     r.page.wait_for_timeout(800)
     p = r.ev(POINT, o['id']) or o
     r.page.touchscreen.tap(p['x'], p['y']); r.snap('the tap after 800 ms: selected', 1800)
