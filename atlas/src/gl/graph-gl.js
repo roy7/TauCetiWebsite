@@ -224,10 +224,10 @@
       this.onMouseMove = event => {
         if (this.destroyed) return;
         const m = this.hover;
-        m.lastMouse = [event.clientX, event.clientY];
+        m.lastMouse = [event.clientX, event.clientY]; m.hitAt = this.exactOf(event);
         if (event.target === canvas) {
           const started = performance.now();
-          this.applyHover(TauGLHover.move(m, this.hoverView(), this.pickClient(event.clientX, event.clientY), event.clientX, event.clientY, this.presentNow));
+          this.applyHover(TauGLHover.move(m, this.hoverView(), this.pickClient(m.hitAt[0], m.hitAt[1]), event.clientX, event.clientY, this.presentNow));
           this.moveMs = performance.now() - started;
           this.tooltipUpdate(true, event.clientX, event.clientY);
         } else if (m.under) { this.applyHover(TauGLHover.out(m, this.hoverView(), false)); this.tooltip.out(); }
@@ -239,7 +239,7 @@
         if (this.destroyed || event.button) return;
         clearTimeout(this.pressTimer);
         this.tooltip.press();
-        const pick = this.pickClient(event.clientX, event.clientY);
+        const pick = this.pickClient(...this.exactOf(event));
         TauGLHover.press(this.hover, pick);
         // A press focuses what it lands on if that has a stop (1.4.6, 5.4); elsewhere the browser's default focuses the body.
         const id = TauGLHover.pressFocus(pick);
@@ -253,7 +253,7 @@
       // comes to the canvas). A release that no click uses is cleared at the next task.
       this.onMouseUp = event => {
         if (this.destroyed || event.button) return;
-        TauGLHover.release(this.hover, event.target === canvas ? this.pickClient(event.clientX, event.clientY) : null, event.target === canvas);
+        TauGLHover.release(this.hover, event.target === canvas ? this.pickClient(...this.exactOf(event)) : null, event.target === canvas);
         clearTimeout(this.pressTimer);
         this.pressTimer = setTimeout(() => TauGLHover.cancel(this.hover), 0);
       };
@@ -262,7 +262,7 @@
       this.onClick = event => {
         if (this.destroyed || event.target !== canvas) return;
         clearTimeout(this.pressTimer);
-        this.clicked(TauGLHover.click(this.hover, this.pickClient(event.clientX, event.clientY), Date.now() < this.suppressClicksUntil));
+        this.clicked(TauGLHover.click(this.hover, this.pickClient(...this.exactOf(event)), Date.now() < this.suppressClicksUntil));
       };
       this.onCancel = () => { clearTimeout(this.pressTimer); TauGLHover.cancel(this.hover); this.tooltip.hide(); };
       this.onTooltipHide = () => this.tooltip.hide();
@@ -295,6 +295,11 @@
       box.addEventListener('touchend', this.onTouchEnd, { passive: true, capture: true });
       box.addEventListener('touchcancel', this.onTouchEnd, { passive: true, capture: true });
       box.addEventListener('pointermove', this.onPointerMove, { passive: true });
+      // Chrome hit-tests a mouse event at the pointer's place in fractions of a pixel, and reports it in whole pixels
+      // (clientX); the pointer event just before it carries the fraction. Picks are made there (exactOf).
+      this.pointerHit = null;
+      this.onPointerHit = event => { this.pointerHit = [event.clientX, event.clientY]; };
+      for (const type of ['pointermove', 'pointerdown', 'pointerup']) box.addEventListener(type, this.onPointerHit, { passive: true, capture: true });
       box.addEventListener('mouseleave', this.onMouseLeave);
       box.addEventListener('wheel', this.onTooltipHide, { passive: true });
       box.addEventListener('pointercancel', this.onCancel);
@@ -321,6 +326,7 @@
         box.removeEventListener('mouseleave', this.onMouseLeave); box.removeEventListener('pointercancel', this.onCancel); box.removeEventListener('wheel', this.onTooltipHide);
         box.removeEventListener('touchstart', this.onTouchStart, { capture: true }); box.removeEventListener('touchend', this.onTouchEnd, { capture: true });
         box.removeEventListener('touchcancel', this.onTouchEnd, { capture: true }); box.removeEventListener('pointermove', this.onPointerMove);
+        for (const type of ['pointermove', 'pointerdown', 'pointerup']) box.removeEventListener(type, this.onPointerHit, { capture: true });
         window.removeEventListener('beforeprint', this.onBeforePrint); window.removeEventListener('afterprint', this.onAfterPrint);
         if (document.fonts && document.fonts.removeEventListener) document.fonts.removeEventListener('loadingdone', this.onFonts);
         listen(this.forcedColours, this.forcedChanged, false); if (this.unwatchRatio) this.unwatchRatio();
@@ -358,6 +364,12 @@
     }
     // The pick at a client point, through the box's place as the last frame placed it (frameRect), read afresh only
     // before the first frame.
+    // Where Chrome hit-tested a mouse event: the fractional place of the pointer event before it, when that is the same
+    // whole pixel (a mouse event's clientX is the pointer's, cut to whole pixels), else the event's own.
+    exactOf(event) {
+      const p = this.pointerHit;
+      return p && Math.abs(p[0] - event.clientX) < 1 && Math.abs(p[1] - event.clientY) < 1 ? p : [event.clientX, event.clientY];
+    }
     pickClient(clientX, clientY) {
       const rect = this.frameRect || this.container.getBoundingClientRect();
       return this.pickAt(clientX - rect.left, clientY - rect.top);
@@ -366,7 +378,7 @@
     // the names placed again, a scroll that moved the box), and Chrome's hover update would see it (1.4.2). The geometry
     // first; the page's layout (the cover test) only where the answer differs from what is under.
     hoverFrame() {
-      const m = this.hover, at = m && m.lastMouse, rect = this.frameRect, input = this.pickInput;
+      const m = this.hover, at = m && m.lastMouse && (m.hitAt || m.lastMouse), rect = this.frameRect, input = this.pickInput;
       if (!at || !rect || !input) return;
       const x = at[0] - rect.left, y = at[1] - rect.top, [bw, bh] = this.box && this.box[0] > 0 ? this.box : [this.width, this.height];
       if (!(x >= 0 && y >= 0 && x < bw && y < bh)) return;
