@@ -915,8 +915,11 @@
       if (bw > 0 && bh > 0 && stars.length) {
         const reach = LS.LIVE_HALO * grow * 2.3 * fit.fit + 2, f = fit.fit, ax = fit.x + t.x * f, ay = fit.y + t.y * f, kf = k * f;
         p.reserve(stars.length);
+        // Each star's clock, looked up once per placement (the clocks' objects are kept; restoreState sets their times).
+        if (this.liveClockArrOf !== stars || this.liveClockMapOf !== this.liveClocks) { this.liveClockArrOf = stars; this.liveClockMapOf = this.liveClocks; this.liveClockArr = stars.map(s => this.liveClocks.get(s.key)); }
+        const clocks = this.liveClockArr;
         for (let i = 0; i < stars.length; i++) {
-          const s = stars[i], clock = this.liveClocks.get(s.key);
+          const s = stars[i], clock = clocks[i];
           if (!clock) continue;
           const x = ax + s.x * kf, y = ay + s.y * kf;
           if (x + reach < 0 || y + reach < 0 || x - reach > bw || y - reach > bh) continue;

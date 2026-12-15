@@ -20,6 +20,12 @@
     if (Math.abs(easeX(t) - x) > 1e-6) { let lo = 0, hi = 1; for (let i = 0; i < 40; i++) { t = (lo + hi) / 2; if (easeX(t) < x) lo = t; else hi = t; } }
     return easeY(t);
   };
+  // easeInOut sampled at 4096 steps, read with linear interpolation (look's twinkle, 15 times a second for every star
+  // in view): within 2e-7 of the exact solve (Node-tested), far under a level of 8-bit colour; easeInOut and twinkle
+  // themselves stay exact (graph.js's own).
+  const EASE_STEPS = 4096, EASE = (() => { const t = new Float64Array(EASE_STEPS + 1); for (let i = 0; i <= EASE_STEPS; i++) t[i] = easeInOut(i / EASE_STEPS); return t; })();
+  const easeFast = x => { const f = Math.min(1, Math.max(0, x)) * EASE_STEPS, i = Math.min(EASE_STEPS - 1, f | 0), u = f - i; return EASE[i] + (EASE[i + 1] - EASE[i]) * u; };
+  const twinkleFast = (p, look) => { let i = 0; while (i < TWINKLE.length - 2 && p >= TWINKLE[i + 1][0]) i++; const a = TWINKLE[i], b = TWINKLE[i + 1], e = easeFast((p - a[0]) / (b[0] - a[0])); look.opacity = a[1] + (b[1] - a[1]) * e; look.scale = a[2] + (b[2] - a[2]) * e; };
   const twinkle = (p, look) => { let i = 0; while (i < TWINKLE.length - 2 && p >= TWINKLE[i + 1][0]) i++; const a = TWINKLE[i], b = TWINKLE[i + 1], e = easeInOut((p - a[0]) / (b[0] - a[0])); look.opacity = a[1] + (b[1] - a[1]) * e; look.scale = a[2] + (b[2] - a[2]) * e; };
   // A CSS cubic-bezier(x1, y1, x2, y2) timing function: y at progress x (Newton from t = x, bisection if it stalls).
   function bezier(x1, y1, x2, y2) {
@@ -56,7 +62,7 @@
     // As a CSS animation of that period, delayed by the phase (an open one's: a closed one's is cleared), from when it appeared.
     const period = star.period * 1000, local = now - clock.born - (star.itemState === 'open' && !t.noPhase ? star.phase * 1000 : 0), p = ((local % period) + period) % period / period;
     if (t.linear) { let i = 0; while (i < TWINKLE.length - 2 && p >= TWINKLE[i + 1][0]) i++; const a = TWINKLE[i], b = TWINKLE[i + 1], e = (p - a[0]) / (b[0] - a[0]); o.opacity = a[1] + (b[1] - a[1]) * e; o.scale = a[2] + (b[2] - a[2]) * e; }
-    else twinkle(p, o);
+    else twinkleFast(p, o);
     if (state === 'new') { o.group = easeOut(Math.min(1, age / APPEAR_MS)); o.change = age < APPEAR_MS ? 2 : 1; }
     else if (state === 'closed') { o.group = 1 - easeIn(Math.min(1, age / FADE_MS)); o.change = age < FADE_MS ? 2 : 0; }
     else o.change = 1;
@@ -88,5 +94,5 @@
   // A star's size at the camera's scale (graph.js, liveGrow).
   const grow = k => Math.max(1, Math.min(3, Math.sqrt(k / .5)));
 
-  window.TauGLLiveStars = { place, look, wake, grow, twinkle, easeInOut, bezier, easeOut, easeIn, liveState, TWINKLE, NOVA, LIVE_STAR, LIVE_HALO, LIVE_CORE, LIVE_CORE_FILL, LIVE_STILL, LIVE_FPS };
+  window.TauGLLiveStars = { place, look, wake, grow, twinkle, twinkleFast, easeInOut, easeFast, bezier, easeOut, easeIn, liveState, TWINKLE, NOVA, LIVE_STAR, LIVE_HALO, LIVE_CORE, LIVE_CORE_FILL, LIVE_STILL, LIVE_FPS };
 })();

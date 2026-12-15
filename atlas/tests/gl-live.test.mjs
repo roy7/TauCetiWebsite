@@ -52,7 +52,7 @@ test('look: every row of the table (8.1), change included', () => {
   const o = {};
   // open: a twinkle with its phase, from when it appeared; change 1.
   LS.look(star('open'), clock('open', 1000, 1000), 4000, false, o);
-  const t = {}; LS.twinkle((((4000 - 1000 + 2500) % 6000) + 6000) % 6000 / 6000, t);
+  const t = {}; LS.twinkleFast((((4000 - 1000 + 2500) % 6000) + 6000) % 6000 / 6000, t);  // the table read (within 2e-7 of twinkle: below)
   assert.deepEqual(plain(o), {opacity: t.opacity, scale: t.scale, group: 1, change: 1});
   // new: the twinkle with its phase, the group appearing (ease-out over 3 s); 2 while it appears, then 1.
   LS.look(star('open', {fresh: true}), clock('new', 1000), 2500, false, o);
@@ -66,7 +66,7 @@ test('look: every row of the table (8.1), change included', () => {
   LS.look(star('merged'), clock('merged', 0), 9000, false, o); assert.deepEqual([o.opacity, o.scale, o.change], [0, 1.5, 0]);
   // closed: a twinkle with no phase, the group fading (ease-in over 4 s); 2 while it fades, then 0 (SVG's 15 fps go on).
   LS.look(star('closed'), clock('closed', 1000, 0), 3000, false, o);
-  const c = {}; LS.twinkle((3000 % 6000) / 6000, c);
+  const c = {}; LS.twinkleFast((3000 % 6000) / 6000, c);
   assert.deepEqual(plain(o), {opacity: c.opacity, scale: c.scale, group: 1 - LS.easeIn(.5), change: 2});
   LS.look(star('closed'), clock('closed', 1000, 0), 5100, false, o); assert.deepEqual([o.group, o.change], [0, 0]);
   // still (reduced motion): .85, 1, 1, 0 whatever the state.
@@ -154,4 +154,17 @@ test('fixture: look equals the SVG page\'s sampled looks (CSS at its own start a
     }));
     assert.ok(worst <= .01, `${run.name}: worst ${worst} at ${JSON.stringify(at)}`);
   }
+});
+
+// The twinkle look reads easeInOut from a table (live-stars.js, easeFast; performance, DESIGN-V2-G3.md 11): within 2e-7
+// of graph.js's exact solve on 100,000 inputs, and twinkleFast within that of twinkle.
+test('easeFast and twinkleFast: within 2e-7 of graph.js\'s easeInOut and twinkle', () => {
+  let worst = 0;
+  for (let i = 0; i <= 100000; i++) {
+    const x = i / 100000 + (i % 7) * 1e-7;
+    worst = Math.max(worst, Math.abs(LS.easeFast(Math.min(1, x)) - LS.easeInOut(Math.min(1, x))));
+    const a = {}, b = {}; LS.twinkleFast(Math.min(.999999, x), a); LS.twinkle(Math.min(.999999, x), b);
+    worst = Math.max(worst, Math.abs(a.opacity - b.opacity), Math.abs(a.scale - b.scale));
+  }
+  assert.ok(worst <= 2e-7, 'worst ' + worst);
 });
