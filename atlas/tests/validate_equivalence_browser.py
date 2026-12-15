@@ -877,6 +877,18 @@ def neutral_diff(a, b, tip=False, focus_head=None, notes=None, drag=False):
         drop = set(edge) | set(loose) | set(indisc)
         if drop:
             ra, rb = [x for i, x in enumerate(ra) if i not in drop], [x for i, x in enumerate(rb) if i not in drop]
+    # Grid points on the link card's edge strip (its box within 1.1 px in x and w on the two pages, as the names': text
+    # measurement), where one page has the card and the other what lies under it: left out (noted).
+    cards = [c for c in ((a.get('g3') or {}).get('card'), (b.get('g3') or {}).get('card')) if c]
+    if cards:
+        def card_edge(i):
+            x, y = (int(v) for v in ra[i][0].split(','))
+            x, y = x - a['box'][0], y - a['box'][1]
+            return any(c['y'] - .6 <= y <= c['y'] + c['h'] + .6 and (abs(x - c['x']) <= 1.7 or abs(x - (c['x'] + c['w'])) <= 1.7) for c in cards)
+        strip = [i for i in range(min(len(ra), len(rb))) if ra[i] != rb[i] and 'card' in (ra[i][2], rb[i][2]) and card_edge(i)]
+        if strip:
+            excused.append(f'{len(strip)} grid point(s) on the link card\'s edge strip left out, first base {ra[strip[0]]} / head {rb[strip[0]]}')
+            ra, rb = [x for i, x in enumerate(ra) if i not in strip], [x for i, x in enumerate(rb) if i not in strip]
     # A merged star's hit grows with its nova's scale on the SVG page only (inventory 7.10, declared): grid points within
     # the scaled radius and outside the nominal one are left out (counted in NOVA_SKIPPED).
     nova = ((a.get('g3') or {}).get('nova') or []) + ((b.get('g3') or {}).get('nova') or [])
@@ -2425,6 +2437,8 @@ def main():
             args.report.write_text(json.dumps({'status': status(error, failed, structural), 'error': error, 'past_structure': args.past_structure, 'sequences': report}, indent=1))
     said = (f'{failed} where behaviour differs, {structural} where only the structure differs' if args.past_structure else f'{failed} with differences')
     print(f'{len(report)} sequences, {sum(e.get("steps", 0) for e in report)} steps, {said}{", stopped by an error" if error else ""} ({time.time() - t0:.0f} s)')
+    if SCOPE == 'g3' and NOVA_SKIPPED[0]:
+        print(f'grid points in a merged star\'s nova ring left out (declared, inventory 7.10): {NOVA_SKIPPED[0]}')
     return status(error, failed, structural)
 
 
