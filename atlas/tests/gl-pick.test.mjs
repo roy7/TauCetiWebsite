@@ -117,6 +117,35 @@ test('touch adjustment (Blink\'s): a tap that picks nothing goes to the best-sco
   assert.equal(P.adjust(two({test: {touchNearest: true}}), 500, 500).hit.id, 'c:b', 'a control: the distance alone picks the nearer box');
 });
 
+test('edges and order, exactly: the box\'s width, each disc tier at its radius, names over papers, the last name wins', () => {
+  // The box's right edge is outside it.
+  const edge = frame({artefacts: {x: [400, 1000], y: [470, 500]}});
+  assert.equal(P.at(edge, 999.9, 500).id, 'a:2'); assert.equal(P.at(edge, 1000, 500), null, 'x == width');
+  assert.equal(P.at(edge, 500, 1000), null, 'y == height');
+  // A paper: exactly 10.5 px from it is in (<=).
+  assert.equal(P.at(frame(), 405 + 10.5, 470).id, 'a:2');
+  // A layer whose drawn rim reaches past its hit circle: r .5, nearest .1, no progress (rim 1.3 px): hitR .6 + .5 = 1.1,
+  // the rim .5 + .65 = 1.15; with progress (rim 1 px) 1.1 wins.
+  const rim = progress => frame({lists: {roadmaps: [], stars: [0], artefacts: []}, stars: {x: [600, 0], y: [100, 0], r: [.5, 1], nearest: [.1, 1], progress: [progress, 0]}, disk: false, names: []});
+  assert.equal(P.at(rim(0), 600 + 1.12, 100).id, 's:1', 'no progress: the 1.3 px rim');
+  assert.equal(P.at(rim(1), 600 + 1.12, 100), null, 'with progress: the 1 px rim');
+  assert.equal(P.at(rim(1), 600 + 1.08, 100).id, 's:1');
+  // The layer at its hit radius exactly (10 + .5).
+  assert.equal(P.at(frame(), 380 - 10.5, 400).id, 's:1');
+  // The sun: 2.1 r + .5, exactly (r 10: 21.5).
+  const sun = frame({sun: {id: 'core', x: 800, y: 800, r: 10}});
+  assert.equal(P.at(sun, 800, 821.5).id, 'core'); assert.equal(P.at(sun, 800, 821.6), null);
+  // An unmapped roadmap's dashed beacon: max(2.4, min(r, 3)) + 1/2 at k 1 (not 1.1/2): r 3, spacing 1 (hit 1.8 + .5).
+  const beacon = frame({lists: {roadmaps: [0], stars: [], artefacts: []}, roadmaps: {x: [300, 0], y: [300, 0], r: [3, 1], unmapped: [1, 0], spacing: [1, 1]}, disk: false, names: []});
+  assert.equal(P.at(beacon, 303.48, 300).id, 'c:a'); assert.equal(P.at(beacon, 303.52, 300), null);
+  // A name over a paper; the right edge of a name's band is in (<=); of two names over each other the last wins.
+  const names = [{x: 395, y: 460, w: 20, h: 14, fit: 1, id: 'g:1', kind: 'galaxy', takesPointer: true}, {x: 405, y: 462, w: 20, h: 14, fit: 1, id: 'g:2', kind: 'galaxy', takesPointer: true}];
+  assert.equal(P.at(frame({names}), 400, 470).id, 'g:1', 'the name over the paper');
+  assert.equal(P.at(frame({names}), 410, 470).id, 'g:2', 'the last name wins');
+  assert.equal(P.at(frame({names: names.slice(0, 1)}), 415.5, 466).id, 'g:1', 'x at the band\'s edge');
+  assert.equal(P.at(frame({names: names.slice(0, 1), artefacts: {x: [0, 0], y: [0, 0]}}), 415.6, 466), null);
+});
+
 test('present: the removal rule reads the frame', () => {
   const f = frame(), hit = P.at(f, 100, 100);
   assert.ok(P.present(f, hit));
@@ -194,5 +223,54 @@ test('fixture controls: radius 1.05, firstWins, order each change some recorded 
       for (const [x, y, want] of c.points) { const hit = P.at(input, x, y); if (JSON.stringify(hit ? [hit.id, hit.tier] : null) !== JSON.stringify(want)) changed++; }
     }
     assert.ok(changed > 0, `${control}: no recorded point changed`);
+  }
+});
+
+// ----- the touch fixture: the SVG phone page's taps (record_gl_touch_fixture.py) ------------------------------------
+// Each tap as graph-gl.js's eventPick takes it: the pick at the tap; where that is nothing, Blink's adjustment (adjust)
+// and the pick where the tap's events land, nothing where the page's controls lie there. Taps on the page's controls
+// are not the map's (left out). Against the object the SVG page's click landed on.
+const TOUCH_FIXTURE = join(ROOT, 'atlas/tests/fixtures/gl/touch.json');
+const touch = existsSync(TOUCH_FIXTURE) ? JSON.parse(readFileSync(TOUCH_FIXTURE, 'utf8')) : null;
+// The taps where GL and the SVG page differ (declared, DESIGN-V2-G2C.md, implementation decisions): knife-edge choices
+// between near boxes in the overview's dense middle (1 px snap offsets), a tap Blink moved off one mark onto another, a
+// tap it moved onto a field's name (names are not targets here); at the roadmap, taps inside a resolved roadmap's
+// drawn disc that Blink scores by the group's DOM box (disc and select ring) and re-hit-tests at the tap (nothing),
+// and one by the paper (touch-hits step 44).
+const TOUCH_KNOWN = {
+  overview: ['281,393', '177,457', '105,497', '265,521', '257,529', '121,545', '241,545', '249,545', '153,553', '161,553', '169,553', '193,553', '233,553', '249,553', '153,561', '161,561', '169,561', '177,561', '265,561'],
+  roadmap: ['217,352', '109,580', '205,604', '205,616', '205,628']
+};
+function touchReplay(c, test) {
+  const input = {...inputOf(c), ...(test ? {test} : {})}, rows = new Map(c.cover);
+  const covered = (x, y) => (rows.get(Math.floor(y)) || []).some(([a, b]) => x >= a && x < b);
+  const name = h => h ? (h.tier === 'name' ? 'name:' + h.id : h.tier === 'core' ? 'core' : h.id) : null;
+  const differ = [];
+  let compared = 0;
+  for (const [cx, cy, got] of c.taps) {
+    const x = cx - c.left, y = cy - c.top;
+    if (covered(x, y)) continue;
+    compared++;
+    let hit = P.at(input, x, y);
+    if (!hit) { const a = P.adjust(input, x, y); hit = a && !covered(a.x, a.y) ? P.at(input, a.x, a.y) : null; }
+    if (name(hit) !== (got === 'NOCLICK' ? null : got)) differ.push(cx + ',' + cy);
+  }
+  return {compared, differ};
+}
+
+test('touch fixture: the SVG phone page\'s taps, as GL adjusts them, land where Blink\'s did but for the declared ones', {skip: !touch && 'no fixture (record_gl_touch_fixture.py)'}, () => {
+  const counts = {};
+  for (const c of touch.cameras) {
+    const {compared, differ} = touchReplay(c);
+    counts[c.name] = [compared - differ.length, compared];
+    assert.deepEqual(differ, TOUCH_KNOWN[c.name], `${c.name}: the taps that differ`);
+  }
+  assert.deepEqual(counts, {overview: [494, 513], roadmap: [740, 745]});
+});
+
+test('touch fixture controls: an 18 or 22 px square, the distance alone, each change some tap', {skip: !touch && 'no fixture'}, () => {
+  for (const test of [{touchSize: 18}, {touchSize: 22}, {touchNearest: true}]) {
+    const changed = touch.cameras.reduce((n, c) => n + touchReplay(c, test).differ.filter(t => !TOUCH_KNOWN[c.name].includes(t)).length, 0);
+    assert.ok(changed > 0, JSON.stringify(test));
   }
 });
