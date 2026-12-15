@@ -76,17 +76,21 @@ test('boxOf: a square of side 2r, at least 1 px; off the chart when not drawn', 
   assert.deepEqual(plain(S.boxOf(null)), [-2, -2, 1, 1]);
 });
 
-test('a stop\'s box is written again only when an edge moved 1 px or more', () => {
-  // A stand-in DOM, just enough for create and refresh.
-  const el = () => ({style: {}, attrs: {}, children: [], parentNode: null,
+// A stand-in DOM, just enough for create and refresh: elements keep their listeners (on), attributes and children.
+const el = () => ({on: {}, addEventListener(type, fn) { this.on[type] = fn; },style: {}, attrs: {}, children: [], parentNode: null,
     setAttribute(k, v) { this.attrs[k] = String(v); }, getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }, hasAttribute(k) { return k in this.attrs; }, removeAttribute(k) { delete this.attrs[k]; },
-    addEventListener() {}, appendChild(c) { return this.insertBefore(c, null); },
+    appendChild(c) { return this.insertBefore(c, null); },
     insertBefore(c, ref) { if (c.parentNode) c.parentNode.children = c.parentNode.children.filter(x => x !== c); const i = ref ? this.children.indexOf(ref) : -1; if (i < 0) this.children.push(c); else this.children.splice(i, 0, c); c.parentNode = this; return c; },
     remove() { if (this.parentNode) { this.parentNode.children = this.parentNode.children.filter(x => x !== this); this.parentNode = null; } },
     get firstElementChild() { return this.children[0] || null; }, get nextElementSibling() { const p = this.parentNode; return p ? p.children[p.children.indexOf(this) + 1] || null : null; }});
+function standIn() {
   const ctx = vm.createContext({document: {createElement: el, activeElement: null}}); ctx.window = ctx;
   vm.runInContext(readFileSync(join(ROOT, 'atlas/src/gl/stops.js'), 'utf8'), ctx);
-  const layer = ctx.TauGLStops.create(el(), {});
+  return ctx.TauGLStops;
+}
+
+test('a stop\'s box is written again only when an edge moved 1 px or more', () => {
+  const layer = standIn().create(el(), {});
   const entry = (x, y = 50, r = 4) => ({id: 'r1', kind: 'constellation', label: 'R', title: 'R', expanded: null, box: {x, y, r}});
   layer.refresh([entry(50)]);
   const node = layer.elements.get('r1'), box = () => [node.style.left, node.style.top, node.style.width, node.style.height].join(' ');
@@ -103,4 +107,20 @@ test('a stop\'s box is written again only when an edge moved 1 px or more', () =
     expect(entry(x, y, r), true, `the ${edge} edge alone 1 px: written`);
     expect(entry(x + dx * .8, y + dy * .8, r + .4), false, `the ${edge} edge alone .8 px: not written`);
   }
+});
+
+test('the layer: gone stops removed from the DOM, aria-expanded dropped when not given, blur and focus with the stop\'s id, destroy removes it', () => {
+  const container = el(), seen = [];
+  const layer = standIn().create(container, {focus: id => seen.push(['focus', id]), blur: id => seen.push(['blur', id]), key: () => {}});
+  const entry = (id, expanded = null) => ({id, kind: 'constellation', label: id, title: id, expanded, box: {x: 10, y: 10, r: 4}});
+  layer.refresh([entry('r1', 'false'), entry('r2')]);
+  const r1 = layer.elements.get('r1');
+  assert.equal(r1.getAttribute('aria-expanded'), 'false');
+  layer.refresh([entry('r1')]);
+  assert.equal(r1.hasAttribute('aria-expanded'), false, 'dropped');
+  assert.deepEqual(layer.layer.children.map(c => c.__stop.id), ['r1'], 'r2 removed from the layer');
+  r1.on.focus(); r1.on.blur();
+  assert.deepEqual(seen, [['focus', 'r1'], ['blur', 'r1']]);
+  layer.destroy();
+  assert.equal(container.children.length, 0, 'the layer is gone');
 });
