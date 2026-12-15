@@ -1012,6 +1012,18 @@
         ids: base.ids, sun: scene.sun, disk: !!this.universe.disk, names: this.nameHits, test: this.testPick || null
       };
       this.pickVersion = (this.pickVersion || 0) + 1;
+      // The first pointer move on a page took 4.6 ms (software, hovercost; 3.4 of it the pick), the others well under 1:
+      // picking's and the hover rules' code run for the first time. One pick and one move of a scratch hover machine at
+      // rest after the first frame take that out of the first pointer move.
+      if (!this.pickWarm && window.requestIdleCallback) {
+        this.pickWarm = true;
+        window.requestIdleCallback(() => {
+          const input = this.pickInput;
+          if (!input || this.destroyed) return;
+          const x = input.box[0] / 2, y = input.box[1] / 2, hit = TauGLPick.at(input, x, y);
+          TauGLHover.cursorOf(TauGLHover.move(TauGLHover.create(), this.hoverView(), hit, -1, -1, pick => TauGLPick.present(input, pick)) && null);
+        });
+      }
     }
     // What takes the pointer at a point of the box (CSS px, its corner at 0, 0), from the last drawn frame (pick.js), as
     // graph.js's pick finds it: { id, kind, tier, index }, or null. As graph.js's, nothing is found where something
