@@ -122,6 +122,11 @@ test('edges and order, exactly: the box\'s width, each disc tier at its radius, 
   const edge = frame({artefacts: {x: [400, 1000], y: [470, 500]}});
   assert.equal(P.at(edge, 999.9, 500).id, 'a:2'); assert.equal(P.at(edge, 1000, 500), null, 'x == width');
   assert.equal(P.at(edge, 500, 1000), null, 'y == height');
+  const top = frame({artefacts: {x: [400, 500], y: [470, 0]}});
+  assert.equal(P.at(top, 500, 0).id, 'a:2'); assert.equal(P.at(top, 500, -.1), null, 'y < 0');
+  // A name's band is half a unit of the box's fit: 1 px at fit 2.
+  const wide = frame({names: [{x: 600, y: 100, w: 40, h: 14, fit: 2, id: 'g:9', kind: 'galaxy', takesPointer: true}]});
+  assert.equal(P.at(wide, 640.9, 107).id, 'g:9'); assert.equal(P.at(wide, 641.1, 107), null);
   // A paper: exactly 10.5 px from it is in (<=).
   assert.equal(P.at(frame(), 405 + 10.5, 470).id, 'a:2');
   // A layer whose drawn rim reaches past its hit circle: r .5, nearest .1, no progress (rim 1.3 px): hitR .6 + .5 = 1.1,
@@ -146,6 +151,36 @@ test('edges and order, exactly: the box\'s width, each disc tier at its radius, 
   assert.equal(P.at(frame({names: names.slice(0, 1), artefacts: {x: [0, 0], y: [0, 0]}}), 415.6, 466), null);
 });
 
+test('touch adjustment: ties go to the object drawn last (papers, then layers, then roadmaps, each from its list\'s end); the sun only with a disk; the coarse layer size; the box\'s fit', () => {
+  const none = {lists: {roadmaps: [], stars: [], artefacts: []}, disk: false, names: []};
+  // Two papers at one place: the one drawn last.
+  const papers = frame({...none, lists: {roadmaps: [], stars: [], artefacts: [0, 1]}, artefacts: {x: [600, 600], y: [600, 600]}});
+  assert.equal(P.adjust(papers, 600, 615).hit.id, 'a:2');
+  // Two layers at one place, two roadmaps at one place: likewise.
+  const layers = frame({...none, lists: {roadmaps: [], stars: [0, 1], artefacts: []}, stars: {x: [600, 600], y: [600, 600], r: [4, 4], nearest: [40, 40], progress: [1, 1]}});
+  assert.equal(P.adjust(layers, 600, 615).hit.id, 's:2');
+  const roadmaps = frame({...none, lists: {roadmaps: [0, 1], stars: [], artefacts: []}, roadmaps: {x: [600, 600], y: [600, 600], r: [5, 5], unmapped: [0, 0], spacing: [200, 200]}, flags: Uint8Array.from([1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0])});
+  assert.equal(P.adjust(roadmaps, 600, 616).hit.id, 'c:b');
+  // A paper and a layer with the same box (10 px): the paper.
+  const mixed = frame({...none, lists: {roadmaps: [], stars: [0], artefacts: [0]}, stars: {x: [600, 0], y: [600, 0], r: [4, 4], nearest: [40, 40], progress: [1, 1]}, artefacts: {x: [600, 0], y: [600, 0]}});
+  assert.equal(P.adjust(mixed, 600, 615).hit.id, 'a:1');
+  // The sun: a candidate only with a disk.
+  const sun = frame({...none, sun: {id: 'core', x: 600, y: 600, r: 10}});
+  assert.equal(P.adjust({...sun, disk: true}, 600, 625).hit.id, 'core');
+  assert.equal(P.adjust(sun, 600, 625), null);
+  // A layer on a coarse pointer: its hit circle 14 px (box 28): a tap 20 px from its middle reaches it, 25 does not.
+  const coarseLayer = frame({...none, coarse: true, lists: {roadmaps: [], stars: [0], artefacts: []}, stars: {x: [600, 0], y: [600, 0], r: [4, 4], nearest: [80, 80], progress: [1, 1]}});
+  assert.equal(P.adjust(coarseLayer, 600, 622).hit.id, 's:1'); assert.equal(P.adjust(coarseLayer, 600, 625), null);
+  // Under 160 px the box is scaled and offset (fit): the paper at map 100, 100 is drawn at 10 + 50, 5 + 50.
+  const small = frame({...none, fit: {fit: .5, x: 10, y: 5}, lists: {roadmaps: [], stars: [], artefacts: [0]}, artefacts: {x: [100, 0], y: [100, 0]}});
+  assert.equal(P.adjust(small, 60, 69).hit.id, 'a:1'); assert.equal(P.adjust(small, 40, 55), null);
+  // The distance term's weight (¼ of the square's diagonal squared): two papers, one overlapping the square more, the
+  // other nearer; at half that weight the other would win (found by search).
+  const weigh = frame({...none, lists: {roadmaps: [], stars: [], artefacts: [0, 1]}, artefacts: {x: [606, 588], y: [590, 598]}});
+  assert.equal(P.at(weigh, 600, 600), null);
+  assert.equal(P.adjust(weigh, 600, 600).hit.id, 'a:1');
+});
+
 test('present: the removal rule reads the frame', () => {
   const f = frame(), hit = P.at(f, 100, 100);
   assert.ok(P.present(f, hit));
@@ -164,7 +199,21 @@ test('the name tier agrees with names.js hitAt, band included', () => {
   }
 });
 
+test('present: each tier\'s shown flag and id, a name\'s kind and pointer', () => {
+  const f = frame(), star = P.at(f, 380, 400), paper = P.at(f, 402, 470), name = P.at(f, 110, 67);
+  assert.ok(P.present(f, star) && P.present(f, paper));
+  const hidden = frame(); hidden.flags[(2 + star.index) * 2] = 0;
+  assert.ok(!P.present(hidden, star), 'a layer no longer shown');
+  assert.ok(!P.present(f, {...paper, id: 'a:other'}), 'a paper index now another paper');
+  assert.ok(!P.present(f, {...name, kind: 'field'}), 'a name of another kind');
+  assert.ok(!P.present(frame({names: [{...f.names[0], takesPointer: false}]}), name), 'a name that no longer takes the pointer');
+});
+
 test('labels and titles as graph.js writes them', () => {
+  const m = G.TauGLNameStyles.normalizeText;
+  assert.equal(P.labelOf({level: 'constellation', label: 'R'}, 40.6, undefined, m), 'R. Roadmap, 41% of layers complete', 'rounded');
+  assert.equal(P.labelOf({level: 'constellation', label: 'R'}, 150, undefined, m), 'R. Roadmap, 100% of layers complete', 'clamped');
+  assert.equal(P.titleOf({level: 'artefact', label: 'P'}, 50, '3 of 4', m), 'P\n3 of 4\nClick to read about the paper');
   const n = G.TauGLNameStyles.normalizeText;
   assert.equal(P.labelOf({level: 'constellation', label: 'Roadmap A'}, 40, undefined, n), 'Roadmap A. Roadmap, 40% of layers complete');
   assert.equal(P.labelOf({level: 'constellation', label: 'X', unmapped: true}, 40, undefined, n), 'X. Area without a roadmap');
