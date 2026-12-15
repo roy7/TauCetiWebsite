@@ -4,7 +4,7 @@
   run_gl_parts.py [--jobs N] [--logs DIR] [--parts a,b,...] [SUITE ARGS...]
 
 Runs `validate_gl_browser.py --only PART SUITE ARGS` for each part, at most N at once (default 4), longest first; each
-part has its own browser and temp folder (TMPDIR/gl-part-PART) and writes its log to DIR/gl-PART.log (default the
+part has its own browser and temp folder (TMPDIR/pN, N its place in the run: short, for Chrome's socket path) and writes its log to DIR/gl-PART.log (default the
 temp folder). The parts share nothing but the built page they read and the failure folder (one folder per failure).
 SUITE ARGS go to every part: the page URL, --no-stop, --gpu, --chrome PATH, --shots DIR. Prints each part's checks,
 failures and wall time, the whole wall time and the slowest parts' timing (numbers['timing']); exits 1 if any part
@@ -63,7 +63,10 @@ def main():
     while waiting or running:
         while waiting and len(running) < jobs:
             part = waiting.pop(0)
-            tmp = base / ('gl-part-' + part.replace(':', '-'))
+            # A short folder (p1, p2, ...): Chrome refuses a singleton socket path over 107 characters, and a GPU
+            # Chrome's lies under TMPDIR, so a folder named after a long part (equivalence-g3:coarse-focus-selected)
+            # under a run's own temp folder made it too long.
+            tmp = base / ('p%d' % (len(done) + len(running) + 1))
             tmp.mkdir(parents=True, exist_ok=True)
             log = open(logs / ('gl-%s.log' % part.replace(':', '-')), 'w')
             proc = subprocess.Popen(command(part, args),
