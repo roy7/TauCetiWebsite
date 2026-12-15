@@ -61,7 +61,7 @@
       this.selectedLinkId = null; this.hoveredLinkId = null; this.diskAnimating = false;
       this.liveItems = []; this.liveClocks = new Map(); this.landedCounts = new Map(); this.progressValues = new Map();
       this.frames = 0; this.draws = 0; this.lastFrameMs = 0; this.lost = false; this.failed = null;
-      this.loop = new TauGL.FrameLoop(() => this.render());
+      this.loop = new TauGL.FrameLoop(part => this.render(part));
       // The names' lines and widths (text-atlas.js, Measure): Canvas 2D only, kept across a lost context.
       this.measure = new TauGLTextAtlas.Measure(); this.fontsVersion = 0;
       // Whatever fails from here on, the box is left as it was and the context let go, for the SVG renderer.
@@ -120,8 +120,11 @@
     // ----- the context and its resources ----------------------------------------
     buildPrograms() {
       const gl = this.gl;
-      // The texture the speck passes draw into (context.js), made with the context's other resources.
+      // The texture the speck passes draw into (context.js), made with the context's other resources; the map texture
+      // and its copy (DESIGN-V2-G3.md 8.2), drawn again at the next frame.
       this.scratch = TauGL.scratch(gl);
+      if (this.mapTex) this.mapTex.release();
+      this.mapTex = TauGL.mapTarget(gl); this.mapCopy = TauGL.mapCopy(gl); this.mapValid = false;
       this.programs = { field: TauGLField.create(gl), polar: TauGLPolar.create(gl), sun: TauGLSun.create(gl), dust: TauGLDust.create(gl, this.scratch), landed: TauGLLanded.create(gl, this.scratch),
         strokes: TauGLStrokes.create(gl), links: TauGLLinkProgram.create(gl), roadmaps: TauGLRoadmaps.create(gl), stars: TauGLStars.create(gl), artefacts: TauGLArtefacts.create(gl), names: TauGLNames.program.create(gl), rings: TauGLRings.create(gl) };
       // The names' text atlas (text-atlas.js): its pages are the context's, made again with it (2.3: a context restored
@@ -685,6 +688,8 @@
 
     // ----- frames ----------------------------------------------------------------
     scheduleRender() { if (!this.destroyed) this.loop.request(); }
+    // A frame of the top part only (8.2, 8.3): the open pull requests' stars changed, not the map.
+    scheduleTop() { if (!this.destroyed) this.loop.request('top'); }
     get renderScheduled() { return this.loop.pending; }
     activeId() { return this.isCoarse ? (this.selectedId || this.hoveredId) : (this.hoveredId || this.selectedId); }
 
@@ -708,72 +713,117 @@
       };
     }
 
-    // Draws the frame now, in the SVG renderer's layer order: the field (its stars, rings, rules), the sun, then each
-    // area's tint, dust far and near, and outline, then the landed clouds (graph.js, drawField, drawCore, drawGalaxies,
-    // drawLanded), then the routes, roadmaps, figures, layers and papers (render). Each mark's look follows the scale
-    // uniform and the pass's flags; nothing here animates by itself.
-    render() {
-      this.loop.drawn();
+    // Draws the frame now (DESIGN-V2-G3.md 8.2), in two parts. The map part, when the map changed (a 'map' request, or
+    // a direct call): the field (its stars, rings, rules), the sun, then each area's tint, dust far and near, and
+    // outline, then the landed clouds (graph.js, drawField, drawCore, drawGalaxies, drawLanded), then the routes,
+    // roadmaps, figures, links, layers and papers (render), into the map texture M (mapTarget). The top part, every
+    // frame: M copied onto the canvas 1:1, then the open pull requests' stars, then the names. A top-only frame (a
+    // 'top' request: the stars' twinkle) draws no map, so it costs the copy and the stars. graph.testNoMapCache (checks
+    // only) draws the map part straight onto the canvas, as before G3 (every frame a map frame); graph.testCopy:
+    // 'blit', 'quad' or 'linear' (a control), the copy's method. Each mark's look follows the scale uniform and the
+    // pass's flags; nothing here animates by itself.
+    render(part) {
+      const gl = this.gl, direct = !!this.testNoMapCache;
+      // The map part runs for a direct call, a map request, an M not yet drawn (made again, or after a direct draw).
+      const mapPart = part !== 'top' || this.loop.map || !this.mapValid || direct;
+      this.loop.drawn(mapPart);
       if (this.destroyed || this.lost) return;
-      const gl = this.gl;
+      // A top-only frame of a renderer that failed (it waits for the page to swap) draws nothing more.
+      if (!mapPart && this.failed) return;
       // A buffer with no pixels (a box with no size) draws nothing; before a universe comes the map is the page's
       // background, not the canvas's black.
       if (!(gl.drawingBufferWidth > 0 && gl.drawingBufferHeight > 0)) return;
-      // The box moved on the page without changing its size (the layout above it, which no observer reports): the canvas
-      // is placed on whole device pixels again before it is drawn. Layout is clean in a frame, so the read is cheap.
-      if (this.unscroll && (this.container.scrollLeft || this.container.scrollTop)) { this.container.scrollLeft = 0; this.container.scrollTop = 0; }
-      // The box's place this frame (layout is clean in a frame): the pointer's events are placed through it (pickClient).
-      const rect = this.container.getBoundingClientRect();
-      this.frameRect = { left: rect.left, top: rect.top };
-      if (this.placedAt) {
-        const [left, top, ratio] = this.placedAt;
-        if (rect.left !== left || rect.top !== top || (window.devicePixelRatio || 1) !== ratio) this.sizeCanvas(rect);
+      const started = performance.now();
+      let frame = this.lastFrame, draws = 0;
+      if (mapPart) {
+        // The box moved on the page without changing its size (the layout above it, which no observer reports): the canvas
+        // is placed on whole device pixels again before it is drawn. Layout is clean in a frame, so the read is cheap.
+        if (this.unscroll && (this.container.scrollLeft || this.container.scrollTop)) { this.container.scrollLeft = 0; this.container.scrollTop = 0; }
+        // The box's place this frame (layout is clean in a frame): the pointer's events are placed through it (pickClient).
+        const rect = this.container.getBoundingClientRect();
+        this.frameRect = { left: rect.left, top: rect.top };
+        if (this.placedAt) {
+          const [left, top, ratio] = this.placedAt;
+          if (rect.left !== left || rect.top !== top || (window.devicePixelRatio || 1) !== ratio) this.sizeCanvas(rect);
+        }
       }
-      gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
-      gl.clearColor(BACKGROUND[0], BACKGROUND[1], BACKGROUND[2], 1); gl.clear(gl.COLOR_BUFFER_BIT);
-      if (!this.universe || !this.scene) return;
-      const started = performance.now(), frame = this.frameCamera(started), p = this.programs;
-      // Premultiplied colours, painter's order (D8).
+      // M follows the drawing buffer's size (after the placement, before the clear): made again, it must be drawn.
+      const buffer = [gl.drawingBufferWidth, gl.drawingBufferHeight];
+      if (!direct && this.mapTex.ensure(buffer[0], buffer[1])) { this.mapValid = false; if (!mapPart) { this.render('map'); return; } }
+      if (!this.universe || !this.scene) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, buffer[0], buffer[1]);
+        gl.clearColor(BACKGROUND[0], BACKGROUND[1], BACKGROUND[2], 1); gl.clear(gl.COLOR_BUFFER_BIT);
+        this.mapValid = false;
+        return;
+      }
+      const p = this.programs;
+      if (mapPart) {
+        frame = this.frameCamera(started);
+        // The map's target: M, or the canvas (testNoMapCache). The speck passes draw into their scratch texture and come
+        // back to it (frame.target). testSpeckNull (a control): they come back to the canvas instead.
+        const target = direct ? null : this.mapTex.fbo;
+        frame.target = this.testSpeckNull ? null : target;
+        gl.disable(gl.DITHER);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, target);
+        gl.viewport(0, 0, buffer[0], buffer[1]);
+        gl.clearColor(BACKGROUND[0], BACKGROUND[1], BACKGROUND[2], 1); gl.clear(gl.COLOR_BUFFER_BIT);
+        // Premultiplied colours, painter's order (D8).
+        gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        const table = this.galaxyTable();
+        this.markColours();
+        const marks = this.markPass(frame);
+        const linkCount = this.linkPass(frame);
+        this.cardPass();
+        const lit = this.markHighlight(frame);
+        this.namesPass(frame);
+        this.pickFrame();
+        const activeNode = this.universe.byId.get(this.activeId()), area = activeNode && activeNode.level === 'galaxy' ? this.scene.strokes.galaxyIndex.get(activeNode.id) : undefined;
+        draws += p.field.draw(frame);
+        draws += p.polar.draw(frame, 'guides', table);
+        // The distance rings' names, with the guides (graph.js, drawField: after the rules, under everything else).
+        draws += p.names.draw(frame, 'rings', this.textAtlas.textures);
+        draws += p.sun.draw(frame);
+        // The sun's focus ring, while its stop is focused and shows its focus (stops, 5.4).
+        if (this.sunRing && this.scene.sun) { const sun = this.scene.sun; draws += p.rings.draw(frame, { x: sun.x, y: sun.y, radius: sun.r * 2.1 * frame.k, width: 2, rgba: SUN_FOCUS, opacity: 1 }); }
+        draws += p.polar.draw(frame, 'tints', table);
+        draws += p.dust.draw(frame, 'far', table);
+        draws += p.dust.draw(frame, 'near', table);
+        draws += p.polar.draw(frame, 'outlines', table);
+        draws += p.landed.draw(frame);
+        // The roadmaps' layers (graph.js's order: route, constellation, figure, then link, star, planet, artefact).
+        if (area != null) { const v = this.visibleRect(0), m = 4 / frame.k; draws += p.strokes.drawRoutes(frame, this.state, area, { x: v.x - m, y: v.y - m, w: v.w + 2 * m, h: v.h + 2 * m }); }
+        // The active mark's ring between the marks of its layer up to it and those after (DESIGN-V2-G2C.md 4).
+        const ring = () => p.rings.draw(frame, lit.ring), cutAt = (runs, draw) => { const [before, after] = TauGLPass.split(runs, lit.index); return draw(before) + ring() + draw(after); };
+        draws += p.roadmaps.draw(frame, this.state, marks.roadmaps, marks.quads, lit && lit.tier === 'roadmap' ? { at: lit.index, then: ring } : null);
+        draws += p.strokes.drawFigures(frame, this.state, marks.figures);
+        // The active object's links, over the figures and under the layers' stars (DESIGN-V2-G3.md 3.3).
+        draws += p.links.draw(frame, linkCount, this.testLinks);
+        draws += lit && lit.tier === 'star' ? cutAt(marks.stars, runs => p.stars.draw(frame, this.state, runs)) : p.stars.draw(frame, this.state, marks.stars);
+        draws += lit && lit.tier === 'artefact' ? cutAt(marks.artefacts, runs => p.artefacts.draw(frame, this.state, runs)) : p.artefacts.draw(frame, this.state, marks.artefacts);
+        this.lastFrame = frame; this.mapValid = !direct;
+        this.frames++;
+      }
+      // The top part: M copied (unless the map was drawn onto the canvas itself), then the stars and the names. Both
+      // framebuffer bindings are left on the canvas, so that readPixels after render() reads it.
+      if (!direct) this.copyMethod = this.mapCopy.copy(this.mapTex, this.testCopy);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+      gl.viewport(0, 0, buffer[0], buffer[1]);
       gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      const table = this.galaxyTable();
-      this.markColours();
-      const marks = this.markPass(frame);
-      const linkCount = this.linkPass(frame);
-      this.cardPass();
-      const lit = this.markHighlight(frame);
-      this.namesPass(frame);
-      this.pickFrame();
-      const activeNode = this.universe.byId.get(this.activeId()), area = activeNode && activeNode.level === 'galaxy' ? this.scene.strokes.galaxyIndex.get(activeNode.id) : undefined;
-      let draws = p.field.draw(frame);
-      draws += p.polar.draw(frame, 'guides', table);
-      // The distance rings' names, with the guides (graph.js, drawField: after the rules, under everything else).
-      draws += p.names.draw(frame, 'rings', this.textAtlas.textures);
-      draws += p.sun.draw(frame);
-      // The sun's focus ring, while its stop is focused and shows its focus (stops, 5.4).
-      if (this.sunRing && this.scene.sun) { const sun = this.scene.sun; draws += p.rings.draw(frame, { x: sun.x, y: sun.y, radius: sun.r * 2.1 * frame.k, width: 2, rgba: SUN_FOCUS, opacity: 1 }); }
-      draws += p.polar.draw(frame, 'tints', table);
-      draws += p.dust.draw(frame, 'far', table);
-      draws += p.dust.draw(frame, 'near', table);
-      draws += p.polar.draw(frame, 'outlines', table);
-      draws += p.landed.draw(frame);
-      // The roadmaps' layers (graph.js's order: route, constellation, figure, then link, star, planet, artefact).
-      if (area != null) { const v = this.visibleRect(0), m = 4 / frame.k; draws += p.strokes.drawRoutes(frame, this.state, area, { x: v.x - m, y: v.y - m, w: v.w + 2 * m, h: v.h + 2 * m }); }
-      // The active mark's ring between the marks of its layer up to it and those after (DESIGN-V2-G2C.md 4).
-      const ring = () => p.rings.draw(frame, lit.ring), cutAt = (runs, draw) => { const [before, after] = TauGLPass.split(runs, lit.index); return draw(before) + ring() + draw(after); };
-      draws += p.roadmaps.draw(frame, this.state, marks.roadmaps, marks.quads, lit && lit.tier === 'roadmap' ? { at: lit.index, then: ring } : null);
-      draws += p.strokes.drawFigures(frame, this.state, marks.figures);
-      // The active object's links, over the figures and under the layers' stars (DESIGN-V2-G3.md 3.3).
-      draws += p.links.draw(frame, linkCount, this.testLinks);
-      draws += lit && lit.tier === 'star' ? cutAt(marks.stars, runs => p.stars.draw(frame, this.state, runs)) : p.stars.draw(frame, this.state, marks.stars);
-      draws += lit && lit.tier === 'artefact' ? cutAt(marks.artefacts, runs => p.artefacts.draw(frame, this.state, runs)) : p.artefacts.draw(frame, this.state, marks.artefacts);
-      // The names, last (G3 puts the open pull requests' stars before them).
-      draws += p.names.draw(frame, 'names', this.textAtlas.textures);
-      this.frames++; this.draws = draws; this.lastFrameMs = performance.now() - started;
+      draws += this.topPass(frame);
+      this.topFrames = (this.topFrames || 0) + 1;
+      if (mapPart) { this.draws = draws; this.lastFrameMs = performance.now() - started; } else this.topMs = performance.now() - started;
+      if (!mapPart) return;
       this.hoverFrame();
       this.stopsFrame();
       // The sector rules' inner end follows the disk while it opens or closes (setDisk): a frame each until it is there.
       if (this.ruleTween && started < this.ruleTween.start + this.ruleTween.duration) this.loop.request();
       else this.ruleTween = null;
+    }
+    // The frame's top part over the map (8.2): the names, last (graph.js's names' SVG over the map; the stars come
+    // before them in step 9). The names' quads were made by the last map part; nothing is solved or rasterised here.
+    topPass(frame) {
+      return this.programs.names.draw(frame, 'names', this.textAtlas.textures);
     }
 
     // ----- names (DESIGN-V2-G2B.md) -------------------------------------------------------------------------
@@ -1478,7 +1528,10 @@
         diskState: this.diskState || null,
         // DESIGN-V2-G3.md 9: the links drawn (the card and the open pull requests' stars come with their steps).
         links: this.linksState(), card: this.card ? this.card.state(this.boxFit()) : null,
-        gl: { links: this.linkStats(), frames: this.frames, draws: this.draws, frameMs: this.lastFrameMs, passMs: this.passMs === undefined ? null : this.passMs, lost: this.lost, failed: this.failed, buffer: [this.gl.drawingBufferWidth, this.gl.drawingBufferHeight], twinMs: this.twinMs === undefined ? null : this.twinMs, twinLabelsDue: this.twinLabelsDue === undefined ? null : this.twinLabelsDue, routeMs: this.programs && this.programs.strokes ? this.programs.strokes.buildMs : null, keepMs: this.keepMs === undefined ? null : this.keepMs, names: this.nameStats || null, tooltip: this.tooltip ? this.tooltip.state() : null, stops: { count: this.stopsStats.count, pending: !!this.stopsPending, refreshes: this.stopsStats.refreshes, ms: this.stopsStats.ms }, pick: { ms: this.moveMs === undefined ? null : this.moveMs, pickMs: this.pickMs === undefined ? null : this.pickMs, version: this.pickVersion || 0 } }
+        gl: { links: this.linkStats(), topFrames: this.topFrames || 0, topMs: this.topMs === undefined ? null : this.topMs, copy: this.copyMethod || null,
+          memory: { mapTexture: this.mapTex ? this.mapTex.bytes : 0, scratch: this.scratch ? this.scratch.bytes : 0, links: this.programs && this.programs.links ? this.programs.links.bytes() : 0,
+            atlasTexels: this.nameStats ? this.nameStats.texels : null },
+          frames: this.frames, draws: this.draws, frameMs: this.lastFrameMs, passMs: this.passMs === undefined ? null : this.passMs, lost: this.lost, failed: this.failed, buffer: [this.gl.drawingBufferWidth, this.gl.drawingBufferHeight], twinMs: this.twinMs === undefined ? null : this.twinMs, twinLabelsDue: this.twinLabelsDue === undefined ? null : this.twinLabelsDue, routeMs: this.programs && this.programs.strokes ? this.programs.strokes.buildMs : null, keepMs: this.keepMs === undefined ? null : this.keepMs, names: this.nameStats || null, tooltip: this.tooltip ? this.tooltip.state() : null, stops: { count: this.stopsStats.count, pending: !!this.stopsPending, refreshes: this.stopsStats.refreshes, ms: this.stopsStats.ms }, pick: { ms: this.moveMs === undefined ? null : this.moveMs, pickMs: this.pickMs === undefined ? null : this.pickMs, version: this.pickVersion || 0 } }
       };
     }
     // What the last frame's pass drew, by id, in the scene's order: areas, roadmaps, resolved roadmaps, layers, papers (as
@@ -1632,6 +1685,8 @@
       if (!gl.isContextLost()) {
         if (this.programs) Object.values(this.programs).forEach(p => p.destroy());
         if (this.scratch) this.scratch.release();
+        if (this.mapTex) this.mapTex.release();
+        if (this.mapCopy) this.mapCopy.destroy();
         if (this.textAtlas) this.textAtlas.destroy();
         if (this.table) gl.deleteTexture(this.table);
         if (this.state) this.state.release();

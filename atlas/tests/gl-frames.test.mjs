@@ -1,0 +1,47 @@
+// The GL renderer's frame loop (atlas/src/gl/context.js, FrameLoop; DESIGN-V2-G3.md 8.2) in plain Node, with a stub
+// requestAnimationFrame: two kinds of request, a top-only frame never losing a pending map request.
+//   node --test atlas/tests/gl-frames.test.mjs
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {dirname, join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import vm from 'node:vm';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+function loop() {
+  const queued = [], c = vm.createContext({requestAnimationFrame: f => { queued.push(f); return queued.length; }, cancelAnimationFrame: h => { queued[h - 1] = null; }});
+  c.window = c;
+  vm.runInContext(readFileSync(join(ROOT, 'atlas/src/gl/context.js'), 'utf8'), c);
+  const drawn = [], L = new c.TauGL.FrameLoop(part => { drawn.push(part); L.drawn(part !== 'top'); });
+  const tick = () => { const f = queued.shift(); if (f) f(); };
+  return {L, drawn, tick, queued};
+}
+
+test('a map request draws the map; a top request only the top', () => {
+  const {L, drawn, tick} = loop();
+  L.request(); assert.ok(L.pending); tick(); assert.deepEqual(drawn, ['map']); assert.ok(!L.pending);
+  L.request('top'); tick(); assert.deepEqual(drawn, ['map', 'top']);
+});
+
+test('a map request made while a top frame is queued is drawn in that same callback', () => {
+  const {L, drawn, tick, queued} = loop();
+  L.request('top'); L.request(); assert.equal(queued.length, 1, 'one frame asked for'); tick();
+  assert.deepEqual(drawn, ['map']);
+  L.request(); L.request('top'); tick(); assert.deepEqual(drawn, ['map', 'map']);
+});
+
+test('a top-only draw leaves a pending map request; a direct draw satisfies both', () => {
+  const {L} = loop();
+  L.request(); L.drawn(false); assert.ok(L.map, 'map still due'); assert.ok(!L.top);
+  L.drawn(); assert.ok(!L.map && !L.top && !L.dirty);
+  L.request('top'); assert.ok(!L.map && L.top);
+});
+
+test('stop cancels the frame and the requests; nothing is drawn after', () => {
+  const {L, drawn, tick} = loop();
+  L.request(); L.stop(); tick(); assert.deepEqual(drawn, []); assert.ok(!L.dirty);
+  L.request(); tick(); assert.deepEqual(drawn, [], 'stopped: no frame asked for');
+  // A request made while stopped is remembered: the first frame after start draws the map.
+  L.start(); L.request('top'); tick(); assert.deepEqual(drawn, ['map']);
+});

@@ -111,18 +111,98 @@
 
   // Frames on demand (D9): request() asks for one animation frame however often it is called before that frame comes;
   // the frame calls draw() only if something asked since the last draw. Nothing runs while nothing changes.
+  // Two kinds of request (DESIGN-V2-G3.md 8.2): 'map' (the default: every change of the map, its camera, state, hover,
+  // size, names, links, card) asks for the map part and the top part; 'top' (the open pull requests' stars) the top
+  // part only. The frame's draw is told 'map' if a map request is pending, else 'top'; a top-only frame never clears a
+  // pending map request, so one that comes while a top frame is queued is drawn in that same callback.
   class FrameLoop {
-    constructor(draw) { this.draw = draw; this.handle = 0; this.dirty = false; this.stopped = false; }
-    request() {
-      this.dirty = true;
+    constructor(draw) { this.draw = draw; this.handle = 0; this.map = false; this.top = false; this.stopped = false; }
+    request(kind) {
+      if (kind === 'top') this.top = true; else { this.map = true; this.top = true; }
       if (this.handle || this.stopped) return;
-      this.handle = requestAnimationFrame(() => { this.handle = 0; if (this.dirty && !this.stopped) this.draw(); });
+      this.handle = requestAnimationFrame(() => { this.handle = 0; if ((this.map || this.top) && !this.stopped) this.draw(this.map ? 'map' : 'top'); });
     }
     get pending() { return !!this.handle; }
-    // A draw made outside the loop (a resize, a test calling render()) satisfies the frame already asked for.
-    drawn() { this.dirty = false; }
-    stop() { this.stopped = true; if (this.handle) cancelAnimationFrame(this.handle); this.handle = 0; this.dirty = false; }
+    get dirty() { return this.map || this.top; }
+    // A draw made outside the loop (a resize, a test calling render()) satisfies the frame already asked for; a top-only
+    // draw (map false) leaves a map request standing.
+    drawn(map) { if (map !== false) this.map = false; this.top = false; }
+    stop() { this.stopped = true; if (this.handle) cancelAnimationFrame(this.handle); this.handle = 0; this.map = this.top = false; }
     start() { this.stopped = false; }
+  }
+
+  // The map's layers drawn into a texture only when they change (DESIGN-V2-G3.md 8.2): one RGBA8 texture of the drawing
+  // buffer's size (NEAREST, CLAMP_TO_EDGE) and its framebuffer. Every mark is antialiased by coverage in its shader and
+  // the context has no multisampling, so the map drawn here with the same viewport, blending and clear is the same
+  // bytes as drawn into the canvas; each frame copies it 1:1 (copy). ensure(width, height): true when it was made
+  // (again), its content then undefined.
+  function mapTarget(gl) {
+    let texture = null, fbo = null, width = 0, height = 0;
+    return {
+      ensure(w, h) {
+        if (texture && w === width && h === height) return false;
+        this.release();
+        texture = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER].forEach(p => gl.texParameteri(gl.TEXTURE_2D, p, gl.NEAREST));
+        [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].forEach(p => gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE));
+        gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
+        fbo = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        width = w; height = h;
+        return true;
+      },
+      get fbo() { return fbo; }, get texture() { return texture; }, get width() { return width; }, get height() { return height; },
+      get bytes() { return width * height * 4; },
+      release() { if (fbo) gl.deleteFramebuffer(fbo); if (texture) gl.deleteTexture(texture); fbo = texture = null; width = height = 0; }
+    };
+  }
+  // The copy of the map texture onto the canvas, 1:1: blitFramebuffer (same rectangle, NEAREST), or where a driver
+  // refuses it a full-screen triangle whose fragment shader takes the texel under it (texelFetch, blending off). Both
+  // exact. how: 'blit', 'quad', or 'linear' (a control: the quad sampling with LINEAR filtering half a texel off).
+  // Returns the method used.
+  function mapCopy(gl) {
+    const prog = program(gl, 'map copy', `#version 300 es
+in vec2 a_pos;
+void main() { gl_Position = vec4(a_pos, 0., 1.); }`, `#version 300 es
+precision highp float;
+uniform highp sampler2D u_map;
+uniform vec2 u_size;
+uniform float u_linear;
+out vec4 colour;
+void main() { colour = u_linear > .5 ? texture(u_map, (gl_FragCoord.xy + .5) / u_size) : texelFetch(u_map, ivec2(gl_FragCoord.xy), 0); }`, ['a_pos'], ['u_map', 'u_size', 'u_linear']);
+    const vao = gl.createVertexArray(), buffer = gl.createBuffer();
+    gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.bindVertexArray(null);
+    let refused = false, tried = false;
+    return {
+      copy(target, how) {
+        const w = target.width, h = target.height;
+        if ((how === 'blit' || !how) && !refused) {
+          gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.fbo); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+          gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+          // A driver that refuses the blit says so once (INVALID_OPERATION); the quad from then on.
+          if (!tried) { tried = true; if (gl.getError() === gl.INVALID_OPERATION) refused = true; }
+          if (!refused || how === 'blit') { gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null); return refused ? 'refused' : 'blit'; }
+        }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        const linear = how === 'linear';
+        gl.disable(gl.BLEND);
+        gl.useProgram(prog.program);
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, target.texture);
+        if (linear) [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER].forEach(p => gl.texParameteri(gl.TEXTURE_2D, p, gl.LINEAR));
+        gl.uniform1i(prog.uniforms.u_map, 0); gl.uniform2f(prog.uniforms.u_size, w, h); gl.uniform1f(prog.uniforms.u_linear, linear ? 1 : 0);
+        gl.bindVertexArray(vao); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindVertexArray(null);
+        if (linear) [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER].forEach(p => gl.texParameteri(gl.TEXTURE_2D, p, gl.NEAREST));
+        gl.enable(gl.BLEND);
+        return 'quad';
+      },
+      destroy() { gl.deleteVertexArray(vao); gl.deleteBuffer(buffer); gl.deleteProgram(prog.program); }
+    };
   }
 
   // The camera every vertex shader uses. u_camHi + u_camLo is the map point at the chart's centre, in two parts; a
@@ -222,7 +302,8 @@ vec2 strokePiece(vec2 corner, vec2 s0, vec2 s1, vec4 joins, float width, out vec
         target = { width: made[0], height: made[1], texture, fbo, buffer: [buffer[0], buffer[1]] };
         return { texture, fbo, width, height };
       },
-      release() { if (target) { gl.deleteFramebuffer(target.fbo); gl.deleteTexture(target.texture); target = null; } }
+      release() { if (target) { gl.deleteFramebuffer(target.fbo); gl.deleteTexture(target.texture); target = null; } },
+      get bytes() { return target ? target.width * target.height * 4 : 0; }
     };
   }
 
@@ -266,6 +347,6 @@ bool activeOf(uvec2 state) { return (state.g & 1u) != 0u; }
   // A clip-space position outside the view: a mark not shown has every corner there, so its triangles cover no pixel.
   const NOWHERE = 'vec4(2., 2., 2., 1.)';
 
-  window.TauGL = { createContext, program, vertexArray, addQuad, tableTexture, high, low, FrameLoop, CAMERA_GLSL, CAMERA_UNIFORMS, COVERAGE_GLSL, STROKE_PIECE_GLSL, setCamera, scratch,
+  window.TauGL = { createContext, program, vertexArray, addQuad, tableTexture, high, low, FrameLoop, mapTarget, mapCopy, CAMERA_GLSL, CAMERA_UNIFORMS, COVERAGE_GLSL, STROKE_PIECE_GLSL, setCamera, scratch,
     stateTexture, STATE_GLSL, setState, NOWHERE, drawRuns };
 })();

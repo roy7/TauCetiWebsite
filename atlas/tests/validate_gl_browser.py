@@ -3691,6 +3691,64 @@ def live_clock(browser):
     ctx.close()
 
 
+# ----- part fboidentity (DESIGN-V2-G3.md 8.2) ------------------------------------------------------------------------------
+# The frame read back (readPixels after render()) with the map drawn straight onto the canvas (testNoMapCache) and with
+# the map texture and its copy (blit or quad): equal byte for byte. Controls: the speck passes coming back to the canvas
+# instead of M; a linear copy half a texel off.
+FBO_IDENTITY = """how => { const g = TauExplorer.graph, gl = g.gl;
+  const read = () => { g.render(); const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, a = new Uint8Array(w * h * 4); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, a); return a; };
+  g.testNoMapCache = true; const direct = read(); g.testNoMapCache = false; g.testCopy = how; const cached = read(); const copy = g.copyMethod; g.testCopy = null; g.render();
+  let diff = 0, first = -1; if (direct.length !== cached.length) return { diff: -1 };
+  for (let i = 0; i < direct.length; i++) if (direct[i] !== cached[i]) { diff++; if (first < 0) first = i; }
+  const size = g.debugState().gl.memory.mapTexture;
+  return { diff, first, bytes: direct.length, copy, mapTexture: size, buffer: [gl.drawingBufferWidth, gl.drawingBufferHeight] }; }"""
+
+
+def fbo_page(browser, viewport, ratio):
+    ctx, gl = open_page(browser, 'gl', viewport=viewport, device_scale_factor=ratio)
+    gl.evaluate("() => { const g = TauExplorer.graph; g.testNames = undefined; g.setLanded({}); g.render(); }")
+    home(gl); gl.mouse.move(2, 2)
+    return ctx, gl
+
+
+def fbo_identity(browser):
+    ctx, gl = fbo_page(browser, {'width': 1440, 'height': 900}, 1)
+    roadmap = gl.evaluate(G3_ROADMAP)
+    setup = gl.evaluate(MARK_SETUP)
+    cams = gl.evaluate(MARK_CAMERAS, setup)
+    sector = gl.evaluate("id => { const g = TauExplorer.graph, c = g.universe.byId.get(id), t = g.transformWithHeadroom(g.footprint(c.galaxyId), 44, 8); return { x: t.x, y: t.y, k: t.k, width: g.width, height: g.height }; }", roadmap)
+    framed = gl.evaluate("id => { const g = TauExplorer.graph, t = g.transformWithHeadroom(g.footprint(id), 36, 8); return { x: t.x, y: t.y, k: t.k, width: g.width, height: g.height }; }", roadmap)
+    for label, camera, selected_link in (('overview', cams['overview'], False), ('sector', sector, False), ('roadmap', framed, False), ('scale 900', cams['solid'], False), ('selected link', framed, True)):
+        gl.evaluate(LINK_STATE, [camera, roadmap, None, None, False])
+        if selected_link:
+            gl.evaluate("() => { const g = TauExplorer.graph, l = g.debugState().links[0]; g.selectedLinkId = l ? l.id : null; g.render(); }")
+        for how in ('blit', 'quad'):
+            got = gl.evaluate(FBO_IDENTITY, how)
+            record('fbo-identity %s, ratio 1, %s: the frame with the map texture equals the frame drawn straight, byte for byte' % (label, how), got['diff'] == 0 and got['copy'] == how, got)
+        gl.evaluate("() => { const g = TauExplorer.graph; g.selectedLinkId = null; g.render(); }")
+    gl.evaluate(LINK_STATE, [cams['overview'], None, None, None, False])
+    gl.evaluate("() => { TauExplorer.graph.testSpeckNull = true; }")
+    bad = gl.evaluate(FBO_IDENTITY, 'blit')
+    gl.evaluate("() => { TauExplorer.graph.testSpeckNull = false; TauExplorer.graph.render(); }")
+    record('fbo-identity control, the speck passes coming back to the canvas, fails', bad['diff'] != 0, bad)
+    ctx.close()
+    for label, viewport, ratio in (('ratio 1.25', {'width': 1440, 'height': 900}, 1.25), ('ratio 2', {'width': 1440, 'height': 900}, 2), ('under 160 px', {'width': 568, 'height': 150}, 1)):
+        ctx, gl = fbo_page(browser, viewport, ratio)
+        for how in ('blit', 'quad'):
+            got = gl.evaluate(FBO_IDENTITY, how)
+            record('fbo-identity overview, %s, %s: byte for byte' % (label, how), got['diff'] == 0, got)
+        state = gl.evaluate("() => { const g = TauExplorer.graph, d = g.debugState(); return [d.gl.memory.mapTexture, g.gl.drawingBufferWidth * g.gl.drawingBufferHeight * 4]; }")
+        record('fbo-identity %s: M is the drawing buffer\'s size' % label, state[0] == state[1], state)
+        if label == 'ratio 1.25':
+            bad = gl.evaluate(FBO_IDENTITY, 'linear')
+            record('fbo-identity control, a linear copy half a texel off at ratio 1.25, fails', bad['diff'] != 0, bad)
+            # A resize: M follows.
+            gl.set_viewport_size({'width': 1203, 'height': 777}); settle(gl, 500)
+            state = gl.evaluate("() => { const g = TauExplorer.graph; g.render(); return [g.debugState().gl.memory.mapTexture, g.gl.drawingBufferWidth * g.gl.drawingBufferHeight * 4]; }")
+            record('fbo-identity: after a resize M is the drawing buffer\'s size', state[0] == state[1], state)
+        ctx.close()
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch(headless=True, args=LAUNCH, **({'executable_path': chrome} if gpu and chrome else {}))
     probe = browser.new_page()
@@ -3699,7 +3757,7 @@ with sync_playwright() as p:
     numbers['context'] = info
     record('A WebGL2 context is available', bool(info), info)
     for part, run in (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks), ('names', names), ('namepix', namepix), ('picking', picking), ('highlight', highlight), ('stops', stops), ('hovercost', hovercost), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors),
-                      ('linkmeasure', link_measure), ('links', links_part), ('picking-links', picking_links), ('card', card_part), ('stops-links', stops_links), ('liveclock', live_clock)):
+                      ('linkmeasure', link_measure), ('links', links_part), ('picking-links', picking_links), ('card', card_part), ('stops-links', stops_links), ('liveclock', live_clock), ('fboidentity', fbo_identity)):
         if only in (None, part):
             profile_mark(part)
             run(browser)

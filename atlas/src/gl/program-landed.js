@@ -116,7 +116,7 @@ void main() {
         gl.useProgram(specks.program); TauGL.setCamera(gl, specks, frame); gl.uniform1f(u.u_scale, frame.scale);
         gl.uniform2f(u.u_pad, margin / frame.px[0], margin / frame.px[1]); gl.uniform1f(u.u_maxPoint, maxPoint);
         gl.bindVertexArray(mesh.vao); gl.drawArrays(gl.POINTS, 0, count);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, frame.target || null);  // the frame's target: the map texture (G3, 8.2), or the canvas
         gl.viewport(0, 0, frame.buffer[0], frame.buffer[1]);
         gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         const c = compose.uniforms;
