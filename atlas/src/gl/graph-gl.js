@@ -1072,9 +1072,12 @@
     }
     // Each open pull request shown (graph.js, drawLive: those whose roadmap, or an umbrella's sub-roadmap, is on the map),
     // with the time it entered its present state and the time it first appeared, for captureState and the stars' step.
+    // Their places, periods, phases and titles (live-stars.js, place) are kept in liveStars, in the items' order.
     placeLive() {
       if (!this.universe) return;
-      const byId = this.universe.byId, children = this.umbrellaChildren(), now = performance.now(), clocks = new Map();
+      const byId = this.universe.byId, children = this.umbrellaChildren(), now = this.now(), clocks = new Map();
+      this.liveStars = TauGLLiveStars.place(this.liveItems, this.universe, this.landedOwners, children, TauGLNameStyles.normalizeText);
+      this.liveVersion = (this.liveVersion || 0) + 1;
       this.liveItems.forEach(item => {
         let node = byId.get(item.roadmapId);
         if (node && !(node.starIds || []).length && children.has(node.id)) { const kids = children.get(node.id); node = kids[nameHash(String(item.number)) % kids.length]; }
@@ -1415,8 +1418,11 @@
 
     // The same shape as TauGraph's captureState (graph.js): camera, selection, hover, references, disk, landed counts,
     // open pull requests and each star's state, age and time shown.
+    // The open pull requests' stars' clock (DESIGN-V2-G3.md 8.1, 9): graph.testClock (checks only) when set, else
+    // performance.now(), as graph.js's now(). Every reader of the stars' clocks uses it; nothing else does.
+    now() { return this.testClock != null ? this.testClock : performance.now(); }
     captureState() {
-      const now = performance.now(), stars = {};
+      const now = this.now(), stars = {};
       this.liveClocks.forEach((clock, key) => { stars[key] = { state: clock.state, age: now - clock.since, born: now - clock.born }; });
       return JSON.parse(JSON.stringify({ camera: this.captureCamera(), selectedId: this.selectedId, selectedLinkId: this.selectedLinkId, hoveredId: this.hoveredId,
         showReferences: !!this.showReferences, diskState: this.diskState || null, landed: Object.fromEntries(this.landedCounts), live: this.liveItems, stars }));
@@ -1432,7 +1438,7 @@
       this.hoveredId = this.universe.byId.has(state.hoveredId) ? state.hoveredId : null; this.hoveredLinkId = null;
       this.selectedLinkId = edges && +link[2] < edges.length ? state.selectedLinkId : null;
       this.setLive(state.live || []);
-      const now = performance.now(), saved = state.stars || {};
+      const now = this.now(), saved = state.stars || {};
       this.liveClocks.forEach((clock, key) => {
         const was = saved[key];
         if (!was || was.state !== clock.state || !Number.isFinite(was.age)) return;

@@ -3651,6 +3651,46 @@ def stops_links(browser):
     ctx_svg.close(); ctx_gl.close()
 
 
+# ----- part liveclock (DESIGN-V2-G3.md 10.3, step 7's proof) on the SVG page -------------------------------------------
+# The fixture's stars (open, new, merged, closed) beside a roadmap, and the SVG's clock frozen at T: graph.testClock, and
+# each star's CSS animations (nova, appearance, fade) paused at its age at T (the twinkle is computed, not read back).
+LIVE_ITEMS = """id => { const item = (n, state, fresh) => ({ key: n + '@' + id, roadmapId: id, number: n, title: 'Check ' + n, url: 'https://example.invalid/' + n, user: 'checker', state, fresh });
+  return [item(92001, 'open', false), item(92002, 'open', true), item(92003, 'merged', false), item(92004, 'closed', false)]; }"""
+FREEZE_SVG = """T => { const g = TauExplorer.graph; g.testClock = T;
+  for (const star of g.layers.live.node().children) { if (!star.__data__) continue; const age = T - star.__since;
+    if (star.getAnimations) star.getAnimations({ subtree: true }).forEach(a => { if (a.animationName === 'tau-live-twinkle') return; a.pause(); a.currentTime = Math.max(0, age); }); }
+  g.render(); if (g.paintStars) g.paintStars(); }"""
+# The fixture's stars given at fixed ages (restoreState), then frozen at their clocks' T on either renderer.
+LIVE_AT = """([items, ages]) => { const g = TauExplorer.graph, now = performance.now(), stars = {};
+  items.forEach((it, i) => { const state = it.state === 'merged' ? 'merged' : it.state === 'closed' ? 'closed' : it.fresh ? 'new' : 'open'; stars[it.key] = { state, age: ages[i], born: ages[i] + 1234 }; });
+  g.testClock = now; const st = g.captureState(); st.live = items; st.stars = stars; g.restoreState(st); return now; }"""
+SVG_LOOKS = """() => { const g = TauExplorer.graph, still = !!(g.reducedMotion && g.reducedMotion.matches), out = {};
+  for (const s of g.layers.live.node().children) { if (!s.__data__) continue; const l = g.starLook(s, g.now(), still, {}); out[s.__data__.key] = [l.opacity, l.scale, l.group]; } return out; }"""
+GL_LOOK_AT = """() => { const g = TauExplorer.graph, still = !!(g.reducedMotion && g.reducedMotion.matches), out = {};
+  const recs = TauGLLiveStars.place(g.liveItems, g.universe, g.landedOwners || new Map(), g.umbrellaChildren(), s => s);
+  for (const s of g.layers.live.node().children) { if (!s.__data__) continue; const r = recs.find(x => x.key === s.__data__.key);
+    const l = TauGLLiveStars.look(r, { state: s.__state, since: s.__since, born: s.__born }, g.now(), still, {}); out[s.__data__.key] = [l.opacity, l.scale, l.group]; } return out; }"""
+
+
+def live_clock(browser):
+    ctx, svg = open_page(browser, 'svg', viewport={'width': 1440, 'height': 900}, device_scale_factor=1)
+    roadmap = svg.evaluate(G3_ROADMAP)
+    items = svg.evaluate(LIVE_ITEMS, roadmap)
+    for ages in ([1500, 1500, 500, 2000], [800, 400, 960, 3900], [5000, 4000, 4000, 1000]):
+        T = svg.evaluate(LIVE_AT, [items, ages])
+        svg.evaluate(FREEZE_SVG, T)
+        a = svg.evaluate(SVG_LOOKS); svg.wait_for_timeout(500); b = svg.evaluate(SVG_LOOKS)
+        record('Live clock %s: with testClock set and the CSS animations paused, starLook read 500 ms apart is equal' % ages, a == b and len(a) == 4, [a, b])
+        want = svg.evaluate(GL_LOOK_AT)
+        worst = max(abs(x - y) for k in a for x, y in zip(a[k], want[k]))
+        numbers['live clock %s' % ages] = {'svg': a, 'live-stars.js': want, 'worst': worst}
+        record('Live clock %s: the paused SVG look equals live-stars.js\'s at that age within .01' % ages, worst <= .01, numbers['live clock %s' % ages])
+    # A travel started with testClock set reaches its end (the camera keeps the real clock).
+    end = svg.evaluate("""async id => { const g = TauExplorer.graph; g.testClock = 5; g.zoomTo(id, true); await new Promise(r => setTimeout(r, 2000)); const out = { busy: g.busy, k: g.transform.k }; g.testClock = null; return out; }""", roadmap)
+    record('Live clock: a camera travel started with testClock set completes', not end['busy'], end)
+    ctx.close()
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch(headless=True, args=LAUNCH, **({'executable_path': chrome} if gpu and chrome else {}))
     probe = browser.new_page()
@@ -3659,7 +3699,7 @@ with sync_playwright() as p:
     numbers['context'] = info
     record('A WebGL2 context is available', bool(info), info)
     for part, run in (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks), ('names', names), ('namepix', namepix), ('picking', picking), ('highlight', highlight), ('stops', stops), ('hovercost', hovercost), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors),
-                      ('linkmeasure', link_measure), ('links', links_part), ('picking-links', picking_links), ('card', card_part), ('stops-links', stops_links)):
+                      ('linkmeasure', link_measure), ('links', links_part), ('picking-links', picking_links), ('card', card_part), ('stops-links', stops_links), ('liveclock', live_clock)):
         if only in (None, part):
             profile_mark(part)
             run(browser)
