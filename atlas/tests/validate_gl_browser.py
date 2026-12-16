@@ -228,14 +228,15 @@ def record(name, ok, detail=None):
 
 # A settle that ends when the page is at rest rather than after a fixed time (rank 5 of the test-speed review): no
 # frame asked for, no labels or release due, no idle, focus, stops or disk timer, the camera not travelling, the fonts
-# loaded, for two frames in a row; then the two frames the fixed settle ended with. At most ms (then as before: the
-# fixed wait's time has passed). Used where the step before is synchronous (a camera set, a style tag, a test switch,
+# loaded, for two frames in a row (those are the two frames the fixed settle ended with). At most ms, then two
+# frames (as the fixed wait). Used where the step before is synchronous (a camera set, a style tag, a test switch,
 # a render): the pictures are those of the same state as after the fixed wait.
 SETTLE_QUIET = """ms => new Promise(done => { const t0 = performance.now(); let calm = 0; const check = () => {
   const p = window.TauExplorer && TauExplorer.graph, gs = p ? [p, p.printTwin && p.printTwin.graph].filter(Boolean) : [];
   const quiet = document.fonts.status === 'loaded' && gs.every(g => !g.labelsDue && !g.renderScheduled && !g.idleTimer && !g.releaseDue && !g.busy && !g.diskAnimating && !g.focusTimer && !g.stopsTimer);
   calm = quiet ? calm + 1 : 0;
-  if (calm >= 2 || performance.now() - t0 > ms) return requestAnimationFrame(() => requestAnimationFrame(() => done(quiet)));
+  if (calm >= 2) return done(true);  // two calm frames already passed
+  if (performance.now() - t0 > ms) return requestAnimationFrame(() => requestAnimationFrame(() => done(false)));
   requestAnimationFrame(check); }; requestAnimationFrame(check); })"""
 
 
@@ -2258,10 +2259,12 @@ def name_shots(svg, gl, svg_hide, gl_mode, svg_extra=None, keep_svg=None, keep_g
     style = svg.add_style_tag(content=svg_extra) if svg_extra else None
     if take_gl:
         gl.evaluate("m => { const g = TauExplorer.graph; g.testNames = m; g.render(); }", gl_mode)
+    # Fixed settles here (not quiet): with the quiet settle the SVG page's ring labels' pair once had 76% of its own
+    # pixels outside the labels (not judged; rh-b a1 run): the page changes after it reports itself at rest.
     if take_svg:
-        settle(svg, 300, quiet=True)
+        settle(svg, 300)
     if take_gl:
-        settle(gl, 300, quiet=True)
+        settle(gl, 300)
     a = shot(svg) if take_svg else keep_svg[0]
     b = shot(gl) if take_gl else keep_gl[0]
     if style:
@@ -2270,9 +2273,9 @@ def name_shots(svg, gl, svg_hide, gl_mode, svg_extra=None, keep_svg=None, keep_g
     if take_gl:
         gl.evaluate("() => { const g = TauExplorer.graph; g.testNames = false; g.render(); }")
     if take_svg:
-        settle(svg, 300, quiet=True)
+        settle(svg, 300)
     if take_gl:
-        settle(gl, 300, quiet=True)
+        settle(gl, 300)
     base_svg = shot(svg) if take_svg else keep_svg[1]
     base_gl = shot(gl) if take_gl else keep_gl[1]
     if style:

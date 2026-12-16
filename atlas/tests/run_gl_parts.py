@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The GL suite (validate_gl_browser.py) with its parts side by side, for a machine to oneself.
 
-  run_gl_parts.py [--jobs N] [--logs DIR] [--parts a,b,...] [--with-timing] [--times FILE] [--shards N] [--no-pin]
+  run_gl_parts.py [--jobs N] [--logs DIR] [--parts a,b,...] [--with-timing] [--times FILE] [--shards N] [--pin]
                   [--stop] [SUITE ARGS...]
 
 Runs `validate_gl_browser.py --only PART SUITE ARGS` for each part, at most N at once (default 4), longest first by
@@ -18,9 +18,10 @@ Timing parts (TIMING_PARTS: hovercost, namestiming, livetiming) measure millisec
 run on a quiet machine: they are not in the default list; --with-timing runs them one at a time after the others
 have ended, and --parts timing runs them alone (one at a time).
 
-Software runs (no --gpu): each part is pinned to its own share of the cores this runner may use (its affinity, e.g.
-taskset -c 64-71): N slots of cores/N each, so that SwiftShader's threads of N browsers do not all spread over every
-core; when no part is waiting, the cores of finished slots are given to the parts still running. --no-pin: no pinning.
+--pin (software runs): each part pinned to its own share of the cores this runner may use (its affinity, e.g.
+taskset -c 64-71): N slots of cores/N each; when no part is waiting, the cores of finished slots go to the parts still
+running. Off by default: measured on rh-b (8 cores, jobs 4) every part about twice as slow with 2 cores each.
+marks and names run as their pieces (marks-core/-deep/-variants, names-place/-more) when --jobs is 3 or more.
 Starts are 2.5 s apart (the first N), so that N browsers do not all start at once.
 
 Equivalence (DESIGN-V2-G2C.md 9.3, DESIGN-V2-G3.md 10): --parts equivalence-g3 runs every scope g3 sequence of
@@ -46,13 +47,14 @@ from pathlib import Path
 # cores: marks 1428 s, screenshots 1089, clouds 1006, pixels 539, camera 285, export 284, fallback 134, session 104,
 # shapes 12; names 2446 at 6 processes, 2026-12-15). marks runs as its three pieces, names as two; names timing and hover
 # cost are timing parts (TIMING_PARTS).
-PARTS = ['names-place', 'names-more', 'marks-variants', 'marks-core', 'marks-deep', 'screenshots', 'clouds', 'namepix', 'pixels', 'picking', 'highlight', 'stops', 'camera', 'export',
-         'fallback', 'session', 'shapes']
+PARTS = ['names-more', 'names-place', 'clouds', 'screenshots', 'namepix', 'marks-variants', 'marks-core', 'marks-deep', 'pixels', 'picking', 'stops', 'export', 'camera',
+         'highlight', 'fallback', 'session', 'shapes']
 # Step G3's parts (DESIGN-V2-G3.md 10.2): --parts g3.
-PARTS_G3 = ['linkmeasure', 'links', 'picking-links', 'card', 'stops-links', 'liveclock', 'fboidentity', 'live', 'picking-live']
+PARTS_G3 = ['links', 'live', 'card', 'picking-links', 'stops-links', 'fboidentity', 'picking-live', 'linkmeasure', 'liveclock']  # longest first (software, rh-b 2026-12-16)
 # Timing checks: run alone, one at a time (--with-timing, --parts timing).
 TIMING_PARTS = ['hovercost', 'namestiming', 'livetiming']
-ALIASES = {'g3': PARTS_G3, 'timing': TIMING_PARTS, 'marks': ['marks-core', 'marks-deep', 'marks-variants'], 'names': ['names-place', 'names-more']}
+ALIASES = {'g3': PARTS_G3, 'timing': TIMING_PARTS}
+PIECES = {'marks': ['marks-core', 'marks-deep', 'marks-variants'], 'names': ['names-place', 'names-more']}
 HERE = Path(__file__).resolve().parent
 TIMES = HERE / 'gl_part_times.json'
 # The sequences of the checker's scope g2c (validate_equivalence_browser.py, G2C_LEAST).
@@ -65,11 +67,13 @@ EQUIVALENCE_G3 = {'overview': 17, 'names': 22, 'stars': 11, 'focus': 14, 'select
 STAGGER = 2.5  # seconds between the first starts
 
 
-def expand(parts):
+def expand(parts, pieces=True):
     out = []
     for p in parts:
         if p in ALIASES:
             out += ALIASES[p]
+        elif p in PIECES and pieces:
+            out += PIECES[p]
         elif p == 'equivalence-gl':
             out += ['equivalence-gl:' + e for e in EQUIVALENCE]
         elif p == 'equivalence-g3':
@@ -140,11 +144,13 @@ def main():
     times_file = Path(take('--times', str(TIMES)))
     write_times = '--times' in sys.argv
     shards = int(take('--shards', jobs))
-    with_timing, no_pin, stop = flag('--with-timing'), flag('--no-pin'), flag('--stop')
+    with_timing, pin_parts, stop = flag('--with-timing'), flag('--pin'), flag('--stop')
     if not stop and '--no-stop' not in args:
         args.append('--no-stop')
     mode = 'gpu' if '--gpu' in args else 'software'
-    parts = expand(take('--parts', ','.join(PARTS)).split(','))
+    # The pieces of marks and names pay their own browser starts and page loads: used when there are slots for them.
+    default = PARTS if jobs >= 3 else [p for p in PARTS if not p.startswith(('marks-', 'names-'))] + ['marks', 'names']
+    parts = expand(take('--parts', ','.join(default)).split(','), jobs >= 3)
     timing = [p for p in parts if p in TIMING_PARTS] + ([p for p in TIMING_PARTS if p not in parts] if with_timing else [])
     parts = [p for p in parts if p not in TIMING_PARTS]
     try:
@@ -173,7 +179,7 @@ def main():
     jobs_list.sort(key=lambda j: (-j[1], order.get(j[0], -1)))
 
     cores = sorted(os.sched_getaffinity(0))
-    pinning = mode == 'software' and not no_pin and jobs > 1 and len(cores) >= jobs
+    pinning = mode == 'software' and pin_parts and jobs > 1 and len(cores) >= jobs
     slots = [cores[i * len(cores) // jobs:(i + 1) * len(cores) // jobs] for i in range(jobs)] if pinning else None
     free = list(range(jobs))
     waiting, running, done, started, count = [j[0] for j in jobs_list], {}, {}, time.time(), [0]
