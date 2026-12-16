@@ -21,7 +21,7 @@
   // noPeekClose (the sun's leave never closes a peek), removalLeaves (a mark removed by cull or scale gets a leave);
   // G3: linkLeaveNoKeep (a link's leave without keepsHover), liveSuppressed (an open pull request's click suppressed
   // after a pinch), cardAsOut (a move over the card taken as leaving the chart), noBoxCancel (a click on the box keeps
-  // the canvas's press).
+  // the canvas's press); dragRepick (a pan drag's moves picked against the last drawn frame, as before).
   function create(test) { return { under: null, lastMouse: null, down: undefined, up: undefined, test: test || {} }; }
 
   // g: the graph's state as the handlers read it: { hoveredId, hoveredLinkId, diskState, isCoarse, pointerAtTravel,
@@ -81,7 +81,10 @@
     if (m.test.cardAsOut && pick && pick.tier === 'card') pick = null;
     const w = begin(g);
     removal(m, g, w, present, pick);
-    transition(m, g, w, pick, x, y);
+    // During a pan drag the map moves with the pointer, so on the SVG page the element under it stays the same and no
+    // boundary event comes; here the move is picked against the last drawn frame, where the map has not moved yet:
+    // no transition (the next frame's re-pick, frame(), reads the moved map at the mouse's place).
+    if (!g.dragging || m.test.dragRepick) transition(m, g, w, pick, x, y);
     // Sticky focus (g.linkOpen: the object held open, graph-gl.js): over that object its links are picked out too.
     if (pick && pick.tier === 'link' && !g.dragging && !g.isCoarse && !resting(m, g, x, y)) w.hoveredLinkId = g.overHovered && !(g.linkOpen != null && g.linkOpen === g.hoveredId) && g.overHovered(x, y) ? null : pick.id;
     return finish(g, w);
