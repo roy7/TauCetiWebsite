@@ -133,6 +133,7 @@ HIT_GRID = 48
 MIN_DOM = 100_000
 CHROME = None  # --chrome: the browser for GL pages with --gpu
 TAPE_PLAYING = [None]  # the tape the base page is played back from (neutral_diff: no cross-page clock comparison)
+TAPE_RECORDING = [None]  # the tape the base page is recorded on (a sequence that compares the clocks: not replayable)
 
 # ----- in-page probes --------------------------------------------------------------------------------------------
 
@@ -814,6 +815,8 @@ def neutral_diff(a, b, tip=False, focus_head=None, notes=None, drag=False):
         if TAPE_PLAYING[0] is not None and num(da) and num(db):
             # The two pages' deadlines and clocks are compared: a recorded base's are those of another run.
             raise TAPE_PLAYING[0].miss_now('clicksSuppressed differs and the two pages\' clocks would be compared')
+        if TAPE_RECORDING[0] is not None and num(da) and num(db):
+            TAPE_RECORDING[0].cannot('clicksSuppressed compared by the two pages\' clocks')  # it would miss every time
         if num(da) and num(db) and abs(da - db) <= 1500 and 'now' in a and 'now' in b and abs(a['now'] - da) <= 1500 and abs(b['now'] - db) <= 1500:
             qa.pop('clicksSuppressed', None); qb.pop('clicksSuppressed', None)
             excused.append(f'clicksSuppressed read on either side of the window\'s end (deadlines {db - da:+d} ms apart)')
@@ -2504,10 +2507,12 @@ def main():
         if args.svg_refs == 'use':
             return go(base), [base, head_side[0]], 'live'
         base.tape, ok = svg_tape.Tape('record', where, meta={'sequence': name, 'test': refs['test'], 'recorded': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}), False
+        TAPE_RECORDING[0] = base.tape
         try:
             result = go(base)
             ok = True
         finally:
+            TAPE_RECORDING[0] = None
             tape, base.tape = base.tape, None
             if ok:
                 tape.save(relative)

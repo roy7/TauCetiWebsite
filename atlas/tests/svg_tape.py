@@ -36,7 +36,8 @@ import time
 import zipfile
 from pathlib import Path
 
-VERSION = 2  # of the tape format and of the key: bump to drop every tape
+BIG = 1 << 20  # answers longer than this (JSON) are kept as members of their own, read when played
+VERSION = 3  # of the tape format and of the key: bump to drop every tape
 
 
 class TapeMiss(Exception):
@@ -127,6 +128,7 @@ class Tape:
         self.requested = set()  # record: the files the SVG pages loaded
         self.zip = self.tmp = None
         self.blobs = 0
+        self.written = set()  # record: the members written (by content)
         self.missed = None
         if mode == 'record':
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -218,16 +220,19 @@ class Tape:
                 raise
             entry = {'c': sig, 'w': what}
             if isinstance(result, (bytes, bytearray)):
-                name = 'b/%d.png' % self.blobs; self.blobs += 1
-                self.zip.writestr(name, bytes(result), compress_type=zipfile.ZIP_STORED)
-                entry['b'] = name
+                self.blobs += 1
+                entry['b'] = self._member('b', bytes(result), '.png', zipfile.ZIP_STORED)
             elif path[-1] in ('wait_for_function', 'goto', 'close'):
                 entry['r'] = None
                 result = None
             else:
                 try:
                     # Strictly JSON, and a copy: the caller may change the answer it is given (shot() pops a key).
-                    entry['r'] = json.loads(json.dumps(result, allow_nan=True))
+                    text = json.dumps(result, allow_nan=True)
+                    if len(text) > BIG:  # read back only when its call is played (a graph method's answer: the graph)
+                        entry['j'] = self._member('j', text.encode(), '.json', zipfile.ZIP_DEFLATED)
+                    else:
+                        entry['r'] = json.loads(text)
                 except (TypeError, ValueError):
                     self.cannot('an answer that cannot be kept (%s)' % what[:80])
                     entry['r'] = None
@@ -245,7 +250,17 @@ class Tape:
             time.sleep(float(args[0]) / 1000)
         if 'b' in entry:
             return self.zip.read(entry['b'])
+        if 'j' in entry:
+            return json.loads(self.zip.read(entry['j']))
         return entry.get('r')
+
+    def _member(self, folder, data, suffix, how):
+        """A picture or a large answer as a member of its own, stored once however often it recurs."""
+        name = '%s/%s%s' % (folder, hashlib.sha1(data).hexdigest(), suffix)
+        if name not in self.written:
+            self.written.add(name)
+            self.zip.writestr(name, data, compress_type=how)
+        return name
 
     def _miss(self, why):
         if self.missed is None:  # the first reason is the one said (later calls, as the pages close, miss too)
