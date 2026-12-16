@@ -2884,7 +2884,13 @@ def export_and_print(browser):
     record('Print: the universe is as before (D1)', gl.evaluate(FINGERPRINT) == print_before, [print_before, gl.evaluate(FINGERPRINT)])
     # The link card in print (GL page only; the G3 review fix): with a link selected, the GL card (svg.tau-gl-card, DOM
     # over the canvas) is hidden under print media and the hidden SVG graph's card is the only g.tau-link-card shown.
-    chosen = gl.evaluate("() => { const g = TauExplorer.graph, l = g.debugState().links; g.selectedLinkId = l.length ? l[0].id : null; g.render(); return g.selectedLinkId; }")
+    # Links show only round an active object: the most linked roadmap made active (hoveredId, as LINK_STATE does).
+    link_roadmap = gl.evaluate(G3_ROADMAP)
+    # This part's GL page draws no links (open_page: testLinks.none, G1-G2c parts): switched on for this check only.
+    why = gl.evaluate("id => { const g = TauExplorer.graph; window.__ownTestLinks = g.testLinks; g.testLinks = null; g.hoveredId = id; g.render(); const l = g.debugState().links; g.selectedLinkId = l.length ? l[0].id : null; g.render();"
+                      " return { id, active: g.activeId(), links: l.length, stats: g.debugState().gl.links, lost: !!g.lost, edges: (TauExplorer.getUniverse().constellationEdges || []).length, idx: !!g.edgeIndex, sel: g.selectedLinkId }; }", link_roadmap)
+    numbers['print: the link card selection'] = why
+    chosen = why['sel']
     settle(gl, 300)
     card_look = """() => { const c = document.querySelector('svg.tau-gl-card'), shown = e => { for (let n = e; n && n.nodeType === 1; n = n.parentNode) if (getComputedStyle(n).display === 'none') return false; return getComputedStyle(e).visibility === 'visible'; };
       const cards = [...document.querySelectorAll('g.tau-link-card')]; return { glCard: c && getComputedStyle(c).display, cards: cards.length, shown: cards.filter(shown).length, twinShown: cards.filter(e => shown(e) && e.closest('.tau-gl-twin')).length }; }"""
@@ -2893,8 +2899,15 @@ def export_and_print(browser):
     gl.emulate_media(media='print'); settle(gl, 300)
     card_print = gl.evaluate(card_look)
     gl.emulate_media(media='screen'); gl.evaluate("() => window.dispatchEvent(new Event('afterprint'))")
-    gl.evaluate("() => { const g = TauExplorer.graph; g.selectedLinkId = null; g.render(); }"); settle(gl, 300)
-    numbers['print: the link card (screen, print)'] = {'link': chosen, 'screen': card_screen, 'print': card_print}
+    # Control: the print rule's hiding of the GL card overridden (a more specific rule): the print check must fail.
+    gl.evaluate("() => { const s = document.createElement('style'); s.className = 'tau-check-card-print'; s.textContent = '@media print { html body svg.tau-gl-card { display: block !important; } }'; document.head.appendChild(s); }")
+    gl.evaluate("() => window.dispatchEvent(new Event('beforeprint'))")
+    gl.emulate_media(media='print'); settle(gl, 300)
+    card_control = gl.evaluate(card_look)
+    gl.emulate_media(media='screen'); gl.evaluate("() => { window.dispatchEvent(new Event('afterprint')); document.querySelectorAll('style.tau-check-card-print').forEach(s => s.remove()); }")
+    gl.evaluate("() => { const g = TauExplorer.graph; g.selectedLinkId = null; g.hoveredId = null; g.testLinks = window.__ownTestLinks; g.render(); }"); settle(gl, 300)
+    numbers['print: the link card (screen, print)'] = {'link': chosen, 'screen': card_screen, 'print': card_print, 'control (GL card shown in print)': card_control}
+    record('Print control, the GL card left shown in print fails the print check', not (card_control['glCard'] == 'none' and card_control['shown'] == 1 and card_control['twinShown'] == 1), card_control)
     record('Print: a link selected for the card check', chosen is not None, chosen)
     record('Print: on screen the GL link card shows (one card shown)', card_screen['glCard'] != 'none' and card_screen['shown'] == 1, numbers['print: the link card (screen, print)'])
     record('Print: in print svg.tau-gl-card is hidden and the hidden SVG graph\'s card is the only one shown', card_print['glCard'] == 'none' and card_print['shown'] == 1 and card_print['twinShown'] == 1,
@@ -4128,10 +4141,21 @@ def live_clock(browser):
     # A travel started with testClock set reaches its end (the camera keeps the real clock). Polled every 100 ms for up
     # to 6 s (was one read after a fixed 2 s: the software SVG page was still travelling then, k 2.94, G3 run 3), and the
     # camera must have moved (a travel that never started is not one that completed).
-    end = svg.evaluate("""async id => { const g = TauExplorer.graph, k0 = g.transform.k, t0 = performance.now(); g.testClock = 5; g.zoomTo(id, true);
+    # Controls (mode): 'stuck', the travel's end never comes (busy held true: the check must see it busy at 6 s);
+    # 'none', no travel (an id not on the map: the camera does not move).
+    travel = """async ([id, mode]) => { const g = TauExplorer.graph, k0 = g.transform.k, t0 = performance.now(); g.testClock = 5; g.zoomTo(mode === 'none' ? 'no-such-node' : id, true);
+      if (mode === 'stuck') Object.defineProperty(g, 'busy', { configurable: true, get: () => true, set: () => {} });
       await new Promise(r => setTimeout(r, 100)); while (g.busy && performance.now() - t0 < 6000) await new Promise(r => setTimeout(r, 100));
-      const out = { busy: g.busy, k0, k: g.transform.k, ms: Math.round(performance.now() - t0) }; g.testClock = null; return out; }""", roadmap)
-    record('Live clock: a camera travel started with testClock set completes (polled, up to 6 s) and moved the camera', not end['busy'] and end['k'] != end['k0'], end)
+      const out = { busy: g.busy, k0, k: g.transform.k, ms: Math.round(performance.now() - t0) }; if (mode === 'stuck') { delete g.busy; g.busy = false; } g.testClock = null; return out; }"""
+    done = lambda e: not e['busy'] and e['k'] != e['k0']
+    end = svg.evaluate(travel, [roadmap, None])
+    record('Live clock: a camera travel started with testClock set completes (polled, up to 6 s) and moved the camera', done(end), end)
+    svg.evaluate("() => { TauExplorer.graph.fitAll(false); }"); settle(svg, 300)
+    for mode in ('stuck', 'none'):
+        bad = svg.evaluate(travel, [roadmap, mode])
+        numbers['live clock travel control %s' % mode] = bad
+        record('Live clock control, a travel %s fails the check' % ('whose end never comes' if mode == 'stuck' else 'that never starts'), not done(bad), bad)
+        svg.evaluate("() => { TauExplorer.graph.fitAll(false); }"); settle(svg, 300)
     ctx.close()
 
 
@@ -4213,7 +4237,12 @@ def fbo_identity(browser):
 # of it with four stars). The mean stays 3.3: the core's edge moves by about 1/(24 r) px (.04 px at r ~ 1 px), a few
 # levels on a ring of a few pixels a star, about +.1-.3 on 1.0-1.8 (an estimate, not measured). 'Live' (grow 2 and
 # more: cores of several px, where the two fills differ by under 1%) was set before a442d40 and is unchanged.
-LIMITS.update({'Live': {'light': .01, 'mean': 1.4}, 'Small live': {'light': .08, 'mean': 3.3}})
+# Measured (G3 closing run, 2026-12-16, rh-b, exact-area core, overview cameras compared round the stars), light
+# |GL/SVG - 1| and the largest channel mean: GPU ratio 1 .0044-.0066 / 1.29, ratio 2 and phone .0028-.0029 / .96,
+# reduced motion .0063 / 1.51; software ratio 1 .0056-.0167 / 1.48, ratio 2 and phone .0040-.0041 / 1.22, reduced
+# motion .0272 / 1.84. GL's stars carry .4-2.7% less light at grow 1 (0.3-0.4% more at ratio 2): under what the eye sees.
+# 'Small live' light .08 (the estimate) -> .05, about 1.8 times the largest measured (as the mean, 3.3 for 1.84).
+LIMITS.update({'Live': {'light': .01, 'mean': 1.4}, 'Small live': {'light': .05, 'mean': 3.3}})
 LIVE_KIND = ('canvas.tau-live-canvas', ['live'])
 # One open star on every mapped roadmap with layers (the z-order control's test universe of stars).
 LIVE_MANY = """() => TauExplorer.getUniverse().constellations.filter(c => !c.unmapped && (c.starIds || []).length).map((c, i) => ({ key: (93000 + i) + '@' + c.id, roadmapId: c.id, number: 93000 + i, title: 'Check ' + i, url: 'https://example.invalid/m' + i, user: 'checker', state: 'open', fresh: false }))"""
@@ -4354,25 +4383,28 @@ def live_timing(browser):
     framed = gl.evaluate("id => { const g = TauExplorer.graph, t = g.transformWithHeadroom(g.footprint(id), 36, 8); return { x: t.x, y: t.y, k: t.k, width: g.width, height: g.height }; }", roadmap)
     # Centred on the stars at the roadmap's framing scale (they lie on its cloud's outskirts, off a framing centred on
     # the roadmap; the first run found none in view).
-    gl.evaluate("items => TauExplorer.graph.__ownSetLive(items)", items)
+    gl.evaluate("items => { TauExplorer.graph.__ownSetLive(items); }", items)
     framed = gl.evaluate("c => { const g = TauExplorer.graph, s = (g.liveStars || []).filter(q => q.state === 'open'); if (!s.length) return c; const x = s.reduce((a, q) => a + q.x, 0) / s.length, y = s.reduce((a, q) => a + q.y, 0) / s.length;"
                          " return { x: g.width / 2 - x * c.k, y: g.height / 2 - y * c.k, k: c.k, width: g.width, height: g.height }; }", framed)
     camera_to(gl, framed); settle(gl, 400)
     # Twinkling only (open stars, real clock): 15 top frames a second, no map part.
-    gl.evaluate("items => TauExplorer.graph.__ownSetLive(items.filter(i => i.state === 'open' && !i.fresh))", items); settle(gl, 400)
+    gl.evaluate("items => { TauExplorer.graph.__ownSetLive(items.filter(i => i.state === 'open' && !i.fresh)); }", items); settle(gl, 400)
     got = gl.evaluate(LIVE_FRAMES, 2000)
     numbers['livetiming twinkle'] = got
     # 26-36: 15 a second is a timer of 1000/15 - 8 ms then the next animation frame; headless Chrome's frames follow no
     # display (no vsync), so there the frame comes 58.7 ms after the last: 17 a second, 35 seen in 2 s (G3 run; was 26-32).
     record('Livetiming: twinkling stars in view give 26-36 top frames in 2 s and no map frame', 26 <= got['topFrames'] <= 36 and got['frames'] == 0, got)
     # A nova: top frames at the display rate until 8 s, then none for a merged-only view (the camera on the merged star).
+    # Every setLive here returns nothing: setLive returns the graph, and an evaluate that answers with it has Playwright
+    # serialise the whole graph object, 15-17 s (3.4 s of it the page's main thread), so the nova was over before the
+    # next call (the 'nova stall', diag21, G3 closing run).
     # A nova plays when a pull request seen open turns merged (its state's change starts it, on both pages); one first
     # seen merged shows none (the fixture's merged item was first set at the part's start, and a new key first seen
     # merged is past its flare: nothing drawn on the SVG page either; diag16/diag19, G3 run 3). So: a new key, open, then
     # merged.
     gl.evaluate("items => { const i = items.find(x => x.state === 'merged'), n = i.number + 10, it = { ...i, number: n, key: n + '@' + i.roadmapId, state: 'open', fresh: false }; TauExplorer.graph.__ownSetLive([it]); window.__novaItem = it; }", items)
     settle(gl, 300)
-    gl.evaluate("() => TauExplorer.graph.__ownSetLive([{ ...window.__novaItem, state: 'merged' }])")
+    gl.evaluate("() => { TauExplorer.graph.__ownSetLive([{ ...window.__novaItem, state: 'merged' }]); }")
     nova_at = gl.evaluate("c => { const g = TauExplorer.graph, s = (g.liveStars || [])[0]; if (s) g.restoreCamera({ x: g.width / 2 - s.x * c.k, y: g.height / 2 - s.y * c.k, k: c.k, width: g.width, height: g.height }); g.render(); const ck = s && g.liveClocks.get(s.key); return s ? [s.key, s.state, g.debugState().live.length, ck && g.now() - ck.since, g.testClock, ck && TauGLLiveStars.look(s, ck, g.now(), false, {})] : null; }", framed); settle(gl, 100)
     numbers['livetiming nova star'] = nova_at
     early = gl.evaluate(LIVE_FRAMES, 2000)
@@ -4381,7 +4413,7 @@ def live_timing(browser):
     numbers['livetiming nova'] = [early, late]
     record('Livetiming: a nova draws top frames at the display rate, then none after 8 s', early['topFrames'] >= 50 and late['topFrames'] == 0 and early['frames'] == 0, [early, late])
     # No star in view: none.
-    gl.evaluate("items => TauExplorer.graph.__ownSetLive(items.filter(i => i.state === 'open' && !i.fresh))", items)
+    gl.evaluate("items => { TauExplorer.graph.__ownSetLive(items.filter(i => i.state === 'open' && !i.fresh)); }", items)
     gl.evaluate("() => { const g = TauExplorer.graph, c = g.captureCamera(); g.restoreCamera({ ...c, x: c.x + 20000, y: c.y + 20000 }); }"); settle(gl, 400)
     got = gl.evaluate(LIVE_FRAMES, 2000)
     record('Livetiming: no star in view, no frame', got['topFrames'] == 0 and got['frames'] == 0, got)
