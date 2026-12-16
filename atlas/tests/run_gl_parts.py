@@ -14,7 +14,9 @@ stays the gate before a commit goes out.
                     is; --list prints the selection as --parts and exits, for a run elsewhere).
   --smoke           a fixed short set touching every layer once (SMOKE_PARTS: each GL suite part stops after its
                     first camera, validate_gl_browser.py --smoke; one equivalence sequence). Plays recorded SVG
-                    references and never records them (a part with none runs its SVG pages live).
+                    references and never records them (a part with none runs its SVG pages live). The
+                    equivalence sequence needs the site: the page URL in SUITE ARGS, or --eq-site DIR (the folder
+                    that holds atlas/index.html) to keep the GL parts on their default page and its references.
 
 Runs `validate_gl_browser.py --only PART SUITE ARGS` for each part, at most N at once (default 4), longest first by
 the measured times in FILE (--times, default gl_part_times.json beside this file; parts not in it first, then the
@@ -115,7 +117,12 @@ def expand(parts, pieces=True):
     return list(dict.fromkeys(out))
 
 
+EQ_SITE = [None]  # --eq-site DIR: the equivalence shards' site (else from the page URL in SUITE ARGS)
+
+
 def site_of(args):
+    if EQ_SITE[0]:
+        return Path(EQ_SITE[0]).resolve()
     page = next((a for a in args if not a.startswith('--') and ('index.html' in a or a.startswith('file:'))), None)
     return Path(page.replace('file://', '')).resolve().parents[1] if page else HERE.parents[1]
 
@@ -221,6 +228,7 @@ def main():
     # The pieces of marks and names pay their own browser starts and page loads: used when there are slots for them.
     default = PARTS if jobs >= 6 else [p for p in PARTS if not p.startswith(('marks-', 'names-'))] + ['marks', 'names']
     listing, smoke = flag('--list'), flag('--smoke')
+    EQ_SITE[0] = take('--eq-site', None)
     if '--changed' in args:
         i = args.index('--changed'); args.pop(i)
         base = args.pop(i) if i < len(args) and not args[i].startswith('--') and is_rev(args[i]) else None
