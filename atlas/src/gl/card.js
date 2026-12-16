@@ -37,7 +37,7 @@ svg.tau-gl-card .tau-link-card [data-end]:hover text { fill: #f0e4c8; text-decor
       // (null). Made again only when the content's key (with the fonts' version) changed. Returns its size { w, h }.
       update(next, fontsVersion) {
         if (!next) { if (g) { g.remove(); g = null; } key = null; size = null; placed = null; content = null; rect = null; return null; }
-        const k = [next.linkId, next.coarse, next.caption, next.ends[0][0], next.ends[0][2], next.ends[1][0], next.ends[1][1], next.ends[1][2], fontsVersion].join('\u0001');
+        const k = [next.linkId, next.coarse, next.caption, next.ends[0][0], next.ends[0][1], next.ends[0][2], next.ends[1][0], next.ends[1][1], next.ends[1][2], fontsVersion].join('\u0001');
         if (g && k === key) return size;
         key = k; content = next; rect = null;
         if (!g) { g = el(svg, 'g', { class: 'tau-link-card' }); g.style.pointerEvents = 'auto'; placed = null; }
@@ -64,17 +64,22 @@ svg.tau-gl-card .tau-link-card [data-end]:hover text { fill: #f0e4c8; text-decor
         size = { w, h };
         return size;
       },
-      // Its place in view units (graph.js 2325-2327), written only when it changed; its client rect then read once and
-      // kept (hover and pick read it, not the layout).
+      // Its place in view units (graph.js 2325-2327), written only when it changed; its rect then read once and kept
+      // (hover and pick read it, not the layout).
       place(x, y) {
         if (!g || (placed && placed[0] === x && placed[1] === y)) return false;
         g.setAttribute('transform', `translate(${x},${y})`); placed = [x, y]; rect = null;
         return true;
       },
-      // The card's box's client rect, kept until the card changes or moves.
+      // The card's box's rect relative to the box's corner (CSS px, as the box's points), kept until the card changes,
+      // moves or the view changes. Relative to the box, not the viewport: a scroll of the page or a layout shift above
+      // the box moves both together, so the kept rect stays true (the card lies in the box).
       rect() {
         if (!g) return null;
-        if (!rect) { const r = g.querySelector('.tau-link-card-box').getBoundingClientRect(); rect = { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; }
+        if (!rect) {
+          const r = g.querySelector('.tau-link-card-box').getBoundingClientRect(), o = container.getBoundingClientRect();
+          rect = { left: r.left - o.left, top: r.top - o.top, right: r.right - o.left, bottom: r.bottom - o.top };
+        }
         return rect;
       },
       forget() { rect = null; },

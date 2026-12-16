@@ -183,6 +183,9 @@ void main() { colour = u_linear > .5 ? texture(u_map, (gl_FragCoord.xy + .5) / u
       copy(target, how) {
         const w = target.width, h = target.height;
         if ((how === 'blit' || !how) && !refused) {
+          // Before the first blit, errors left by earlier calls are drained, so that the one read after it is the blit's
+          // own (an earlier error is not taken for a refusal, nor does it hide one). At most a few: one per flag.
+          if (!tried) for (let n = 0; n < 8 && gl.getError() !== gl.NO_ERROR; n++) { /* drained */ }
           gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.fbo); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
           gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
           // A driver that refuses the blit says so once (INVALID_OPERATION); the quad from then on.

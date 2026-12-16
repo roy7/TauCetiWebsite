@@ -60,7 +60,8 @@
       return o;
     }
     // As a CSS animation of that period, delayed by the phase (an open one's: a closed one's is cleared), from when it appeared.
-    const period = star.period * 1000, local = now - clock.born - (star.itemState === 'open' && !t.noPhase ? star.phase * 1000 : 0), p = ((local % period) + period) % period / period;
+    // (A period not above 0, never made by place, would give NaN: the interval's start then.)
+    const period = star.period * 1000, local = now - clock.born - (star.itemState === 'open' && !t.noPhase ? star.phase * 1000 : 0), p = period > 0 ? ((local % period) + period) % period / period : 0;
     if (t.linear) { let i = 0; while (i < TWINKLE.length - 2 && p >= TWINKLE[i + 1][0]) i++; const a = TWINKLE[i], b = TWINKLE[i + 1], e = (p - a[0]) / (b[0] - a[0]); o.opacity = a[1] + (b[1] - a[1]) * e; o.scale = a[2] + (b[2] - a[2]) * e; }
     else twinkleFast(p, o);
     if (state === 'new') { o.group = easeOut(Math.min(1, age / APPEAR_MS)); o.change = age < APPEAR_MS ? 2 : 1; }

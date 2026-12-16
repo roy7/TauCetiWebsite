@@ -16,6 +16,8 @@
   // with no stroke-width has the initial 1 in its own user units: half a unit round the hit's edge. Measured on the SVG
   // page in G2c step 2 (validate_gl_browser.py, picking: the boundary's radius against hitR and hitR + .5).
   const BAND = .5;
+  // A link's quadratic (c: a, m, b) at u, each coordinate (no array).
+  const qx = (c, u) => { const v = 1 - u; return v * v * c[0] + 2 * v * u * c[2] + u * u * c[4]; }, qy = (c, u) => { const v = 1 - u; return v * v * c[1] + 2 * v * u * c[3] + u * u * c[5]; };
   const TIERS = ['card', 'name', 'live', 'artefact', 'planet', 'star', 'link', 'roadmap', 'core', 'disk'];
   const KIND = { roadmap: 'constellation', star: 'star', artefact: 'artefact', core: 'core' };
 
@@ -118,19 +120,22 @@
         const line = l.poly ? l : l.line(), ts = line.ts, poly = line.poly;
         if (ts.length < 2) continue;
         const c = l.c, s0 = test.untrimmed ? 0 : l.cut[0], t0 = test.untrimmed ? 1 : l.cut[1];
-        const at = u => { const v = 1 - u; return [v * v * c[0] + 2 * v * u * c[2] + u * u * c[4], v * v * c[1] + 2 * v * u * c[3] + u * u * c[5]]; };
-        // Butt ends: a point behind either end's cap line (across the curve's tangent there) is not on this link.
+        // (Scalars only: this runs per link in reach on every pointer move.)
+        // Butt ends: a point behind either end's cap line (across the curve's tangent there, the quadratic's exact
+        // derivative 2((1 - u)(c1 - c0) + u(c2 - c1))) is not on this link.
         if (butt) {
-          const p = at(s0), q = at(Math.min(t0, s0 + 1e-6)), e = at(t0), f = at(Math.max(s0, t0 - 1e-6));
-          if ((mx - p[0]) * (q[0] - p[0]) + (my - p[1]) * (q[1] - p[1]) < 0 || (mx - e[0]) * (f[0] - e[0]) + (my - e[1]) * (f[1] - e[1]) < 0) continue;
+          const px = qx(c, s0), py = qy(c, s0), ex = qx(c, t0), ey = qy(c, t0);
+          const dsx = (1 - s0) * (c[2] - c[0]) + s0 * (c[4] - c[2]), dsy = (1 - s0) * (c[3] - c[1]) + s0 * (c[5] - c[3]);
+          const dtx = (1 - t0) * (c[2] - c[0]) + t0 * (c[4] - c[2]), dty = (1 - t0) * (c[3] - c[1]) + t0 * (c[5] - c[3]);
+          if ((mx - px) * dsx + (my - py) * dsy < 0 || (mx - ex) * dtx + (my - ey) * dty > 0) continue;
         }
         // The walk over the polyline's part of [s0, t0] (all of it with a whole line).
         const s = Math.max(s0, ts[0]), t = Math.min(t0, ts[ts.length - 1]);
         if (!(t >= s)) continue;
-        let [ax, ay] = at(s), j = 0;
+        let ax = qx(c, s), ay = qy(c, s), j = 0;
         while (j < ts.length && ts[j] <= s) j++;
         for (;;) {
-          const last = j >= ts.length || ts[j] >= t, [bx, by] = last ? at(t) : [poly[2 * j], poly[2 * j + 1]];
+          const last = j >= ts.length || ts[j] >= t, bx = last ? qx(c, t) : poly[2 * j], by = last ? qy(c, t) : poly[2 * j + 1];
           const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
           const u = L2 > 0 ? Math.max(0, Math.min(1, ((mx - ax) * dx + (my - ay) * dy) / L2)) : 0;
           const ex = ax + dx * u - mx, ey = ay + dy * u - my;
