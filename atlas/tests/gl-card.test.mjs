@@ -46,6 +46,9 @@ test('rect: relative to the box, and still true after the page scrolls (box and 
   scroll = 120;
   const kept = card.rect();
   assert.deepEqual({...kept}, {left: 100, top: 40, right: 280, bottom: 100});
+  // Kept, not read again: the layout is not asked while the card stays (a changed layout read is not seen until a move).
+  rectEl.at = () => ({left: 0, top: 0, right: 1, bottom: 1});
+  assert.deepEqual({...card.rect()}, {left: 100, top: 40, right: 280, bottom: 100});
   // Read afresh after a move: the same, relative to the box.
   card.place(101, 40); rectEl.at = () => ({left: 151, top: 240 - scroll, right: 331, bottom: 300 - scroll});
   assert.deepEqual({...card.rect()}, {left: 101, top: 40, right: 281, bottom: 100});

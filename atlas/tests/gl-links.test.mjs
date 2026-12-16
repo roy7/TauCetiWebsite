@@ -381,13 +381,15 @@ test('build at k ~ 1000 with 254 links: the region\'s pieces keep the drawn sag 
   // And each piece in view sags at most .25 px.
   for (let j = j0; j <= j1; j++) assert.ok(sag(links[0], j / nn, (j + 1) / nn, scale) <= .25 * 1.0001);
   assert.ok(part.count <= L.LINK_PIECES_MAX);
+  // Sized to what it made (no empty end pieces here): the windows' pieces and the heads.
+  assert.equal(part.data.length, part.count * F);
 });
 
 test('spans and writeSpans: no piece of no length where s n or t n rounds past a whole step', () => {
   // .7 x 10 = 7.000000000000001: ceil - 1 reaches piece 7, which [.3, .7] leaves empty.
   assert.deepEqual(P(L.spans(10, .3, .7)), [[.3, .4], [.4, .5], [.5, .6], [.6, .7]]);
   const link = fixedLink(), out = new Float32Array(64 * L.LINK_FLOATS);
-  for (const [n, s, t] of [[10, .3, .7], [22, 15 / 22, 1], [25, 0, 7 / 25], [23, 13 / 23, 1], [29, 0, 15 / 29]]) {
+  for (const [n, s, t] of [[10, .3, .7], [22, 15 / 22, 1], [25, 0, 7 / 25], [23, 13 / 23, 1], [29, 0, 15 / 29], [10, .33, .77], [7, .05, .95]]) {
     const sp = L.spans(n, s, t), count = L.writeSpans(out, 0, link, n, s, t, 0);
     assert.equal(count, sp.length, `n ${n} [${s}, ${t}]`);
     // Each instance's ends are the curve's at its span's ends (high + low = the double), its joins its neighbours'
@@ -508,4 +510,17 @@ test('cut into an array: the same s, t as the returned pair', () => {
   const box = new Float64Array(4);
   assert.equal(L.cutBox(link, null, .2, .8, box), box);
   assert.deepEqual([...box], P(L.cutBox(link, null, .2, .8)));
+});
+
+test('counts with windows: passes repeat while a window\'s end pieces keep it over the room', () => {
+  const links = Array.from({length: 4}, (_, i) => fixedLink(60, 'roadmap:' + i)), windows = links.map(() => [.5005, .5015]);
+  // 1024 pieces each, two in each window: 8 + 4 heads over a room of 10. One pass (x .75) still leaves two each.
+  const n = L.counts(links, 16384, .25, 10, windows);
+  assert.ok(n[0] <= 576, 'more than one pass: ' + n[0]);
+});
+
+test('list: an edge with an end missing from the universe is skipped', () => {
+  const u = {byId: new Map([['a', {id: 'a', level: 'constellation', x: 0, y: 0, r: 3}], ['b', {id: 'b', level: 'constellation', x: 100, y: 0, r: 3}]]),
+    constellationEdges: [{source: 'a', target: 'zz'}, {source: 'a', target: 'b'}, {source: 'yy', target: 'a'}], starEdges: [], relatedEdges: [], artefactEdges: []};
+  assert.deepEqual(P(L.list(u, L.index(u), 'a', 1, false).map(l => l.id)), ['roadmap:1']);
 });

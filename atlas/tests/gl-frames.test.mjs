@@ -70,7 +70,8 @@ test('a frame already handed out when stop came (its cancel too late) draws noth
   c.window = c;
   vm.runInContext(readFileSync(join(ROOT, 'atlas/src/gl/context.js'), 'utf8'), c);
   const drawn = [], L = new c.TauGL.FrameLoop(part => drawn.push(part));
-  L.request(); L.stop(); queued.shift()();
+  // A request while stopped sets its flags (start draws them) but the late frame still draws nothing.
+  L.request(); L.stop(); L.request(); assert.ok(L.map); queued.shift()();
   assert.deepEqual(drawn, []);
 });
 
