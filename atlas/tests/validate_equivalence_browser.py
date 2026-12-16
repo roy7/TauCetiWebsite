@@ -1973,7 +1973,9 @@ LIVE_SETUP = """([id, ages]) => { const g = TauExplorer.graph, item = (n, state,
   // The page's live feed (live.js) calls setLive with what it fetched (nothing, offline) whenever it looks again: held
   // off from here on, so that the injected stars stay (restoreState's own setLive let through).
   if (!g.__ownSetLive) { g.__ownSetLive = g.setLive; g.setLive = function (list) { return window.__liveHeld ? this : this.__ownSetLive(list); }; }
-  g.testClock = performance.now(); const st = g.captureState(); st.live = items; st.stars = stars; window.__liveHeld = false; g.restoreState(st); window.__liveHeld = true;
+  // testClock fixed (was performance.now(), different on the two pages): since and born are it less the ages, so the
+  // looks are the same; the clock no longer differs between the pages and runs.
+  g.testClock = 100000; const st = g.captureState(); st.live = items; st.stars = stars; window.__liveHeld = false; g.restoreState(st); window.__liveHeld = true;
   if (g.layers) for (const s of g.layers.live.node().children) { if (!s.__data__) continue; const age = g.testClock - s.__since; if (s.getAnimations) s.getAnimations({ subtree: true }).forEach(a => { if (a.animationName !== 'tau-live-twinkle') { a.pause(); a.currentTime = Math.max(0, age); } }); }
   if (g.paintStars) g.paintStars(); else g.render(); }"""
 LIVE_TICK = """(ms) => { const g = TauExplorer.graph; g.testClock += ms;

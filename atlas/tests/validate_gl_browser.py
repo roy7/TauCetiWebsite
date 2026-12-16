@@ -295,6 +295,11 @@ def shot(page, timeout=90000):  # 90 s: an SVG page at scale 900 with dashed lin
 def compare(name, svg, gl, keep=True):
     if svg.shape != gl.shape:
         record(name + ': the two screenshots have the same size', False, [svg.shape, gl.shape])
+        # Under --no-stop record() returns: a result that fails every threshold, not a numpy error that ends the part.
+        inf = float('inf')
+        result = {'mean': [inf, inf, inf], 'share24': inf, 'share12': inf, 'share8': inf, 'block8': inf, 'max': 255, 'size': [list(svg.shape[1::-1]), list(gl.shape[1::-1])], 'error': 'sizes differ'}
+        numbers[name] = result
+        return result
     diff = np.abs(svg - gl)
     worst = diff.max(axis=2)
     result = {'mean': [round(float(diff[..., c].mean()), 4) for c in range(3)], 'share24': round(float((worst > 24).mean()), 6),
@@ -1320,7 +1325,7 @@ def highlight(browser):
         numbers['Highlight the sun focused (measured only; declared width): light SVG, GL'] = [round(float(np.abs(da).sum()) / 3, 1), round(float(np.abs(db).sum()) / 3, 1),
                                                                                                svg.evaluate("() => document.activeElement && document.activeElement.matches(':focus-visible')")]
     else:
-        numbers['Highlight the sun focused'] = 'no sun hit (no disk in the data)'
+        record('Highlight: the SVG page has the sun\'s hit (.tau-core-hit) for the sun\'s focus ring', False, 'no sun hit')
     ctx_svg.close(); ctx_gl.close()
 
 
@@ -1586,7 +1591,8 @@ def hovercost(browser):
                   'first move ms (after the camera change)': moves[0]['ms'] if moves else None, 'steady max ms (moves 2-50)': steady[-1] if steady else None,
                   'slowest moves': sorted(moves, key=lambda m: -m['ms'])[:4], 'hover frame (script ms)': frames}
         numbers['Hover cost at the %s (%s)' % (name, 'GPU' if gpu else 'software')] = result
-        record('Hover cost: a pointer move\'s pick and hover rules at the %s take under 1 ms (median of 50)' % name, bool(ms) and ms[len(ms) // 2] < 1, result)
+        # At least 40 of the 50 moves measured (a move with no measure, ms None, was dropped: a median of a few passed).
+        record('Hover cost: a pointer move\'s pick and hover rules at the %s take under 1 ms (median of 50)' % name, len(ms) >= 40 and ms[len(ms) // 2] < 1, result)
     ctx.close()
 
 
@@ -1929,6 +1935,7 @@ def names_controls(browser):
     numbers['names: a camera where the controls move a name'] = found
     if not found:
         record('Names: a camera is found where the controls move a name', False)
+        ctx_svg.close(); ctx_gl.close()
         return
     a, b = names_at(svg, found), names_at(gl, found)
     same_names('with the controls shown', a, b)
@@ -2165,12 +2172,16 @@ def ink_metrics(da, db, boxes, ratio):
         return np.hypot(gx, gy)
     ga, gb = gray(da), gray(db)
     sharp_svg, sharp_gl = float(gradient(ga)[own].mean()) if own.any() else 0., float(gradient(gb)[own].mean()) if own.any() else 0.
-    offsets = []
+    offsets, missing = [], 0
     for x, y, w, h in boxes:
         x0, y0 = max(0, int((x - 2) * ratio)), max(0, int((y - 2) * ratio))
         x1, y1 = min(W, int(np.ceil((x + w + 2) * ratio))), min(H, int(np.ceil((y + h + 2) * ratio)))
         pa, pb = ga[y0:y1, x0:x1], gb[y0:y1, x0:x1]
-        if pa.sum() < 50 or pb.sum() < 50:
+        if pa.sum() < 50:
+            continue
+        if pb.sum() < 50:
+            # Inked on the SVG page, blank or faint on GL's: a name missing (ink_failures fails it), not one left out.
+            missing += 1
             continue
         yy, xx = np.mgrid[y0:y1, x0:x1]
         ca = np.array([(xx * pa).sum(), (yy * pa).sum()]) / pa.sum()
@@ -2181,7 +2192,7 @@ def ink_metrics(da, db, boxes, ratio):
     return {'stray': round(stray, 4), 'mean': round(mean, 3), 'light svg': round(light_svg, 1), 'light gl': round(light_gl, 1), 'light': round(light_gl / light_svg, 4) if light_svg else None,
             'dark': round(dark_gl / dark_svg, 4) if dark_svg else None,
             'sharpness': round(sharp_gl / sharp_svg, 4) if sharp_svg else None, 'offset median': round(float(np.median(offsets)), 3) if offsets else None,
-            'offset max': round(float(max(offsets)), 3) if offsets else None, 'names': len(offsets), 'own pixels': int(own.sum())}
+            'offset max': round(float(max(offsets)), 3) if offsets else None, 'names': len(offsets), 'names blank on GL': missing, 'own pixels': int(own.sum())}
 
 
 def unjudged(m, kind):
@@ -2210,6 +2221,8 @@ def judged(take, kind):
 def ink_failures(m, limits):
     """The metrics of m outside limits (a dict as NAME_LIMITS, with 'mean' when set)."""
     out = ['not judged'] if m.get('not judged') else []
+    if m.get('names blank on GL'):
+        out.append('names blank on GL')
     for key, limit in limits.items():
         value = m.get(key)
         if value is None:
@@ -3371,6 +3384,8 @@ def link_measure(browser):
         phase = round(((lit[0] + distance) % 8), 2) if lit else None
         out['dash'] = {'period': period, 'phase of the first lit pixel from the path start (mod 8)': phase}
         record('Link measure: the reference dash repeats every 8 px on screen (believed, 1.2)', period == 8, out['dash'])
+    else:
+        record('Link measure: a related (dashed) link is drawn with the references on', False)
     ctx.close()
 
 
@@ -3466,6 +3481,10 @@ def heads_light(svg, gl, da, db):
     return {'heads': len(boxes), 'light svg': round(a / 3, 1), 'light gl': round(b / 3, 1), 'light': abs(1 - b / a) if a else 0. if not b else float('inf')}
 
 
+# The links cameras whose arrowheads all lie off the chart or under marks (light 0 on both pages in every run so far).
+HEADS_OUT_OF_VIEW = ('layer', 'reference deep', 'long link')
+
+
 def links_part(browser):
     (ctx_svg, svg), (ctx_gl, gl) = marks_page(browser, {'width': 1440, 'height': 900})
     svg.add_style_tag(content='.tau-layer-link { display: inline !important; } #graph svg.tau-above .tau-link-card { display: none !important; }')
@@ -3528,8 +3547,14 @@ def links_part(browser):
         heads = heads_light(svg, gl, da, db)
         numbers[label + ' heads'] = heads
         print('VALUES', label + ' heads', json.dumps(heads), flush=True)
-        if heads['heads']:
-            record('Links %s heads: light within the arrowheads\' boxes (limit %s)' % (name, LIMITS[lim + ' heads']['light']), heads['light'] <= LIMITS[lim + ' heads']['light'], heads)
+        # Every camera has arrowhead boxes (HEAD_BOXES: all links' heads, in view or not). Where heads are expected in
+        # view the SVG page must have head light, else the check compared nothing (light 0 against 0 passed); at the
+        # cameras whose heads lie off the chart or under marks (HEADS_OUT_OF_VIEW, seen so on every run) neither page may
+        # have any.
+        if name in HEADS_OUT_OF_VIEW:
+            record('Links %s heads: no arrowhead light on either page (heads out of view here)' % name, heads['heads'] > 0 and heads['light svg'] == 0 and heads['light gl'] == 0, heads)
+        else:
+            record('Links %s heads: light within the arrowheads\' boxes (limit %s)' % (name, LIMITS[lim + ' heads']['light']), heads['heads'] > 0 and heads['light svg'] > 0 and heads['light'] <= LIMITS[lim + ' heads']['light'], heads)
         for control in LINK_CONTROLS_AT.get(name, []):
             gl.evaluate("t => { const g = TauExplorer.graph; g.testLinks = t; g.render(); }", dict(LINK_TESTS)[control])
             bad = mark_compare('Control %s, %s' % (label, control), svg, gl, kind=LINK_KIND, own='union', keep=False, focus=focus)
@@ -3795,7 +3820,9 @@ FREEZE_SVG = """T => { const g = TauExplorer.graph; g.testClock = T;
     if (star.getAnimations) star.getAnimations({ subtree: true }).forEach(a => { if (a.animationName === 'tau-live-twinkle') return; a.pause(); a.currentTime = Math.max(0, age); }); }
   g.render(); if (g.paintStars) g.paintStars(); }"""
 # The fixture's stars given at fixed ages (restoreState), then frozen at their clocks' T on either renderer.
-LIVE_AT = """([items, ages]) => { const g = TauExplorer.graph, now = performance.now(), stars = {};
+# T fixed (was performance.now()): each star's since and born are T less its age, so every look (twinkle from born,
+# CSS from since) is the same as before; only the run-to-run float noise of a moving T is gone (NEON-TESTS-ANSWERS H5).
+LIVE_AT = """([items, ages]) => { const g = TauExplorer.graph, now = 100000, stars = {};
   items.forEach((it, i) => { const state = it.state === 'merged' ? 'merged' : it.state === 'closed' ? 'closed' : it.fresh ? 'new' : 'open'; stars[it.key] = { state, age: ages[i], born: ages[i] + 1234 }; });
   if (!g.__ownSetLive) { g.__ownSetLive = g.setLive; g.setLive = function (list) { return window.__liveHeld ? this : this.__ownSetLive(list); }; }
   g.testClock = now; const st = g.captureState(); st.live = items; st.stars = stars; window.__liveHeld = false; g.restoreState(st); window.__liveHeld = true; return now; }"""
@@ -4011,6 +4038,8 @@ def live_part(browser):
                     near_b, near_c = float(np.abs(b[y0:y1, x0:x1] - a[y0:y1, x0:x1]).sum()), float(np.abs(c[y0:y1, x0:x1] - a[y0:y1, x0:x1]).sum())
                     numbers['live z-order'] = {'star': overlap, 'normal vs svg': near_b, 'names first vs svg': near_c}
                     record('Live z-order: names over the star as on the SVG page (nearer it than names first)', near_b < near_c, numbers['live z-order'])
+                else:
+                    record('Live z-order: the star under a name is in debugState().live', False, overlap)
         ctx_svg.close(); ctx_gl.close()
 
 
