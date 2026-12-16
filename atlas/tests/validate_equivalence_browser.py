@@ -1016,6 +1016,9 @@ class Side:
         # files are not routed through Python.
         ctx.route(re.compile(r'^(?!' + re.escape(origin) + r'/)'), lambda route: route.abort())
         ctx.add_init_script(INFLIGHT)
+        # GL's sticky focus off (graph-gl.js, stickyFocus): GL must follow the SVG renderer's rules here. The SVG page
+        # reads nothing of it.
+        ctx.add_init_script('window.TauGLStickyFocus = false;')
         if SCOPE == 'g2c' and self.renderer == 'svg':
             ctx.add_init_script(NO_LINKS)
         page = ctx.new_page()

@@ -61,6 +61,14 @@
       this.isCoarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
       this.showReferences = false; this.lastFocus = null; this.busy = false;
       this.selectedLinkId = null; this.hoveredLinkId = null; this.diskAnimating = false;
+      // Sticky focus (on unless the page set window.TauGLStickyFocus = false before this graph was made; the checks that
+      // compare GL with the SVG renderer do): a selected object keeps its links while the mouse passes over others, its
+      // links take the pointer inside its own mark, a selected link stays until a click elsewhere or Escape (its list
+      // pinned: linkPin), and an open pull request's star rings its roadmap while hovered. Off: as graph.js.
+      this.stickyFocus = window.TauGLStickyFocus !== false; this.linkPin = null; this.liveHoverKey = null;
+      // focusHover: the hover was set by a keyboard stop's focus (stopFocus), not the mouse: the keyboard's path keeps
+      // graph.js's rule (the focused object's links, so that Tab reaches them) with or without sticky focus.
+      this.focusHover = false;
       this.liveItems = []; this.liveClocks = new Map(); this.landedCounts = new Map(); this.progressValues = new Map();
       this.frames = 0; this.draws = 0; this.lastFrameMs = 0; this.lost = false; this.failed = null;
       this.loop = new TauGL.FrameLoop(part => this.render(part));
@@ -193,7 +201,7 @@
       const L = TauGLLinks, u = this.universe, k = this.transform.k, test = this.testLinks || null, p = this.programs.links;
       const st = this.linkState || (this.linkState = { builds: 0, listVersion: 0, geomVersion: 0, cutVersion: 0, links: [], idSet: new Set(), bandCount: 0, count: 0, recent: [], scratch: new Float64Array(2), clipped: {}, view: {} });
       if (this.edgeIndexOf !== u) { this.edgeIndex = L.index(u); this.edgeIndexOf = u; }
-      const active = this.activeId(), started = performance.now();
+      const active = this.linkOwnerId(), started = performance.now();
       if (!this.linkListSame(st)) {
         // The lists of the last few active objects are kept (with the universe's index, the references and the test
         // they were made for; not a paper's, whose end follows the scale): an active change back to one costs no list.
@@ -369,7 +377,7 @@
     // Whether the list made last (st's) is the present state's: its universe, index, active object, references, test
     // and (while a paper link is among them) the scale. Fields, not a key array (this runs every map frame).
     linkListSame(st) {
-      return !!st && st.lkU === this.universe && st.lkIndex === this.edgeIndex && st.lkActive === this.activeId() && st.lkRefs === this.showReferences && st.lkTest === (this.testLinks || null) && st.lkK === (st.paper ? this.transform.k : 0);
+      return !!st && st.lkU === this.universe && st.lkIndex === this.edgeIndex && st.lkActive === this.linkOwnerId() && st.lkRefs === this.showReferences && st.lkTest === (this.testLinks || null) && st.lkK === (st.paper ? this.transform.k : 0);
     }
     // Whether the links of the last frame are those of the present state (debugState reads them then; else a frame first).
     linksFresh() { return this.linkListSame(this.linkState); }
@@ -510,7 +518,10 @@
       this.onTooltipHide = () => this.tooltip.hide();
       // Tab flushes a due refresh of the stops before the browser moves focus (5.2), as graph.js's tabKey settles a drag.
       // Any key may open something over the resting mouse (a dialog): the remembered cover test (covered) is dropped.
-      this.onTabKey = event => { this.tooltip.hide(); this.coverMemo = null; if (event.key === 'Tab') this.flushStops(); };
+      this.onTabKey = event => { this.tooltip.hide(); this.coverMemo = null; if (event.key === 'Tab') this.flushStops();
+        // Sticky focus: Escape lets go of a selected link when no object is selected (the page's Escape clears a selected
+        // object, and its link with it).
+        if (event.key === 'Escape' && this.stickyFocus && this.selectedLinkId && !this.selectedId && !document.querySelector('dialog[open]')) { this.selectedLinkId = null; this.linkPin = null; this.scheduleRender(); } };
       document.addEventListener('keydown', this.onTabKey, true);
       window.addEventListener('mousemove', this.onMouseMove, true);
       // What lies over the resting mouse changed (Chrome's hover update after a layout change sends boundary events): the
@@ -616,7 +627,7 @@
 
     // ----- hover, clicks, cursor (DESIGN-V2-G2C.md 3, 7) ------------------------------------------------------
     // The graph's state as the hover rules read it.
-    hoverView() { return { hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId, diskState: this.diskState, isCoarse: this.isCoarse, pointerAtTravel: this.pointerAtTravel, dragging: !!this.dragging, overHovered: this.overHoveredFn || (this.overHoveredFn = (x, y) => this.overHovered(x, y)) }; }
+    hoverView() { return { hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId, diskState: this.diskState, isCoarse: this.isCoarse, pointerAtTravel: this.pointerAtTravel, dragging: !!this.dragging, overHovered: this.overHoveredFn || (this.overHoveredFn = (x, y) => this.overHovered(x, y)), linkOpen: this.linkOpenId() }; }
     // graph.js, overHovered (2345-2352), copied as it is (no fit term): whether the client point is over the hovered
     // object, at least ten pixels round its centre; the box's place is the frame's (frameRect).
     overHovered(clientX, clientY) {
@@ -628,9 +639,12 @@
     // What the machine returned: the hover set (and a frame), the disk peeked or closed; the cursor follows what is under.
     applyHover(w) {
       if (w && w.changed) {
-        if (w.hoveredId !== this.hoveredId || w.hoveredLinkId !== this.hoveredLinkId) { this.hoveredId = w.hoveredId; this.hoveredLinkId = w.hoveredLinkId; this.scheduleRender(); }
+        if (w.hoveredId !== this.hoveredId || w.hoveredLinkId !== this.hoveredLinkId) { if (w.hoveredId !== this.hoveredId) this.focusHover = false; this.hoveredId = w.hoveredId; this.hoveredLinkId = w.hoveredLinkId; this.scheduleRender(); }
         if (w.disk) this.setDisk(w.disk);
       }
+      // Sticky focus: an open pull request's star under the mouse rings its roadmap (liveRing).
+      const under = this.hover.under, liveKey = this.stickyFocus && !this.isCoarse && under && under.tier === 'live' ? under.id : null;
+      if (liveKey !== this.liveHoverKey) { this.liveHoverKey = liveKey; this.scheduleRender(); }
       const cursor = TauGLHover.cursorOf(this.hover.under);
       if (cursor !== this.cursorShown) { this.canvas.style.cursor = cursor; this.cursorShown = cursor; }
     }
@@ -640,7 +654,7 @@
       if (action.select !== undefined) { const node = this.universe.byId.get(action.select); if (node && this.options.onSelect) this.options.onSelect(node); }
       else if (action.zoomTo !== undefined) this.zoomTo(action.zoomTo);
       else if (action.toggleDisk) this.toggleDisk();
-      else if (action.toggleLink !== undefined) { this.selectedLinkId = this.selectedLinkId === action.toggleLink ? null : action.toggleLink; this.scheduleRender(); }
+      else if (action.toggleLink !== undefined) { this.selectedLinkId = this.selectedLinkId === action.toggleLink ? null : action.toggleLink; this.pinLinks(); this.scheduleRender(); }
       else if (action.open !== undefined) { if (action.open) window.open(action.open, '_blank', 'noopener'); }
       else if (action.clear) this.select(null, true);
     }
@@ -796,6 +810,13 @@
     scheduleTop() { if (!this.destroyed) this.loop.request('top'); }
     get renderScheduled() { return this.loop.pending; }
     activeId() { return this.isCoarse ? (this.selectedId || this.hoveredId) : (this.hoveredId || this.selectedId); }
+    // The object whose links are drawn: activeId() without sticky focus; with it, the pinned list's while a link is
+    // selected, else the selected object's, else the hovered one's.
+    linkOwnerId() { return TauGLHover.linkOwner(this); }
+    // The object held open (sticky focus): its links' ends at it are not cut, and it yields the pointer to them (pick.js).
+    linkOpenId() { return TauGLHover.linkOpen(this); }
+    // A link selected (a click, Enter): with sticky focus its list is pinned to the object it was drawn for.
+    pinLinks() { this.linkPin = this.stickyFocus && this.selectedLinkId && this.linkState ? this.linkState.lkActive : null; }
 
     // The camera of this frame, worked out once in double precision and split for the shaders (D7). The shaders work in
     // the box's CSS pixels: under 160 pixels the map's scale is the camera's times the box's fit (boxFit) and the box's
@@ -902,6 +923,8 @@
         // The active mark's ring between the marks of its layer up to it and those after (DESIGN-V2-G2C.md 4).
         const ring = () => p.rings.draw(frame, lit.ring), cutAt = (runs, draw) => { const [before, after] = TauGLPass.split(runs, lit.index); return draw(before) + ring() + draw(after); };
         draws += p.roadmaps.draw(frame, this.state, marks.roadmaps, marks.quads, lit && lit.tier === 'roadmap' ? { at: lit.index, then: ring } : null);
+        const liveRing = this.liveRing(frame);
+        if (liveRing) draws += p.rings.draw(frame, liveRing);
         draws += p.strokes.drawFigures(frame, this.state, marks.figures);
         // The active object's links, over the figures and under the layers' stars (DESIGN-V2-G3.md 3.3).
         draws += p.links.draw(frame, linkCount, this.testLinks);
@@ -1315,7 +1338,7 @@
     select(id, fromBackground) {
       this.selectedId = this.universe && this.universe.byId.has(id) ? id : null;
       if (this.selectedId && this.universe.byId.get(this.selectedId).level === 'mathlib' && this.diskState !== 'open') this.setDisk('open', false);
-      this.selectedLinkId = null;
+      this.selectedLinkId = null; this.linkPin = null;
       this.scheduleRender();
       if (fromBackground && this.options.onClear) this.options.onClear();
       return this;
@@ -1412,6 +1435,20 @@
       else { radius = 11 * fit; width = 1.5 * fit; }
       return { tier: where[0], index: where[1], ring: { x: node.x, y: node.y, radius, width: width * w, rgba: ACCENT_RGBA, opacity } };
     }
+    // Sticky focus: the hover ring (markHighlight's, a roadmap's) of the roadmap whose cloud holds the open pull request's
+    // star under the mouse; null when none, or when that roadmap is the active one (its ring is drawn already).
+    liveRing(frame) {
+      const key = this.liveHoverKey;
+      if (key == null || !this.liveStars) return null;
+      const star = this.liveStars.find(s => s.key === key), id = star && star.roadmapId;
+      if (id == null || id === this.activeId()) return null;
+      const where = this.markBase().index.get(id);
+      if (!where || where[0] !== 'roadmap') return null;
+      const global = this.scene.marks.pass.offsets.roadmaps + where[1], bytes = this.state.bytes;
+      if (!(bytes[global * 2] & TauGLPass.SHOWN)) return null;
+      const node = this.universe.byId.get(id), k = this.transform.k;
+      return { x: node.x, y: node.y, radius: (bytes[global * 2] & TauGLPass.RESOLVED ? node.r * 1.16 : Math.max(node.r * .9, 7 / k)) * frame.k, width: 1.4 * ((this.testHighlight || {}).width || 1), rgba: ACCENT_RGBA, opacity: .9 };
+    }
     pickFrame() {
       const scene = this.scene, marks = scene.marks, pass = marks.pass, base = this.markBase();
       if (base.progressVersion !== this.progressVersion) { base.progressVersion = this.progressVersion; base.starProgress = Uint8Array.from(marks.stars, s => hasProgress({ progress: this.progressOf(s) }) ? 1 : 0); }
@@ -1420,7 +1457,7 @@
         camera: { x: t.x, y: t.y, k: t.k }, fit: this.boxFit(), box: bw > 0 && bh > 0 ? [bw, bh] : [this.width, this.height], coarse: this.isCoarse,
         lists: this.visibleMarks, flags: this.state.bytes, offsets: pass.offsets, roadmaps: pass.roadmaps,
         stars: { x: pass.stars.x, y: pass.stars.y, r: pass.stars.r, nearest: pass.stars.nearest, progress: base.starProgress }, artefacts: pass.artefacts,
-        ids: base.ids, sun: scene.sun, disk: !!this.universe.disk, names: this.nameHits, links: this.linkPicks(), card: !!(this.card && this.card.shown), live: this.livePicks(), test: this.testPick || null
+        ids: base.ids, sun: scene.sun, disk: !!this.universe.disk, names: this.nameHits, links: this.linkPicks(), card: !!(this.card && this.card.shown), live: this.livePicks(), test: this.testPick || null, linkOpen: this.linkOpenId()
       };
       this.pickVersion = (this.pickVersion || 0) + 1;
       // The first pointer move on a page took 4.6 ms (software, hovercost; 3.4 of it the pick), the others well under 1:
@@ -1599,13 +1636,13 @@
         let visible = false;
         try { visible = !this.pressFocusing && el.matches(':focus-visible'); } catch (error) { visible = !this.pressFocusing; }
         this.sunRing = visible;
-      } else this.hoveredId = id;
+      } else { this.hoveredId = id; this.focusHover = true; }
       this.scheduleRender();
     }
     stopBlur(id, el) {
       if (el && el.__stop && el.__stop.kind === 'link') { if (this.bandId === id) { this.bandId = null; this.scheduleRender(); } return; }
       if (this.universe && this.universe.core && id === this.universe.core.id) this.sunRing = false;
-      else this.hoveredId = null;
+      else { this.hoveredId = null; this.focusHover = false; }
       this.scheduleRender();
     }
     // Enter or Space: the object selected (onSelect), the sun's disk opened or closed.
@@ -1613,7 +1650,7 @@
       if (event.key !== 'Enter' && event.key !== ' ') return;
       // A link's (graph.js 2281): selected, not toggled, the event not stopped.
       const el = this.stops.elements.get(id);
-      if (el && el.__stop.kind === 'link') { event.preventDefault(); this.selectedLinkId = id; this.scheduleRender(); return; }
+      if (el && el.__stop.kind === 'link') { event.preventDefault(); this.selectedLinkId = id; this.pinLinks(); this.scheduleRender(); return; }
       event.preventDefault(); event.stopPropagation();
       const u = this.universe;
       if (!u) return;
@@ -1668,7 +1705,7 @@
       this.selectedId = this.universe.byId.has(state.selectedId) ? state.selectedId : null;
       const lists = { star: u => u.starEdges, roadmap: u => u.constellationEdges, related: u => u.relatedEdges, paper: u => u.artefactEdges };
       const link = /^(\w+):(\d+)$/.exec(state.selectedLinkId || ''), edges = link && lists[link[1]] && lists[link[1]](this.universe);
-      this.hoveredId = this.universe.byId.has(state.hoveredId) ? state.hoveredId : null; this.hoveredLinkId = null;
+      this.hoveredId = this.universe.byId.has(state.hoveredId) ? state.hoveredId : null; this.hoveredLinkId = null; this.linkPin = null;
       this.selectedLinkId = edges && +link[2] < edges.length ? state.selectedLinkId : null;
       this.setLive(state.live || []);
       const now = this.now(), saved = state.stars || {};

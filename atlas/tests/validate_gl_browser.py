@@ -263,6 +263,10 @@ def settle(page, ms=400, quiet=False):
     page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
 
 
+# The page's GL graph made with sticky focus off (graph-gl.js reads window.TauGLStickyFocus in its constructor).
+NO_STICKY = 'window.TauGLStickyFocus = false;'
+
+
 @timed('load')
 def open_page(browser, renderer, record_errors=True, init=None, **context):
     # An SVG page of a part with a recorded SVG reference (svg_tape.py): opened through the part's tape (live and
@@ -275,6 +279,10 @@ def open_page(browser, renderer, record_errors=True, init=None, **context):
 
 def _open_page(browser, renderer, record_errors, init, on_error, on_request, **context):
     ctx = browser.new_context(**context)
+    # GL's sticky focus off (graph-gl.js, stickyFocus): these parts compare GL with the SVG renderer's rules. A part that
+    # checks the option itself turns it on (graph.stickyFocus = true). Not part of a tape's key (svg_tape.py): an SVG
+    # page reads nothing of it.
+    ctx.add_init_script(NO_STICKY)
     if init:
         ctx.add_init_script(init)
     page = ctx.new_page()

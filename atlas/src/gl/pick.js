@@ -49,10 +49,14 @@
       const fn = TESTS[tiers[i]];
       if (!fn) continue;
       const hit = fn(input, mx, my, x, y, test);
+      // Sticky focus (graph-gl.js, stickyFocus): the object whose links are held open yields to its own links, which
+      // are drawn from its centre; every other mark keeps its place above them.
+      if (hit && input.linkOpen != null && hit.id === input.linkOpen && YIELDS.has(hit.tier)) { const link = TESTS.link(input, mx, my, x, y, test); if (link) return link; }
       if (hit) return hit;
     }
     return null;
   }
+  const YIELDS = new Set(['star', 'artefact', 'planet']);
 
   // Scans a list from its end (drawn last wins), or from its start (test.firstWins, a control).
   function scan(list, test, fn) {
@@ -113,13 +117,22 @@
       if (!links || !links.length) return null;
       const r = (test.linkBand || 7) / (input.camera.k * input.fit.fit), r2 = r * r, butt = !test.roundEnds;
       for (let n = links.length - 1; n >= 0; n--) {
-        const l = links[n], b = l.box;
+        const l = links[n], c = l.c, open = input.linkOpen, os = open != null && l.source === open, ot = open != null && l.target === open;
+        let b = l.box;
+        // An end at the object held open (sticky focus) is not cut: the hit runs on to its centre. The box grows by the
+        // hull of the uncut piece (its end and the blossom's control point).
+        if (os || ot) {
+          b = [b[0], b[1], b[2], b[3]];
+          const add = (x, y) => { if (x < b[0]) b[0] = x; if (x > b[2]) b[2] = x; if (y < b[1]) b[1] = y; if (y > b[3]) b[3] = y; };
+          if (os) { const s = l.cut[0]; add(c[0], c[1]); add((1 - s) * c[0] + s * c[2], (1 - s) * c[1] + s * c[3]); }
+          if (ot) { const t = l.cut[1]; add(c[4], c[5]); add((1 - t) * c[2] + t * c[4], (1 - t) * c[3] + t * c[5]); }
+        }
         if (mx < b[0] - r || mx > b[2] + r || my < b[1] - r || my > b[3] + r) continue;
         // The hit polyline: given (poly, ts), or made on first need (line(): graph-gl.js, linkLine), possibly only the
         // part in the frame's region (ts from its first to its last parameter there).
         const line = l.poly ? l : l.line(), ts = line.ts, poly = line.poly;
         if (ts.length < 2) continue;
-        const c = l.c, s0 = test.untrimmed ? 0 : l.cut[0], t0 = test.untrimmed ? 1 : l.cut[1];
+        const s0 = test.untrimmed || os ? 0 : l.cut[0], t0 = test.untrimmed || ot ? 1 : l.cut[1];
         // (Scalars only: this runs per link in reach on every pointer move.)
         // Butt ends: a point behind either end's cap line (across the curve's tangent there, the quadratic's exact
         // derivative 2((1 - u)(c1 - c0) + u(c2 - c1))) is not on this link.
