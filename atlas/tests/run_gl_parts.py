@@ -2,7 +2,7 @@
 """The GL suite (validate_gl_browser.py) with its parts side by side, for a machine to oneself.
 
   run_gl_parts.py [--jobs N] [--logs DIR] [--parts a,b,...] [--with-timing] [--times FILE] [--shards N] [--pin]
-                  [--stop] [SUITE ARGS...]
+                  [--stop] [--svg-refs MODE] [--svg-refs-check N] [SUITE ARGS...]
 
 Runs `validate_gl_browser.py --only PART SUITE ARGS` for each part, at most N at once (default 4), longest first by
 the measured times in FILE (--times, default gl_part_times.json beside this file; parts not in it first, then the
@@ -13,6 +13,10 @@ built page they read and the failure folder (one folder per failure). SUITE ARGS
 first failure). Prints each part's checks, failures and wall time, the whole wall time and the slowest parts' timing
 (numbers['timing']); exits 1 if any part failed or did not finish. With --times FILE the measured walls are written
 back to FILE (the mode's own entry: software or gpu).
+
+Recorded SVG references (svg_tape.py): --svg-refs MODE (auto, record, use, off; default auto) goes to every part;
+--svg-refs-check N picks N of the parts at random (GL suite parts that do not always run live) and has each check
+its played-back SVG references against a live run (validate_gl_browser.py --svg-refs-check 1).
 
 Timing parts (TIMING_PARTS: hovercost, namestiming, livetiming) measure milliseconds of the page's main thread and must
 run on a quiet machine: they are not in the default list; --with-timing runs them one at a time after the others
@@ -39,6 +43,7 @@ sequence; equivalence-gl / equivalence-gl:SEQ the same for scope g2c.
 import json
 import math
 import os
+import random
 import re
 import subprocess
 import sys
@@ -150,6 +155,7 @@ def main():
     with_timing, pin_parts, stop = flag('--with-timing'), flag('--pin'), flag('--stop')
     if not stop and '--no-stop' not in args:
         args.append('--no-stop')
+    refs_check = int(take('--svg-refs-check', 0))
     mode = 'gpu' if '--gpu' in args else 'software'
     # The pieces of marks and names pay their own browser starts and page loads: used when there are slots for them.
     default = PARTS if jobs >= 6 else [p for p in PARTS if not p.startswith(('marks-', 'names-'))] + ['marks', 'names']
@@ -181,6 +187,11 @@ def main():
     # Longest first; unknown parts (inf) first, in the built-in order.
     jobs_list.sort(key=lambda j: (-j[1], order.get(j[0], -1)))
 
+    # --svg-refs-check N: N GL suite parts (not the timing parts, always live) check their played-back references.
+    suite = [j[0] for j in jobs_list if not j[0].startswith('equivalence-')]
+    checked = set(random.sample(suite, min(refs_check, len(suite)))) if refs_check and ('--svg-refs' not in args or args[args.index('--svg-refs') + 1] != 'off') else set()
+    if checked:
+        print('svg-refs check in: ' + ', '.join(sorted(checked)), flush=True)
     cores = sorted(os.sched_getaffinity(0))
     pinning = mode == 'software' and pin_parts and jobs > 1 and len(cores) >= jobs
     slots = [cores[i * len(cores) // jobs:(i + 1) * len(cores) // jobs] for i in range(jobs)] if pinning else None
@@ -200,7 +211,8 @@ def main():
         log = open(logs / ('gl-%s.log' % name), 'w')
         report = tmp / 'report.json' if part.startswith('equivalence-') else None
         mask = slots[slot] if slots and slot is not None else None
-        proc = subprocess.Popen(command(part, args, report), stdout=log, stderr=subprocess.STDOUT, env={**os.environ, 'TMPDIR': str(tmp)},
+        cmd = command(part, args, report) + (['--svg-refs-check', '1'] if part in checked else [])
+        proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, env={**os.environ, 'TMPDIR': str(tmp)},
                                 preexec_fn=(lambda: os.sched_setaffinity(0, mask)) if mask else None)
         running[part] = {'proc': proc, 'log': log, 'path': logs / ('gl-%s.log' % name), 't0': time.time(), 'slot': slot, 'report': report}
 

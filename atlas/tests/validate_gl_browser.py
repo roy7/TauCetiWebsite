@@ -50,7 +50,15 @@ page: index.html beside atlas/, as the other suites). --shots DIR keeps each cam
 --only runs one part: screenshots, clouds, pixels, marks, export, shapes, camera, fallback or session (run_gl_parts.py
 runs the parts side by side), or a piece of one (marks-core, marks-deep, marks-variants; names-place, names-more;
 namestiming, the names pass's cost alone). --no-stop reports every failed check and goes on (for measuring).
---fixed-settle: every settle a fixed wait, as before the quiet settles (for comparing). --gpu draws both pages
+--fixed-settle: every settle a fixed wait, as before the quiet settles (for comparing).
+--svg-refs auto|record|use|off (default auto): recorded SVG references (svg_tape.py). Each part's conversation with its
+SVG pages is kept on disk (ATLAS_SVG_REFS, else tmp/svg-refs) under a key of the SVG page without its GL scripts, the
+browser, its flags and the drawing mode; a later run plays it back instead of opening the SVG pages, call by call, and
+runs the part live (recording it again) at the first call that differs from the record or if a file the SVG page
+loaded changed. auto: play back where a record is, else run live and record; record: always live, recording; use:
+play back where a record is, else live without recording; off: always live. The timing parts are always live.
+--svg-refs-check N: N of the parts played back (chosen at random) run again live afterwards; the check fails if any
+check's outcome differs or a compared number differs from the played-back one by more than that check's own limit. --gpu draws both pages
 on the machine's GPU (ANGLE over its GL driver) instead of SwiftShader, in the Chrome at --chrome PATH (or $GL_CHROME;
 else Playwright's own); the thresholds are those measured in software, so this is for looking, not for passing.
 Needs a WebGL2 context: headless Chromium gives one through SwiftShader (--enable-unsafe-swiftshader)."""
@@ -134,11 +142,16 @@ shots = Path(args[args.index('--shots') + 1]) if '--shots' in args else None
 only = args[args.index('--only') + 1] if '--only' in args else None
 no_stop = '--no-stop' in args
 FIXED_SETTLE = '--fixed-settle' in args  # every settle a fixed wait, as before rank 5 (for comparing)
-positional = [a for i, a in enumerate(args) if not a.startswith('--') and (i == 0 or args[i - 1] not in ('--shots', '--only', '--chrome'))]
+positional = [a for i, a in enumerate(args) if not a.startswith('--') and (i == 0 or args[i - 1] not in ('--shots', '--only', '--chrome', '--svg-refs', '--svg-refs-check'))]
+SVG_REFS = args[args.index('--svg-refs') + 1] if '--svg-refs' in args else 'auto'
+if SVG_REFS not in ('auto', 'record', 'use', 'off'):
+    sys.exit('--svg-refs takes auto, record, use or off')
+SVG_REFS_CHECK = int(args[args.index('--svg-refs-check') + 1]) if '--svg-refs-check' in args else 0
 gpu = '--gpu' in args
 chrome = args[args.index('--chrome') + 1] if '--chrome' in args else __import__('os').environ.get('GL_CHROME')
 url = (positional[0] if positional else (REPO / 'index.html').as_uri()).split('#')[0]
 checks, errors, numbers, failed = [], [], {}, []
+outcomes = []  # (check, passed) in order: the stale check of the recorded SVG references compares them
 LAUNCH = ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist']
 if gpu:
     LAUNCH = ['--use-gl=angle', '--use-angle=gl-egl', '--ignore-gpu-blocklist', '--enable-gpu']
@@ -215,6 +228,7 @@ MARKS_GL = """arg => { const g = TauExplorer.graph, kept = g.__marks || (g.__mar
 
 def record(name, ok, detail=None):
     checks.append(name)
+    outcomes.append((name, bool(ok)))
     profile_mark()
     PROFILE['checks'].append({'part': PROFILE['part'], 'check': name[:90], 's': round(PROFILE.get('done', 0.), 2), **{k: round(v, 2) for k, v in PROFILE['since'].items() if v >= .01}})
     PROFILE['since'] = {}
@@ -251,14 +265,25 @@ def settle(page, ms=400, quiet=False):
 
 @timed('load')
 def open_page(browser, renderer, record_errors=True, init=None, **context):
+    # An SVG page of a part with a recorded SVG reference (svg_tape.py): opened through the part's tape (live and
+    # recorded, or played back).
+    if renderer == 'svg' and TAPE[0] is not None:
+        return TAPE[0].open([renderer, record_errors, init, context],
+                            lambda on_error, on_request: _open_page(browser, renderer, record_errors, init, on_error, on_request, **context))
+    return _open_page(browser, renderer, record_errors, init, errors.append, None, **context)
+
+
+def _open_page(browser, renderer, record_errors, init, on_error, on_request, **context):
     ctx = browser.new_context(**context)
     if init:
         ctx.add_init_script(init)
     page = ctx.new_page()
+    if on_request:
+        page.on('request', lambda request: on_request(request.url))
     if record_errors:
-        page.on('pageerror', lambda error: errors.append('pageerror: ' + str(error)))
+        page.on('pageerror', lambda error: on_error('pageerror: ' + str(error)))
         # Resource loads the offline page cannot make (the site bar's files, the network) fail on either renderer.
-        page.on('console', lambda m: errors.append('console: ' + m.text) if m.type == 'error' and 'Failed to load resource' not in m.text else None)
+        page.on('console', lambda m: on_error('console: ' + m.text) if m.type == 'error' and 'Failed to load resource' not in m.text else None)
     if url.startswith('file:'):
         page.route('http://**/*', lambda route: route.abort())
         page.route('https://**/*', lambda route: route.abort())
@@ -4365,6 +4390,142 @@ def picking_live(browser):
     ctx_svg.close(); ctx_gl.close()
 
 
+# ----- recorded SVG references (svg_tape.py, --svg-refs) ---------------------------------------------------------------
+import io as _io
+import random as _random
+import urllib.parse as _urlparse
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import svg_tape  # noqa: E402
+
+TAPE = [None]  # the running part's tape, if any (open_page goes through it for SVG pages)
+TIMING_PARTS = ('hovercost', 'namestiming', 'livetiming')  # measure milliseconds: always live
+PAGE_FILE = Path(_urlparse.unquote(_urlparse.urlparse(url).path)) if url.startswith('file:') else None
+REFS_ROOT = svg_tape.default_root(REPO)
+REPLAYED = []  # [part, outcomes, numbers]: the parts played back in this run (for --svg-refs-check)
+
+
+def refs_path(part, browser):
+    """The tape of a part: keyed by the SVG page without its GL scripts, the browser, its flags and the drawing mode."""
+    key = svg_tape.key_of(['gl-suite', part, svg_tape.file_hash(PAGE_FILE), browser.version, chrome if gpu else None, LAUNCH,
+                           'gpu' if gpu else 'software', FIXED_SETTLE])
+    return REFS_ROOT / ('gpu' if gpu else 'software') / ('%s-%s.zip' % (part, key))
+
+
+def refs_file(request_url):
+    """A file the SVG page loaded: (its name for the record, its path), or (None, None) for what is not a file."""
+    if not request_url.startswith('file:'):
+        return None, None
+    path = Path(_urlparse.unquote(_urlparse.urlparse(request_url).path))
+    try:
+        return str(path.relative_to(PAGE_FILE.parent)), path
+    except ValueError:
+        return str(path), path
+
+
+def part_state():
+    return {'checks': len(checks), 'outcomes': len(outcomes), 'failed': len(failed), 'errors': len(errors), 'numbers': dict(numbers),
+            'profile': len(PROFILE['checks'])}
+
+
+def restore_state(st):
+    del checks[st['checks']:]; del outcomes[st['outcomes']:]; del failed[st['failed']:]; del errors[st['errors']:]
+    numbers.clear(); numbers.update(st['numbers']); del PROFILE['checks'][st['profile']:]
+
+
+def close_contexts(browser):
+    for c in list(browser.contexts):
+        try:
+            c.close()
+        except Exception:
+            pass
+
+
+def run_part(part, run, browser):
+    if SVG_REFS == 'off' or part in TIMING_PARTS or PAGE_FILE is None:
+        return run(browser)
+    path = refs_path(part, browser)
+    if SVG_REFS in ('auto', 'use'):
+        tape, why = svg_tape.Tape.load(path, on_error=errors.append, resolve=lambda rel: PAGE_FILE.parent / rel)
+        if tape is not None:
+            st, t0, out, real = part_state(), _time.time(), _io.StringIO(), sys.stdout
+            # The part's output held until it is known the record answered every call (else it runs again live and
+            # only that run's checks are printed).
+            sys.stdout, TAPE[0] = out, tape
+            try:
+                run(browser)
+                tape.finish()
+            except svg_tape.TapeMiss:
+                pass
+            finally:
+                TAPE[0], sys.stdout = None, real
+                tape.close()
+                if tape.missed is None:
+                    real.write(out.getvalue()); real.flush()
+            if tape.missed is None:
+                print('svg-refs %s: played back (%d of %d SVG calls, %.0f s)' % (part, tape.pos, len(tape.entries), _time.time() - t0), flush=True)
+                REPLAYED.append([part, outcomes[st['outcomes']:], {k: v for k, v in numbers.items() if k not in st['numbers']}])
+                return
+            restore_state(st)
+            close_contexts(browser)
+            why = 'the record did not answer (%s)' % tape.missed[:400]
+        print('svg-refs %s: %s; running live' % (part, why), flush=True)
+    if SVG_REFS == 'use':
+        return run(browser)
+    tape = svg_tape.Tape('record', path, meta={'part': part, 'test': svg_tape.source_hash(__file__, svg_tape.__file__), 'browser': browser.version,
+                                               'recorded': _time.strftime('%Y-%m-%dT%H:%M:%SZ', _time.gmtime())}, on_error=errors.append)
+    TAPE[0], ok = tape, False
+    try:
+        run(browser)
+        ok = True
+    finally:
+        TAPE[0] = None
+        if ok:
+            tape.save(refs_file)
+            print('svg-refs %s: recorded (%d SVG calls, %d pictures)%s' % (part, len(tape.entries), tape.blobs,
+                  '; not replayable, live every time: ' + tape.cannot_why if tape.cannot_why else ''), flush=True)
+        else:
+            tape.discard()
+
+
+def refs_check(browser):
+    """--svg-refs-check N: N parts played back run again live; their checks' outcomes and compared numbers must agree."""
+    if not SVG_REFS_CHECK or not REPLAYED:
+        return
+    runs = dict(PARTS_RUN)
+    for part, got, nums in _random.sample(REPLAYED, min(SVG_REFS_CHECK, len(REPLAYED))):
+        st, out, real = part_state(), _io.StringIO(), sys.stdout
+        sys.stdout = out
+        try:
+            profile_mark(part)  # (the part's own name: open_page sets the GL page up by it)
+            runs[part](browser)
+        except Exception as e:  # noqa: BLE001
+            outcomes.append(('(the live run raised %s: %s)' % (type(e).__name__, str(e)[:200]), False))
+        finally:
+            sys.stdout = real
+        live, live_numbers = outcomes[st['outcomes']:], {k: v for k, v in numbers.items() if k not in st['numbers']}
+        restore_state(st)
+        close_contexts(browser)
+        a, b = dict(got), dict(live)
+        problems = ['%s: played back %s, live %s' % (n, a.get(n, 'absent'), b.get(n, 'absent')) for n in list(a) + [n for n in b if n not in a] if a.get(n) != b.get(n)]
+        worst = {}
+        for name in set(nums) & set(live_numbers):
+            x, y = nums[name], live_numbers[name]
+            if not (isinstance(x, dict) and isinstance(y, dict) and 'mean' in x and 'mean' in y):
+                continue
+            for key, limit in limits(name).items():
+                try:
+                    d = abs(measure(x, key) - measure(y, key))
+                except (KeyError, TypeError, ZeroDivisionError):
+                    continue
+                if d == d:
+                    worst[name + ' ' + key] = round(d / limit, 3) if limit else d
+                if d > limit:
+                    problems.append('%s %s: played back %.4g, live %.4g (limit %s)' % (name, key, measure(x, key), measure(y, key), limit))
+        top = sorted(worst.items(), key=lambda kv: -kv[1])[:5]
+        print('svg-refs check %s: %d checks, %d compared numbers; largest differences as a share of their limits: %s' % (part, len(a), len(worst), top), flush=True)
+        record('Recorded SVG references of %s: a live run agrees (outcomes, and numbers within their limits)' % part, not problems, problems[:20])
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch(headless=True, args=LAUNCH, **({'executable_path': chrome} if gpu and chrome else {}))
     probe = browser.new_page()
@@ -4372,13 +4533,15 @@ with sync_playwright() as p:
     probe.close()
     numbers['context'] = info
     record('A WebGL2 context is available', bool(info), info)
-    for part, run in (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks),
+    PARTS_RUN = (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks),
                       *((name, lambda b, g=group: marks(b, g)) for name, group in MARK_GROUPS.items()), ('names', names),
                       *((name, lambda b, g=group: names(b, g)) for name, group in NAME_GROUPS.items()), ('namestiming', names_timing), ('namepix', namepix), ('picking', picking), ('highlight', highlight), ('stops', stops), ('hovercost', hovercost), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors),
-                      ('linkmeasure', link_measure), ('links', links_part), ('picking-links', picking_links), ('card', card_part), ('stops-links', stops_links), ('liveclock', live_clock), ('fboidentity', fbo_identity), ('live', live_part), ('livetiming', live_timing), ('picking-live', picking_live)):
+                      ('linkmeasure', link_measure), ('links', links_part), ('picking-links', picking_links), ('card', card_part), ('stops-links', stops_links), ('liveclock', live_clock), ('fboidentity', fbo_identity), ('live', live_part), ('livetiming', live_timing), ('picking-live', picking_live))
+    for part, run in PARTS_RUN:
         if only == part or (only is None and part not in MARK_GROUPS and part not in NAME_GROUPS):  # a full run: marks and names whole, not their pieces too
             profile_mark(part)
-            run(browser)
+            run_part(part, run, browser)
+    refs_check(browser)
     profile_mark('end')
     browser.close()
 record('No page errors', not errors, errors)
