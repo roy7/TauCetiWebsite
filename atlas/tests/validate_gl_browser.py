@@ -159,6 +159,19 @@ SMOKE_UNTIL = {'screenshots': 'Screenshot Overview within', 'clouds': 'Screensho
                'card': 'Card roadmap link', 'live': 'Screenshot Live ratio 1, overview, twinkle a', 'picking-live': 'Picking live roadmap framed: tooltipOf'}
 
 
+# GL pages' pictures read from the canvas (readback) instead of taken as screenshots, in the parts where the two were
+# shown bit-equal on GPU and in software (READBACK_PARTS; test speed batch 3, item 4). --no-readback: screenshots
+# everywhere; --readback-proof: screenshots, each compared with the canvas read back at once (numbers['readback proof']).
+READBACK_ON = '--no-readback' not in args
+READBACK_PROOF = '--readback-proof' in args
+# Proven bit-equal (rh-b, GPU and SwiftShader, --readback-proof, every shot): highlight 32/32, marks-core 26/26. links
+# 48 of 52: at ratio 2 and on the phone the canvas has a row more than the screenshot's box (760 vs 758, 89 vs 88 rows).
+# Switched on for highlight and marks-core it gave the same outcomes and pictures but no time back (software, jobs 4:
+# their shots' 45 s became 56 s more of evaluate: the frame drawn again, read and sent as base64; GPU shots were ~2 s
+# a part anyway), so no part reads back for now: screenshots everywhere, the proof mode kept for a later try.
+READBACK_PARTS = set()
+
+
 class SmokeDone(Exception):
     """--smoke: the part's marker check is done."""
 gpu = '--gpu' in args
@@ -331,6 +344,44 @@ def home(page):
 
 
 # ----- screenshots -----------------------------------------------------------------------------------------------------
+# A GL page's picture read from its canvas (test speed batch 3, item 4): the frame drawn again (render(), as the
+# fboidentity part reads it) and read back in the same task (preserveDrawingBuffer is off), as base64 RGBA rows, bottom
+# row first. (render('top') alone read back dark: measured on rh-b.) None if the renderer cannot draw.
+READBACK = """() => { const g = TauExplorer.graph, gl = g && g.gl; if (!gl || g.lost || g.destroyed || TauExplorer.renderer.drawing !== 'gl') return null;
+  g.render(); const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, px = new Uint8Array(w * h * 4);
+  gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px); let s = '';
+  for (let i = 0; i < px.length; i += 0x8000) s += String.fromCharCode.apply(null, px.subarray(i, i + 0x8000));
+  return [w, h, btoa(s)]; }"""
+
+
+def readback(page):
+    got = page.evaluate(READBACK)
+    if not got:
+        return None
+    w, h, data = got
+    import base64
+    return np.flipud(np.frombuffer(base64.b64decode(data), np.uint8).reshape(h, w, 4))[..., :3].astype(np.int16)
+
+
+def readback_proof(page, image):
+    """--readback-proof: the screenshot taken (image) against the canvas read back at once; counted in
+    numbers['readback proof'] (shots, bit-equal, the largest difference, the first differences)."""
+    other = readback(page)
+    p = numbers.setdefault('readback proof', {'shots': 0, 'equal': 0, 'max': 0, 'differ': []})
+    p['shots'] += 1
+    if other is not None and other.shape == image.shape and (other == image).all():
+        p['equal'] += 1
+        return
+    if other is None or other.shape != image.shape:
+        what = {'check': checks[-1][:80] if checks else None, 'shapes': [list(image.shape), None if other is None else list(other.shape)]}
+    else:
+        d = np.abs(other - image).max(axis=2)
+        p['max'] = max(p['max'], int(d.max()))
+        what = {'check': checks[-1][:80] if checks else None, 'max': int(d.max()), 'pixels over 0': int((d > 0).sum()), 'over 2': int((d > 2).sum()), 'of': int(d.size)}
+    if len(p['differ']) < 12:
+        p['differ'].append(what)
+
+
 def shot(page, timeout=90000):  # 90 s: an SVG page at scale 900 with dashed links took over 30 s to paint under load (G3)
     """The chart's picture. The page's background is never pure black, so a full row of pure black pixels is a part of
     the page not yet painted (seen on the real GPU: the SVG page's top 167 rows black in one picture of a deep zoom): the
@@ -340,7 +391,12 @@ def shot(page, timeout=90000):  # 90 s: an SVG page at scale 900 with dashed lin
     numbers['pictures retaken'] counts the extra pictures. The stale band was seen on SVG pages only: a page drawing with
     GL (its canvas) is taken once if painted (rank 4 of the test-speed review)."""
     box = page.evaluate("() => { const b = TauExplorer.graph.chartBox(); return { x: b.left, y: b.top, width: b.width, height: b.height, gl: TauExplorer.renderer.drawing === 'gl' }; }")
-    twice = gpu and not box.pop('gl')
+    is_gl = box.pop('gl')
+    if is_gl and READBACK_ON and not READBACK_PROOF and PROFILE['part'] in READBACK_PARTS:
+        image = readback(page)
+        if image is not None:
+            return image
+    twice = gpu and not is_gl
     last = None
     for attempt in range(6):
         image = np.asarray(Image.open(BytesIO(page.screenshot(clip=box, timeout=timeout))).convert('RGB')).astype(np.int16)
@@ -348,6 +404,8 @@ def shot(page, timeout=90000):  # 90 s: an SVG page at scale 900 with dashed lin
         settled = not twice or (last is not None and last.shape == image.shape
                               and (np.abs(image - last).max(axis=2) > 24).mean() <= 1e-4)
         if attempt == 5 or (painted and settled):
+            if is_gl and READBACK_PROOF:
+                readback_proof(page, image)
             return image
         last = image if painted else None
         if not painted or last is None or attempt > 0:
