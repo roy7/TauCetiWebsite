@@ -43,7 +43,7 @@ have ended, and --parts timing runs them alone (one at a time).
 --pin (software runs): each part pinned to its own share of the cores this runner may use (its affinity, e.g.
 taskset -c 64-71): N slots of cores/N each; when no part is waiting, the cores of finished slots go to the parts still
 running. Off by default: measured on rh-b (8 cores, jobs 4) every part about twice as slow with 2 cores each.
-marks and names run as their pieces (marks-core/-deep/-variants, names-place/-more) when --jobs is 6 or more: each
+marks and names run as their pieces (marks-core/-deep/-variants, names-place/-more/-atlas) when --jobs is 6 or more: each
 piece repeats its pages' setup (+81 s of work for marks), so on 8 cores at jobs 4, where the run is bound by total
 work, whole parts are as fast (rh-b: 2350 s with pieces vs 2331 whole); with more cores the pieces shorten the
 longest part (names 2060 s).
@@ -74,14 +74,14 @@ from pathlib import Path
 # cores: marks 1428 s, screenshots 1089, clouds 1006, pixels 539, camera 285, export 284, fallback 134, session 104,
 # shapes 12; names 2446 at 6 processes, 2026-12-15). marks runs as its three pieces, names as two; names timing and hover
 # cost are timing parts (TIMING_PARTS).
-PARTS = ['names-more', 'names-place', 'clouds', 'screenshots', 'namepix', 'marks-variants', 'marks-core', 'marks-deep', 'pixels', 'picking', 'stops', 'export', 'camera',
+PARTS = ['names-more', 'names-place', 'names-atlas', 'clouds', 'screenshots', 'namepix', 'marks-variants', 'marks-core', 'marks-deep', 'pixels', 'picking', 'stops', 'export', 'camera',
          'highlight', 'fallback', 'session', 'shapes']
 # Step G3's parts (DESIGN-V2-G3.md 10.2): --parts g3.
 PARTS_G3 = ['links', 'live', 'card', 'picking-links', 'stops-links', 'fboidentity', 'picking-live', 'linkmeasure', 'liveclock']  # longest first (software, rh-b 2026-12-16)
 # Timing checks: run alone, one at a time (--with-timing, --parts timing).
 TIMING_PARTS = ['hovercost', 'namestiming', 'livetiming']
 ALIASES = {'g3': PARTS_G3, 'timing': TIMING_PARTS}
-PIECES = {'marks': ['marks-core', 'marks-deep', 'marks-variants'], 'names': ['names-place', 'names-more']}
+PIECES = {'marks': ['marks-core', 'marks-deep', 'marks-variants'], 'names': ['names-place', 'names-more', 'names-atlas']}
 HERE = Path(__file__).resolve().parent
 TIMES = HERE / 'gl_part_times.json'
 # The sequences of the checker's scope g2c (validate_equivalence_browser.py, G2C_LEAST).

@@ -48,7 +48,7 @@
 Usage: validate_gl_browser.py [PAGE_URL] [--shots DIR] [--only PART] [--no-stop] [--gpu [--chrome PATH]]   (default
 page: index.html beside atlas/, as the other suites). --shots DIR keeps each camera's svg, gl and diff images there (PNG).
 --only runs one part: screenshots, clouds, pixels, marks, export, shapes, camera, fallback or session (run_gl_parts.py
-runs the parts side by side), or a piece of one (marks-core, marks-deep, marks-variants; names-place, names-more;
+runs the parts side by side), or a piece of one (marks-core, marks-deep, marks-variants; names-place, names-more, names-atlas;
 namestiming, the names pass's cost alone). --no-stop reports every failed check and goes on (for measuring).
 --fixed-settle: every settle a fixed wait, as before the quiet settles (for comparing).
 --smoke (run_gl_parts.py --smoke; NOT A GATE, the full run is): a part ends after its first camera's checks (SMOKE_UNTIL);
@@ -309,7 +309,7 @@ def _open_page(browser, renderer, record_errors, init, on_error, on_request, **c
     page.evaluate('() => TauExplorer.lazy.all()')
     # GL draws names from step G2b on: the parts before it compare other layers, with the SVG's names hidden (HIDE_SVG):
     # there GL draws none either (graph-gl.js, testNames). The names' own parts set it as they need.
-    if renderer == 'gl' and PROFILE['part'] not in ('names', 'names-place', 'names-more', 'namestiming', 'namepix', 'picking', 'picking-links'):
+    if renderer == 'gl' and PROFILE['part'] not in ('names', 'names-place', 'names-more', 'names-atlas', 'namestiming', 'namepix', 'picking', 'picking-links'):
         page.evaluate("() => { const g = TauExplorer.graph; if (g && g.render) { g.testNames = false; g.scheduleRender(); } }")
     # The parts of steps G1-G2c compare GL with SVG pages that draw no links (NO_LINKS, or the link layer hidden): GL
     # draws and picks none there either (testLinks.none), as before G3. G3's own parts (PARTS_G3) have them.
@@ -1880,17 +1880,17 @@ def same_names(name, svg, gl, control=False, empty=False):
 
 
 # The part names in two about equal pieces (run_gl_parts.py runs them side by side; --only names runs both, in order).
-NAME_GROUPS = {'names-place': 'place', 'names-more': 'more'}
+NAME_GROUPS = {'names-place': 'place', 'names-more': 'more', 'names-atlas': 'atlas'}
 
 
 def names(browser, group=None):
-    """group: 'place' (styles, placement and widths at every ratio, the small charts), 'more' (fallbacks, drag, the
-    page's controls, the atlas); None: both."""
+    """group: 'place' (styles, placement and widths at every ratio, the small charts), 'more' (fallbacks, drag),
+    'atlas' (the page's controls, the atlas); None: all (test speed batch 3: 'more' was fallbacks to the atlas)."""
     if group in (None, 'place'):
         names_place(browser)
     if group in (None, 'more'):
-        names_fallbacks(browser)
-        names_drag(browser)
+        names_drag(browser, names_fallbacks(browser))
+    if group in (None, 'atlas'):
         names_controls(browser)
         names_atlas(browser)
 
@@ -1900,13 +1900,15 @@ def names_place(browser):
     ctx_gl, gl = names_page(browser, 'gl', {'width': 1440, 'height': 900})
     record('Names: the GL page draws with GL', drawing(gl) == 'gl', gl.evaluate("() => TauExplorer.renderer"))
     name_styles(svg, gl)
-    ctx_svg.close(); ctx_gl.close()
     # Placement at each camera, at ratios 1 and 2, the SVG page fully measured; the plain SVG page (estimates kept) only
     # measured (open question 1).
     # Widths at ratios 1, 1.25, 1.5 and 2.
     for ratio in (1, 2, 1.25, 1.5):
-        ctx_svg, svg = names_page(browser, 'svg', {'width': 1440, 'height': 900}, ratio)
-        ctx_gl, gl = names_page(browser, 'gl', {'width': 1440, 'height': 900}, ratio)
+        # Ratio 1: the pages the styles were read on (name_styles only reads: its probe elements are removed again;
+        # test speed batch 3), not two more opened the same way.
+        if ratio != 1:
+            ctx_svg, svg = names_page(browser, 'svg', {'width': 1440, 'height': 900}, ratio)
+            ctx_gl, gl = names_page(browser, 'gl', {'width': 1440, 'height': 900}, ratio)
         setup = svg.evaluate(NAME_CAMERAS)
         if ratio not in (1, 2):
             names_widths(svg, gl, setup, ratio)
@@ -1948,37 +1950,58 @@ def names_place(browser):
 
 
 def names_fallbacks(browser):
+    """Returns the pages names_drag would open (its first size, 1024x640 or else 1440x900, with a fallback at the
+    overview) when they are here as it would open them: no control run on them (test speed batch 3; else None)."""
     found = {'svg': 0, 'gl': 0}
     control = None
+    kept = {}
     for size in ((1440, 900), (1024, 640), (390, 844)):
         ctx_svg, svg = names_page(browser, 'svg', {'width': size[0], 'height': size[1]})
         ctx_gl, gl = names_page(browser, 'gl', {'width': size[0], 'height': size[1]})
         camera = svg.evaluate("() => { const g = TauExplorer.graph, o = g.overviewTransform(); return { x: o.x, y: o.y, k: o.k, width: g.width, height: g.height }; }")
         a, b = names_at(svg, camera), names_at(gl, camera)
         found['svg'] += sum(x['fallback'] for x in a['boxes']); found['gl'] += sum(x['fallback'] for x in b['boxes'])
+        clean = True
         if any(x['fallback'] for x in a['boxes']) and control is None:
             gl.evaluate("() => { TauExplorer.graph.testNameRooms = 0; TauExplorer.graph.render(); }")
             control = not same_names('fallback control', a, names_at(gl, camera), control=True)
             gl.evaluate("() => { TauExplorer.graph.testNameRooms = null; TauExplorer.graph.render(); }")
-        ctx_svg.close(); ctx_gl.close()
+            clean = False
+        if size in DRAG_SIZES:
+            kept[size] = (ctx_svg, svg, ctx_gl, gl, camera, any(x['fallback'] for x in a['boxes']), clean)
+        else:
+            ctx_svg.close(); ctx_gl.close()
     numbers['names: fallback names at the overviews'] = found
     record('Names: fallback names are found at the overviews (1440x900, 1024x640, 390x844), as many on GL as on SVG', found['svg'] > 0 and found['svg'] == found['gl'], found)
     record('Names: control, testNameRooms = 0 fails the fallback comparison', bool(control))
+    # names_drag takes the first of DRAG_SIZES with a fallback (else the last); these pages if no control ran on them.
+    chosen = next((size for size in DRAG_SIZES if kept[size][5]), DRAG_SIZES[-1])
+    for size, k in kept.items():
+        if size != chosen or not k[6]:
+            k[0].close(); k[2].close()
+    return (chosen, kept[chosen][:5]) if kept[chosen][6] else None
 
 
 # The camera with a fallback name: the overview at 1024x640 or 1440x900, whichever has one first.
-def names_drag(browser):
+DRAG_SIZES = ((1024, 640), (1440, 900))
+
+
+def names_drag(browser, pages=None):
     """Real drags at a camera with a fallback, on both pages: after release both place afresh, equal to each other and to
     a fresh page at that camera; a window blur and a visibilitychange mid-drag let go as a release does. GL re-places its
     names every frame of a drag (Roy, 2026-12-10), under the hold rules; the SVG slides them, so nothing is compared
-    mid-drag but GL's own hold: the held fallback stays in its spot (control testNoHold)."""
-    for size in ((1024, 640), (1440, 900)):
-        ctx_svg, svg = names_page(browser, 'svg', {'width': size[0], 'height': size[1]})
-        ctx_gl, gl = names_page(browser, 'gl', {'width': size[0], 'height': size[1]})
-        camera = svg.evaluate("() => { const g = TauExplorer.graph, o = g.overviewTransform(); return { x: o.x, y: o.y, k: o.k, width: g.width, height: g.height }; }")
-        if any(x['fallback'] for x in names_at(svg, camera)['boxes']):
-            break
-        ctx_svg.close(); ctx_gl.close()
+    mid-drag but GL's own hold: the held fallback stays in its spot (control testNoHold). pages: (size, (ctx_svg, svg,
+    ctx_gl, gl, camera)) from names_fallbacks, the pages this would open, already at the overview (names_at done)."""
+    if pages:
+        size, (ctx_svg, svg, ctx_gl, gl, camera) = pages
+    else:
+        for size in DRAG_SIZES:
+            ctx_svg, svg = names_page(browser, 'svg', {'width': size[0], 'height': size[1]})
+            ctx_gl, gl = names_page(browser, 'gl', {'width': size[0], 'height': size[1]})
+            camera = svg.evaluate("() => { const g = TauExplorer.graph, o = g.overviewTransform(); return { x: o.x, y: o.y, k: o.k, width: g.width, height: g.height }; }")
+            if any(x['fallback'] for x in names_at(svg, camera)['boxes']):
+                break
+            ctx_svg.close(); ctx_gl.close()
     box = gl.evaluate("() => TauExplorer.graph.chartBox()")
     cx, cy = box['left'] + box['width'] / 2, box['top'] + box['height'] / 2
 

@@ -5,7 +5,7 @@
  "groups": {
   "base pictures": ["screenshots", "clouds", "pixels", "fboidentity", "export", "fallback", "marks-core", "marks-deep", "marks-variants", "highlight"],
   "mark pictures": ["marks-core", "marks-deep", "marks-variants", "screenshots", "clouds", "highlight", "fboidentity", "export", "fallback"],
-  "name pictures": ["names-place", "names-more", "namepix", "fboidentity", "export", "fallback"],
+  "name pictures": ["names-place", "names-more", "names-atlas", "namepix", "fboidentity", "export", "fallback"],
   "link pictures": ["links", "linkmeasure", "card", "stops-links", "fboidentity", "export"],
   "pointer": ["picking", "picking-links", "picking-live", "highlight", "card", "fallback", "stops", "stops-links", "session", "hovercost", "equivalence-g3"]
  },
