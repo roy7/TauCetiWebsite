@@ -4494,6 +4494,10 @@ def refs_check(browser):
     runs = dict(PARTS_RUN)
     for part, got, nums in _random.sample(REPLAYED, min(SVG_REFS_CHECK, len(REPLAYED))):
         st, out, real = part_state(), _io.StringIO(), sys.stdout
+        # The played-back run's numbers taken out, so that what the live run sets is its own.
+        before = set(st['numbers']) - set(nums)
+        for k in nums:
+            numbers.pop(k, None)
         sys.stdout = out
         try:
             profile_mark(part)  # (the part's own name: open_page sets the GL page up by it)
@@ -4502,7 +4506,7 @@ def refs_check(browser):
             outcomes.append(('(the live run raised %s: %s)' % (type(e).__name__, str(e)[:200]), False))
         finally:
             sys.stdout = real
-        live, live_numbers = outcomes[st['outcomes']:], {k: v for k, v in numbers.items() if k not in st['numbers']}
+        live, live_numbers = outcomes[st['outcomes']:], {k: v for k, v in numbers.items() if k not in before}
         restore_state(st)
         close_contexts(browser)
         a, b = dict(got), dict(live)

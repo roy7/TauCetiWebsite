@@ -37,7 +37,7 @@ import zipfile
 from pathlib import Path
 
 BIG = 1 << 20  # answers longer than this (JSON) are kept as members of their own, read when played
-VERSION = 3  # of the tape format and of the key: bump to drop every tape
+VERSION = 4  # of the tape format and of the key: bump to drop every tape
 
 
 class TapeMiss(Exception):
@@ -322,7 +322,10 @@ class TapedContext:
         self._tape, self._pid, self._real = tape, pid, real
 
     def close(self):
-        self._tape.call(self._pid, ('context', 'close'), [], {}, lambda: self._real.close())
+        # Not on the tape: it answers nothing, and a part or sequence that stops early (a difference) closes its
+        # pages where the record went on.
+        if self._real is not None:
+            self._real.close()
 
     def __getattr__(self, name):
         if self._tape.mode == 'record':
