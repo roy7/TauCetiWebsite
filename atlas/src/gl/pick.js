@@ -50,13 +50,20 @@
       if (!fn) continue;
       const hit = fn(input, mx, my, x, y, test);
       // Sticky focus (graph-gl.js, stickyFocus): the object whose links are held open yields to its own links, which
-      // are drawn from its centre; every other mark keeps its place above them.
-      if (hit && input.linkOpen != null && hit.id === input.linkOpen && YIELDS.has(hit.tier)) { const link = TESTS.link(input, mx, my, x, y, test); if (link) return link; }
+      // are drawn from its centre, round its mark (its hit area beyond the mark as drawn; on the mark itself it keeps
+      // the pointer, so that it can still be clicked); every other mark keeps its place above them.
+      if (hit && input.linkOpen != null && hit.id === input.linkOpen && YIELDS.has(hit.tier) && !onMark(input, hit, mx, my)) { const link = TESTS.link(input, mx, my, x, y, test); if (link) return link; }
       if (hit) return hit;
     }
     return null;
   }
-  const YIELDS = new Set(['star', 'artefact', 'planet']);
+  const YIELDS = new Set(['star', 'artefact']);
+  // Whether a map point lies on the mark as drawn: a layer's disc (its radius), a paper's diamond (6 px to its points).
+  function onMark(input, hit, mx, my) {
+    if (hit.tier === 'star') { const s = input.stars; return Math.hypot(s.x[hit.index] - mx, s.y[hit.index] - my) <= s.r[hit.index]; }
+    const a = input.artefacts, f = input.camera.k * input.fit.fit;
+    return (Math.abs(a.x[hit.index] - mx) + Math.abs(a.y[hit.index] - my)) * f <= 6;
+  }
 
   // Scans a list from its end (drawn last wins), or from its start (test.firstWins, a control).
   function scan(list, test, fn) {

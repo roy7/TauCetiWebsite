@@ -114,9 +114,10 @@ def steps_of(plan):
         for tag in ('inside', 'rim', 'outside'):
             for i, p in enumerate(l[tag]): out += [('A', f"{l['id']} {tag[:3]}{i}", cx, cy, 'park'), ('A', f"{l['id']} {tag[:3]}{i}", p[0], p[1], 'jump')]
     # A link clicked inside the circle.
-    link = next((l for l in plan['links'] if l['inside']), None)
+    # A link clicked inside the circle (round the mark: its drawn disc keeps the pointer).
+    link = next((l for l in plan['links'] if l['rim']), None)
     if link:
-        p = link['inside'][-1]
+        p = link['rim'][-1]
         out += [('A', 'centre', cx, cy, 'park'), ('A', f"click-in {link['id']}", p[0], p[1], 'click'), ('A', f"unclick-in {link['id']}", p[0], p[1], 'click')]
     out.append(('B', 'centre', cx, cy, 'move'))
     for i, p in enumerate(plan['ring']): out.append(('B', f'ring{i}', p[0], p[1], 'move'))
@@ -174,10 +175,15 @@ def open_by_search(page, title):
 
 # An open pull request's star on the selected layer's roadmap (setLive: the live stars' data, as live.js gives it),
 # hovered: GL with the option on rings that roadmap (liveRing), off not.
-LIVE = """async (rid) => { const g = TauExplorer.graph, frame = () => new Promise(r => requestAnimationFrame(r));
-  g.setLive([{ key: '9999@' + rid, roadmapId: rid, number: 9999, title: 'A test pull request', url: 'https://example.invalid/pr/9999', user: 'someone', state: 'open' }]);
-  for (let i = 0; i < 30; i++) await frame();
-  const s = (g.debugState().live || [])[0], b = g.chartBox(); return s ? [b.left + s.x, b.top + s.y] : null; }"""
+LIVE = """async (rid) => { const g = TauExplorer.graph, frame = () => new Promise(r => requestAnimationFrame(r)), b = g.chartBox();
+  // A star the pointer reaches (its place follows its key: one well inside the chart, not under the page's controls).
+  for (let n = 9000; n < 9040; n++) {
+    g.setLive([{ key: n + '@' + rid, roadmapId: rid, number: n, title: 'A test pull request', url: 'https://example.invalid/pr/' + n, user: 'someone', state: 'open' }]);
+    for (let i = 0; i < 20; i++) await frame();
+    const s = (g.debugState().live || [])[0];
+    if (!s || s.x < 60 || s.y < 60 || s.x > b.width - 60 || s.y > b.height - 60) continue;
+    const p = g.pick(s.x, s.y); if (p && p.tier === 'live') return [b.left + s.x, b.top + s.y]; }
+  return null; }"""
 LIVE_RING = """() => { const g = TauExplorer.graph; return typeof g.liveRing === 'function' && g.lastFrame ? !!g.liveRing(g.lastFrame) : null; }"""
 
 
@@ -192,7 +198,9 @@ def check_on(plan, svg, on):
         if r.get('missing'): bad.append(f'{g} {lab}: no link found'); continue
         # On a link's line (inside its circle, at its rim, outside), the selected object or the roadmap round it must
         # not take the pointer from the link (another mark drawn above links may).
-        if g == 'A' and lab.split(' ')[-1][:3] in ('ins', 'rim', 'out') and not (r['pick'] or '').endswith('/link') and (r['pick'] or '').rsplit('/', 1)[0] in holders:
+        if g == 'A' and lab.split(' ')[-1][:3] == 'ins' and plan['level'] == 'star' and r['pick'] != plan['id'] + '/star':
+            bad.append(f'A {lab}: on the layer\'s own disc, {r["pick"]} takes the pointer, not the layer')
+        if g == 'A' and lab.split(' ')[-1][:3] in ('rim', 'out') + (() if plan['level'] == 'star' else ('ins',)) and not (r['pick'] or '').endswith('/link') and (r['pick'] or '').rsplit('/', 1)[0] in holders:
             bad.append(f'A {lab}: on the line, {r["pick"]} takes the pointer, not the link')
         if g == 'A' and (r['pick'] or '').endswith('/link') and r['hovLink'] != r['pick'].rsplit('/', 1)[0]:
             bad.append(f'A {lab}: the link under the pointer is not picked out (hovered link {r["hovLink"]})')

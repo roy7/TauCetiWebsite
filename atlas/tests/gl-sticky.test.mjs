@@ -68,15 +68,20 @@ test('pick: inside the open roadmap\'s disc its links win; the far end stays cut
 
 test('pick: a layer held open yields to its links; other layers, papers and names keep their place over them', () => {
   const {f, links, at} = linkFrame();
-  const l = links.find(x => x.source === 'r0'), mid = LK.point(l, .5), p = at(mid);
+  const l = links.find(x => x.source === 'r0'), mid = LK.point(l, .5), p0 = at(mid), u = [(l.c[4] - l.c[0]) / Math.hypot(l.c[4] - l.c[0], l.c[5] - l.c[1]), (l.c[5] - l.c[1]) / Math.hypot(l.c[4] - l.c[0], l.c[5] - l.c[1])];
+  // A point on the link 8 units from the layer's centre: beyond its disc (radius 6), within its hit (10.8).
+  const along = LK.point(l, .5 + 8 / l.chord), p = at(along);
   const star = id => ({...f, lists: {...f.lists, stars: [0]}, stars: {x: [mid[0]], y: [mid[1]], r: [6], nearest: [60], progress: [1]}, flags: Uint8Array.of(3, 0, 1, 0), offsets: {roadmaps: 0, stars: 1, artefacts: 2}, ids: {...f.ids, stars: [id]}});
   assert.equal(P.at(star('s1'), ...p).tier, 'star');
   assert.equal(P.at({...star('s1'), linkOpen: 's1'}, ...p).tier, 'link', 'the layer held open yields to its links');
   assert.equal(P.at({...star('s1'), linkOpen: 's2'}, ...p).tier, 'star', 'another layer keeps its place');
   const name = {...star('s1'), linkOpen: 's1', names: [{id: 'g1', kind: 'galaxy', x: p[0] - 10, y: p[1] - 5, w: 20, h: 10, takesPointer: true}]};
   assert.equal(P.at(name, ...p).tier, 'name', 'names stay over links');
+  // On the layer's own disc (its radius) it keeps the pointer: it can still be clicked.
+  const onDisc = [p0[0] + u[0] * 3, p0[1] + u[1] * 3];
+  assert.equal(P.at({...star('s1'), linkOpen: 's1'}, ...onDisc).tier, 'star');
   // The layer away from its links still takes the pointer.
-  const side = [p[0] - (l.c[5] - l.c[1]) / Math.hypot(l.c[4] - l.c[0], l.c[5] - l.c[1]) * 9, p[1] + (l.c[4] - l.c[0]) / Math.hypot(l.c[4] - l.c[0], l.c[5] - l.c[1]) * 9];
+  const side = [p0[0] - u[1] * 9, p0[1] + u[0] * 9];
   assert.equal(P.at({...star('s1'), linkOpen: 's1'}, ...side).tier, 'star');
 });
 
