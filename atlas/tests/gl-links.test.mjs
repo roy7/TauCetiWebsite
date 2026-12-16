@@ -305,3 +305,222 @@ test('hitLine in a window: its points are the whole line\'s at the same paramete
     part.ts.forEach((t, r) => { assert.equal(t, whole.ts[j0 + r]); assert.equal(part.poly[2 * r], whole.poly[2 * (j0 + r)]); assert.equal(part.poly[2 * r + 1], whole.poly[2 * (j0 + r) + 1]); });
   }
 });
+
+// ----- G3 review (SONNET-MEDIUM): literals, not the module's own constants; the corners the mutants found -----
+// A link from (0, 0) to (1000, 0) bent 60 to the left: control (500, 60), bow 60.
+function fixedLink(bend = 60, id = 'roadmap:0') {
+  const c = [0, 0, 500, bend, 1000, 0];
+  return {id, kind: 'roadmap', level: 'constellation', source: 'a', target: 'b', arrow: true, reference: false, c, chord: 1000, mid: [500, bend / 2], tip: [1000, 0],
+    dir: [500 / Math.hypot(500, bend), -bend / Math.hypot(500, bend)], bow: bend, ends: [{r: 0, roadmap: false}, {r: 0, roadmap: false}]};
+}
+const F32 = v => Math.fround(v), P = v => JSON.parse(JSON.stringify(v));  // plain arrays (the vm's differ in prototype)
+
+test('constants: sag .25 px drawn, .05 px hit, 1024 pieces a link, 65,536 instances', () => {
+  assert.equal(L.DRAW_SAG, .25); assert.equal(L.HIT_SAG, .05); assert.equal(L.PIECES_MAX, 1024); assert.equal(L.LINK_PIECES_MAX, 65536); assert.equal(L.LINK_FLOATS, 20);
+});
+
+test('pieceCount: a fixed bowed link at four scales (ceil(sqrt(scale bow / 2 sag)), 8 to 1024); a straight link is one piece', () => {
+  const link = fixedLink();
+  // sqrt(120 s): s 1/16 -> 2.7 (8 at least), 1 -> 10.95, 64 -> 87.6, 16384 -> 1402 (1024 at most).
+  assert.deepEqual([1 / 16, 1, 64, 16384].map(s => L.pieceCount(link, s, .25)), [8, 11, 88, 1024]);
+  // Hit: sqrt(600 s): 1 -> 24.5, 64 -> 195.96.
+  assert.deepEqual([1, 64].map(s => L.pieceCount(link, s, .05)), [25, 196]);
+  assert.equal(L.pieceCount(fixedLink(0), 1 << 20, .25), 1);
+  assert.deepEqual([.3, 1, 1.5, 4, 5].map(L.level), [.5, 1, 2, 4, 8]);
+});
+
+test('counts: no cut at exactly the room; one piece at least; the heads reserved; the default cap', () => {
+  const links = [fixedLink(60, 'roadmap:0'), fixedLink(60, 'roadmap:1')];
+  const n = [...L.counts(links, 64, .25)];
+  assert.deepEqual(n, [88, 88]);
+  // Room for 176 pieces and two heads exactly: nothing scaled.
+  assert.deepEqual([...L.counts(links, 64, .25, 178)], [88, 88]);
+  // One less: scaled by 175/176 -> 87 each.
+  assert.deepEqual([...L.counts(links, 64, .25, 177)], [87, 87]);
+  // Far too little room: each keeps one piece.
+  assert.deepEqual([...L.counts(links, 64, .25, 3)], [1, 1]);
+  // The default: 65,536 less the heads (300 links of 1024 pieces each at a deep scale).
+  const many = Array.from({length: 300}, (_, i) => fixedLink(60, 'roadmap:' + i)), big = L.counts(many, 1 << 20, .25);
+  assert.ok(big.every(v => v === Math.floor(1024 * (65536 - 300) / (300 * 1024))), 'scaled to ' + big[0]);
+});
+
+test('counts with windows: the cap on the pieces each window overlaps (a reference all, a miss none)', () => {
+  const links = Array.from({length: 4}, (_, i) => fixedLink(60, 'roadmap:' + i));
+  // Each link's window a tenth of it: 1024 whole pieces would be 4096 + 4 heads; the windows' 103 each fit 500.
+  const windows = links.map(() => [.45, .55]);
+  assert.deepEqual([...L.counts(links, 16384, .25, 500, windows)], [1024, 1024, 1024, 1024]);
+  assert.ok([...L.counts(links, 16384, .25, 500)].every(v => v < 1024), 'whole curves are capped');
+  // Missing links make nothing: room for the one in view.
+  assert.deepEqual([...L.counts(links, 16384, .25, 1030, [[0, 1], null, null, null])], [1024, 1024, 1024, 1024]);
+});
+
+test('build at k ~ 1000 with 254 links: the region\'s pieces keep the drawn sag (not the whole curves\' cap); equal to an uncapped whole build in view', () => {
+  const rnd = random(77), F = L.LINK_FLOATS;
+  // 254 links 2,000 to 4,000 map units long, bent 60, round one roadmap, as the links fixture's most linked one.
+  const links = Array.from({length: 254}, (_, i) => {
+    const ang = rnd() * 2 * Math.PI, len = 2000 + rnd() * 2000, bx = Math.cos(ang) * len, by = Math.sin(ang) * len, mx = bx / 2 - by / len * 60, my = by / 2 + bx / len * 60;
+    const c = [0, 0, mx, my, bx, by], L2 = Math.hypot(bx - mx, by - my);
+    return {id: 'roadmap:' + i, kind: 'roadmap', level: 'constellation', source: 'a', target: 'n' + i, arrow: true, reference: false, c, chord: len, mid: [(2 * mx + bx) / 4, (2 * my + by) / 4], tip: [bx, by],
+      dir: [(bx - mx) / L2, (by - my) / L2], bow: 60, ends: [{r: 0, roadmap: false}, {r: 0, roadmap: false}]};
+  });
+  const scale = 1024, whole = L.build(links, scale, 0);
+  // The whole curves need 254 x 351 pieces: capped.
+  assert.ok(whole.n.every(v => v < L.pieceCount(links[0], scale, .25)), 'whole build capped');
+  // A view 1200 x 800 px at scale 1024 round a point 1,000 units out on link 0, grown as graph-gl.js grows it.
+  const p = L.point(links[0], .3), hw = 600 / scale, hh = 400 / scale, g = Math.max(hw, hh) + 32 / scale;
+  const region = {x0: p[0] - hw - g, y0: p[1] - hh - g, x1: p[0] + hw + g, y1: p[1] + hh + g};
+  const part = L.build(links, scale, 0, undefined, false, region);
+  const uncapped = L.build(links, scale, 0, 1 << 30);
+  links.forEach((link, slot) => {
+    assert.equal(part.n[slot], L.pieceCount(link, scale, .25), 'region pieces uncapped ' + slot);
+    assert.equal(part.n[slot], uncapped.n[slot]);
+  });
+  // Link 0's pieces in the region: those of the uncapped whole build, float for float (butt ends at the range's ends).
+  const w = part.windows[0], nn = part.n[0], j0 = Math.max(0, Math.min(nn - 1, Math.floor(w[0] * nn))), j1 = Math.max(0, Math.min(nn - 1, Math.ceil(w[1] * nn) - 1));
+  for (let j = j0; j <= j1; j++) for (let f = 0; f < 8; f++) assert.equal(part.data[(part.first[0] + j - j0) * F + f], uncapped.data[(uncapped.first[0] + j) * F + f]);
+  // And each piece in view sags at most .25 px.
+  for (let j = j0; j <= j1; j++) assert.ok(sag(links[0], j / nn, (j + 1) / nn, scale) <= .25 * 1.0001);
+  assert.ok(part.count <= L.LINK_PIECES_MAX);
+  // Sized to what it made (no empty end pieces here): the windows' pieces and the heads.
+  assert.equal(part.data.length, part.count * F);
+});
+
+test('spans and writeSpans: no piece of no length where s n or t n rounds past a whole step', () => {
+  // .7 x 10 = 7.000000000000001: ceil - 1 reaches piece 7, which [.3, .7] leaves empty.
+  assert.deepEqual(P(L.spans(10, .3, .7)), [[.3, .4], [.4, .5], [.5, .6], [.6, .7]]);
+  const link = fixedLink(), out = new Float32Array(64 * L.LINK_FLOATS);
+  for (const [n, s, t] of [[10, .3, .7], [22, 15 / 22, 1], [25, 0, 7 / 25], [23, 13 / 23, 1], [29, 0, 15 / 29], [10, .33, .77], [7, .05, .95]]) {
+    const sp = L.spans(n, s, t), count = L.writeSpans(out, 0, link, n, s, t, 0);
+    assert.equal(count, sp.length, `n ${n} [${s}, ${t}]`);
+    // Each instance's ends are the curve's at its span's ends (high + low = the double), its joins its neighbours'
+    // directions (none at the range's ends), along0 0.
+    sp.forEach(([a, b], r) => {
+      const o = r * L.LINK_FLOATS, pa = L.point(link, a), pb = L.point(link, b);
+      for (const [hi, lo, want] of [[0, 2, pa[0]], [1, 3, pa[1]], [4, 6, pb[0]], [5, 7, pb[1]]]) {
+        assert.equal(out[o + hi], F32(want)); assert.equal(out[o + lo], F32(want - F32(want)));
+      }
+      const dir = ([x0, y0], [x1, y1]) => { const l = Math.hypot(x1 - x0, y1 - y0); return [(x1 - x0) / l, (y1 - y0) / l]; };
+      const before = r > 0 ? dir(L.point(link, sp[r - 1][0]), pa) : [0, 0], after = r + 1 < sp.length ? dir(pb, L.point(link, sp[r + 1][1])) : [0, 0];
+      for (const [f, want] of [[8, before[0]], [9, before[1]], [10, after[0]], [11, after[1]]]) assert.ok(Math.abs(out[o + f] - want) < 1e-6, `join ${f} piece ${r}`);
+      for (const [f, want] of [[12, F32(1000)], [13, 0], [14, 0], [15, 0], [16, 0], [17, 0], [18, 0]]) assert.equal(out[o + f], want);
+    });
+  }
+  // writeSpans with a window: only the window's pieces; an empty window or range: none.
+  assert.equal(L.writeSpans(out, 0, link, 10, 0, 1, 0, [.35, .62]), 4);
+  // A window of one point: the piece it lies in (none on a step's boundary: the pieces on either side only touch it).
+  assert.equal(L.writeSpans(out, 0, link, 10, 0, 1, 0, [.55, .55]), 1);
+  assert.equal(L.writeSpans(out, 0, link, 10, 0, 1, 0, [.5, .5]), 0);
+  assert.equal(L.writeSpans(out, 0, link, 10, .6, .4, 0), 0);
+  assert.equal(L.writeSpans(out, 0, link, 10, .2, .3, 0, [.5, .6]), 0);
+});
+
+test('put: the low parts of both ends and of the tip, the slot and the kind', () => {
+  const tip = [123456.789, -98765.4321], out = new Float32Array(20);
+  L.writeSpans(out, 0, {...fixedLink(0), c: [1e5 + .1234567, 2e5 + .7654321, 0, 0, 0, 0], tip}, 1, 0, .5, 7);
+  const want = [1e5 + .1234567, 2e5 + .7654321].map(v => v / 4);  // t = .5 of a straight link to (0, 0) via (0, 0): (1 - t)^2 a
+  assert.equal(out[4], F32(want[0])); assert.equal(out[6], F32(want[0] - F32(want[0]))); assert.equal(out[7], F32(want[1] - F32(want[1])));
+  assert.notEqual(out[6], 0);
+  assert.equal(out[14], F32(tip[0] - F32(tip[0]))); assert.equal(out[15], F32(tip[1] - F32(tip[1]))); assert.notEqual(out[14], 0);
+  assert.equal(out[17], 7);
+});
+
+test('windowOf: a straight link crossing the region with both ends outside; a link on an edge line; a curve touching an edge at one point', () => {
+  const straight = {c: [-100, 5, 50, 5, 200, 5]};
+  assert.deepEqual([...L.windowOf(straight, {x0: 0, y0: 0, x1: 100, y1: 10}, [0, 1])].map(v => +v.toFixed(12)), [1 / 3, 2 / 3].map(v => +v.toFixed(12)));
+  assert.deepEqual([...L.windowOf(straight, null, [0, 0])], [0, 1]);
+  // On each edge line of the region: in (the region is closed).
+  const on = [[{c: [-10, 0, 50, 0, 110, 0]}, 'y0'], [{c: [-10, 10, 50, 10, 110, 10]}, 'y1'], [{c: [0, -10, 0, 5, 0, 20]}, 'x0'], [{c: [100, -10, 100, 5, 100, 20]}, 'x1']];
+  for (const [link, edge] of on) assert.ok(L.windowOf(link, {x0: 0, y0: 0, x1: 100, y1: 10}, [0, 1]), 'on ' + edge);
+  // y = 40 t (1 - t): highest 10 at t = .5, the region's top edge y0 = 10: the window is that one point.
+  assert.deepEqual([...L.windowOf({c: [0, 0, 50, 20, 100, 0]}, {x0: 0, y0: 10, x1: 100, y1: 50}, [0, 1])], [.5, .5]);
+  assert.equal(L.windowOf({c: [0, 0, 50, 20, 100, 0]}, {x0: 0, y0: 10.001, x1: 100, y1: 50}, [0, 1]), null);
+});
+
+test('build: reuse, extra room, the dashed links\' record, arrowheads last, a head\'s tangents the link\'s direction', () => {
+  const F = L.LINK_FLOATS, a = fixedLink(60, 'roadmap:0'), b = fixedLink(-40, 'roadmap:1');
+  const ref = {...fixedLink(0, 'related:2'), arrow: false, reference: true, kind: 'related'};
+  const links = [a, b, ref], scale = 4, plain = L.build(links, scale, 0);
+  const n = [L.pieceCount(a, scale, .25), L.pieceCount(b, scale, .25), 1];
+  assert.equal(plain.count, n[0] + n[1] + 1 + 2);
+  assert.equal(plain.data.length, plain.count * F, 'sized to the count');
+  // extra: room for that many more after count.
+  const ex = L.build(links, scale, 5);
+  assert.equal(ex.data.length, (ex.count + 5) * F);
+  // reuse: a large enough array is written into and returned; a short one is not.
+  const big = new Float32Array((plain.count + 10) * F), r1 = L.build(links, scale, 3, undefined, false, null, big);
+  assert.equal(r1.data, big);
+  const short = new Float32Array((plain.count + 2) * F), r2 = L.build(links, scale, 3, undefined, false, null, short);
+  assert.notEqual(r2.data, short); assert.ok(r2.data.length >= (r2.count + 3) * F);
+  // The reference: one piece over its whole line, recorded as dashed at its first instance.
+  assert.deepEqual(P(plain.dashed), [[2, n[0] + n[1] + 2]]);
+  const o = plain.first[2] * F;
+  assert.deepEqual([plain.data[o], plain.data[o + 1], plain.data[o + 4], plain.data[o + 5]], [0, 0, 1000, 0]);
+  // Heads: kind 1, both tangents the link's direction; after each link's pieces, or after all with arrowsLast.
+  const headAt = (d, i) => [d.data[i * F + 8], d.data[i * F + 9], d.data[i * F + 10], d.data[i * F + 11], d.data[i * F + 18]];
+  assert.deepEqual(headAt(plain, n[0]), [F32(a.dir[0]), F32(a.dir[1]), F32(a.dir[0]), F32(a.dir[1]), 1]);
+  const last = L.build(links, scale, 0, undefined, true);
+  const kinds = Array.from({length: last.count}, (_, i) => last.data[i * F + 18]);
+  assert.deepEqual(kinds.slice(-2), [1, 1]); assert.ok(kinds.slice(0, -2).every(k => k === 0));
+  assert.deepEqual(headAt(last, last.count - 1), [F32(b.dir[0]), F32(b.dir[1]), F32(b.dir[0]), F32(b.dir[1]), 1]);
+});
+
+test('hitLines: with a region, a link that misses it has no points; counts at the hit sag', () => {
+  const a = fixedLink(60, 'roadmap:0'), far = {...fixedLink(60, 'roadmap:1'), c: [0, 5000, 500, 5060, 1000, 5000]};
+  const lines = L.hitLines([a, far], 4, {x0: -10, y0: -10, x1: 1010, y1: 100});
+  assert.equal(lines[1].poly.length, 0); assert.equal(lines[1].ts.length, 0);
+  assert.equal(lines[0].ts.length, L.pieceCount(a, 4, .05) + 1);
+  assert.equal(L.hitLines([a], 64)[0].ts.length, 197);
+});
+
+test('clipDashed: the margin on every side; a line along the margin\'s edge is in; a touch at one point is out', () => {
+  const view = {x0: 0, y0: 0, x1: 100, y1: 100}, m = 10;
+  // Within the margin past each side: in with it, out without.
+  for (const c of [[-200, 105, 0, 0, 300, 105], [-200, -5, 0, 0, 300, -5], [-5, -200, 0, 0, -5, 300], [105, -200, 0, 0, 105, 300]]) {
+    const link = {c};
+    assert.ok(L.clipDashed(link, view, m, 1), 'in the margin ' + c);
+    assert.equal(L.clipDashed(link, view, 0, 1), null, 'out without it ' + c);
+  }
+  // Along the margin's edge (q = 0): in.
+  assert.ok(L.clipDashed({c: [-200, 110, 0, 0, 300, 110]}, view, m, 1));
+  // Ending exactly at the margin's edge from outside: a point, out.
+  assert.equal(L.clipDashed({c: [110, 50, 0, 0, 300, 50]}, view, m, 1), null);
+  // Its phase: the clipped start's px length from the link's start, mod 8 (here 190 px at scale 1: 6).
+  const c = L.clipDashed({c: [-200, 50, 0, 0, 300, 50]}, view, m, 1);
+  assert.equal(c.ax, -10); assert.equal(c.bx, 110); assert.equal(c.along0, 190 % 8);
+  const out = {}; assert.equal(L.clipDashed({c: [-200, 50, 0, 0, 300, 50]}, view, m, 1, out), out);
+});
+
+test('writeDashed: an instance in view carries its phase; none in view writes a piece of no length of kind 2', () => {
+  const link = {...fixedLink(0), reference: true}, out = new Float32Array(2 * L.LINK_FLOATS);
+  L.writeDashed(out, 0, link, 3, {ax: 1, ay: 2, bx: 3, by: 4, along0: 5.5});
+  assert.deepEqual([out[0], out[1], out[4], out[5], out[16], out[17], out[18]], [1, 2, 3, 4, 5.5, 3, 0]);
+  L.writeDashed(out, 1, link, 3, null);
+  assert.deepEqual([...out.slice(20, 28)], [0, 0, 0, 0, 0, 0, 0, 0]);
+  assert.equal(out[20 + 18], 2); assert.equal(out[20 + 17], 3);
+});
+
+test('cut into an array: the same s, t as the returned pair', () => {
+  const link = {...fixedLink(), ends: [{r: 30, roadmap: true}, {r: 20, roadmap: false}]}, out = new Float64Array(4);
+  for (const k of [.1, 1, 10]) for (const res of [true, false]) {
+    const pair = L.cut(link, k, () => res);
+    assert.equal(L.cut(link, k, () => res, out, 2), out);
+    assert.deepEqual([out[2], out[3]], P(pair));
+  }
+  assert.deepEqual(P(L.cut(link, 1, () => true)), [30 * 1.08 / 1000, 1 - 20 / 1000]);
+  const box = new Float64Array(4);
+  assert.equal(L.cutBox(link, null, .2, .8, box), box);
+  assert.deepEqual([...box], P(L.cutBox(link, null, .2, .8)));
+});
+
+test('counts with windows: passes repeat while a window\'s end pieces keep it over the room', () => {
+  const links = Array.from({length: 4}, (_, i) => fixedLink(60, 'roadmap:' + i)), windows = links.map(() => [.5005, .5015]);
+  // 1024 pieces each, two in each window: 8 + 4 heads over a room of 10. One pass (x .75) still leaves two each.
+  const n = L.counts(links, 16384, .25, 10, windows);
+  assert.ok(n[0] <= 576, 'more than one pass: ' + n[0]);
+});
+
+test('list: an edge with an end missing from the universe is skipped', () => {
+  const u = {byId: new Map([['a', {id: 'a', level: 'constellation', x: 0, y: 0, r: 3}], ['b', {id: 'b', level: 'constellation', x: 100, y: 0, r: 3}]]),
+    constellationEdges: [{source: 'a', target: 'zz'}, {source: 'a', target: 'b'}, {source: 'yy', target: 'a'}], starEdges: [], relatedEdges: [], artefactEdges: []};
+  assert.deepEqual(P(L.list(u, L.index(u), 'a', 1, false).map(l => l.id)), ['roadmap:1']);
+});

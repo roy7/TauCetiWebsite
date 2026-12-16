@@ -168,3 +168,44 @@ test('easeFast and twinkleFast: within 2e-7 of graph.js\'s easeInOut and twinkle
   }
   assert.ok(worst <= 2e-7, 'worst ' + worst);
 });
+
+// ----- G3 review (SONNET-MEDIUM): the corners the mutants found -----
+test('look: a clock read before its since or born (age 0; the twinkle\'s phase taken modulo the period, positive)', () => {
+  const star = {period: 6, phase: -1.5, itemState: 'open'}, born = 10000, a = {}, b = {};
+  // 2.5 s before it was born is the same point of the twinkle as 3.5 s after (period 6 s).
+  LS.look(star, {state: 'open', since: born, born}, born - 2500, false, a);
+  LS.look(star, {state: 'open', since: born, born}, born + 3500, false, b);
+  assert.equal(a.opacity, b.opacity); assert.equal(a.scale, b.scale);
+  // A merged clock read before its since: the nova's start.
+  const m = LS.look(star, {state: 'merged', since: born, born}, born - 500, false, {});
+  assert.deepEqual([m.opacity, m.scale, m.change], [.9, 1, 2]);
+  // At exactly its end (8 s): opacity 0, scale 1.5, no more frames.
+  const end = LS.look(star, {state: 'merged', since: born, born}, born + 8000, false, {});
+  assert.deepEqual([end.opacity, end.scale, end.change], [0, 1.5, 0]);
+  // A period of 0 or NaN (never placed so) gives the interval's start, not NaN.
+  for (const period of [0, NaN]) { const o = LS.look({...star, period}, {state: 'open', since: born, born}, born + 1234, false, {}); assert.ok(Number.isFinite(o.opacity) && Number.isFinite(o.scale), 'period ' + period); }
+});
+
+test('easeFast and the CSS easings at and past their ends; grow\'s clamps', () => {
+  assert.equal(LS.easeFast(-.5), 0); assert.equal(LS.easeFast(0), 0); assert.equal(LS.easeFast(1), 1); assert.equal(LS.easeFast(1.5), 1);
+  assert.equal(LS.easeOut(-.5), 0); assert.equal(LS.easeOut(1.5), 1); assert.equal(LS.easeIn(-.5), 0); assert.equal(LS.easeIn(1.5), 1);
+  assert.equal(LS.grow(.1), 1); assert.equal(LS.grow(.5), 1); assert.equal(LS.grow(2), 2); assert.equal(LS.grow(100), 3);
+});
+
+test('wake: a test clock at 0 is a test clock (no frames)', () => {
+  assert.equal(LS.wake(2, false, false, 0), null);
+  assert.equal(LS.wake(1, false, false, 0), null);
+  assert.equal(LS.wake(2, false, false, null), 'frame');
+  assert.equal(LS.wake(1, false, false, undefined), 'timer');
+});
+
+test('state and place: a fresh open item is \'new\'; a roadmap with no place (x not finite) gets no star', () => {
+  assert.equal(LS.liveState({state: 'open', fresh: true}), 'new');
+  assert.equal(LS.liveState({state: 'open'}), 'open');
+  assert.equal(LS.liveState({state: 'merged', fresh: true}), 'merged');
+  const nodes = [{id: 'c', level: 'constellation', x: 10, y: 10, r: 10, starIds: ['s']}, {id: 'nan', level: 'constellation', x: NaN, y: 0, r: 10, starIds: ['s']}];
+  const universe = {byId: new Map(nodes.map(n => [n.id, n]))};
+  const out = plain(LS.place([{key: '1@c', roadmapId: 'c', number: 1, title: 'One', state: 'open', fresh: true}, {key: '2@nan', roadmapId: 'nan', number: 2, title: 'Two', state: 'open'}],
+    universe, new Map(), new Map(), context.TauGLNameStyles.normalizeText));
+  assert.equal(out.length, 1); assert.equal(out[0].state, 'new'); assert.equal(out[0].fresh, true);
+});

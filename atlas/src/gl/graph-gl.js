@@ -18,6 +18,8 @@
   const SVG_NS = 'http://www.w3.org/2000/svg';
   // A context lost for longer than this is given up for the SVG renderer (D1).
   const LOSS_GRACE_MS = 2000;
+  // The links' lists kept for the last active objects (linkPass).
+  const LINK_LISTS_KEPT = 4;
   const nameHash = text => Array.from(String(text)).reduce((seed, character) => ((seed * 31 + character.charCodeAt(0)) >>> 0), 7);
   const liveState = d => d.state === 'merged' ? 'merged' : d.state === 'closed' ? 'closed' : d.fresh ? 'new' : 'open';
   const hasProgress = node => TauGLScene.progressValue(node.progress) !== null;
@@ -189,95 +191,121 @@
     // linksVersion counts changes of the list's ids (the stops, 7). Returns the instances to draw.
     linkPass(frame) {
       const L = TauGLLinks, u = this.universe, k = this.transform.k, test = this.testLinks || null, p = this.programs.links;
-      const st = this.linkState || (this.linkState = { builds: 0, listVersion: 0, geomVersion: 0, cutVersion: 0, links: [], idSet: new Set(), bandCount: 0, count: 0 });
-      const same = (a, b) => a === b || (!!a && !!b && a.length === b.length && a.every((v, i) => v === b[i]));
+      const st = this.linkState || (this.linkState = { builds: 0, listVersion: 0, geomVersion: 0, cutVersion: 0, links: [], idSet: new Set(), bandCount: 0, count: 0, recent: [], scratch: new Float64Array(2), clipped: {}, view: {} });
       if (this.edgeIndexOf !== u) { this.edgeIndex = L.index(u); this.edgeIndexOf = u; }
       const active = this.activeId(), started = performance.now();
-      if (!same(this.linkListKey(st), st.listKey)) {
-        const links = L.list(u, this.edgeIndex, active, k, this.showReferences, test);
-        st.paper = L.hasPaper(links); st.listKey = this.linkListKey(st);
-        const ids = links.map(l => l.id).join('\n');
-        if (ids !== st.ids) { st.ids = ids; this.linksVersion = (this.linksVersion || 0) + 1; }
-        st.links = links; st.idSet = new Set(links.map(l => l.id)); st.listVersion++;
+      if (!this.linkListSame(st)) {
+        // The lists of the last few active objects are kept (with the universe's index, the references and the test
+        // they were made for; not a paper's, whose end follows the scale): an active change back to one costs no list.
+        const index = this.edgeIndex, refs = this.showReferences;
+        let made = null;
+        for (let i = 0; i < st.recent.length; i++) { const r = st.recent[i]; if (r.index === index && r.active === active && r.refs === refs && r.test === test) { made = r; break; } }
+        if (!made) {
+          const links = L.list(u, index, active, k, refs, test), ids = new Array(links.length), paper = L.hasPaper(links);
+          for (let i = 0; i < links.length; i++) ids[i] = links[i].id;
+          made = { index, active, refs, test, links, paper, ids: ids.join('\n'), idSet: new Set(ids) };
+          if (!paper) { st.recent = st.recent.filter(r => r.index === index); st.recent.unshift(made); if (st.recent.length > LINK_LISTS_KEPT) st.recent.length = LINK_LISTS_KEPT; }
+        }
+        st.paper = made.paper; st.lkU = u; st.lkIndex = index; st.lkActive = active; st.lkRefs = refs; st.lkTest = test; st.lkK = made.paper ? k : 0;
+        if (made.ids !== st.ids) { st.ids = made.ids; this.linksVersion = (this.linksVersion || 0) + 1; }
+        st.links = made.links; st.idSet = made.idSet; st.listVersion++;
       }
       const links = st.links;
       if (this.selectedLinkId && !st.idSet.has(this.selectedLinkId)) this.selectedLinkId = null;
+      // No links: nothing to build, cut or draw (most frames of most views: no key, array or closure made).
+      if (!links.length) {
+        if (st.built) { st.built = null; st.gList = -1; }
+        st.bandCount = 0; st.count = 0;
+        return 0;
+      }
       const lvl = L.level(frame.k), fit = frame.k / frame.scale, arrowsLast = !!(test && test.arrowsLast);
       // The region the pieces and hit polylines are made for (map units): the view grown by half its larger side each
       // way, made again when the view and 32 px round it leave it (a pan) or anything else of the geometry changes. So
       // a build costs what is in view, not the links' whole length at a deep scale (DESIGN-V2-G3.md 11). Within the
-      // view every piece is the whole build's (links.js, build); a range's end pieces, with butt ends, lie past 32 px.
+      // view every piece is the whole build's while the whole build is under the cap (links.js, build; the cap is on
+      // the region's pieces, counts); a range's end pieces, with butt ends, lie past 32 px.
       // testLinks.whole (a control for the checks): no region.
       const vcx = frame.camHi[0] + frame.camLo[0], vcy = frame.camHi[1] + frame.camLo[1], vhw = frame.width / 2 / frame.k, vhh = frame.height / 2 / frame.k, vm = 32 / frame.k;
       const R = st.region, inView = !!R && vcx - vhw - vm >= R.x0 && vcx + vhw + vm <= R.x1 && vcy - vhh - vm >= R.y0 && vcy + vhh + vm <= R.y1;
-      const whole = !!(test && test.whole), base = [st.listVersion, lvl, fit, arrowsLast, whole];
-      if (!inView || !same(base, st.geomBase)) {
+      const whole = !!(test && test.whole), sameBase = st.gList === st.listVersion && st.gLvl === lvl && st.gFit === fit && st.gArrows === arrowsLast && st.gWhole === whole;
+      if (!inView || !sameBase) {
         const g = Math.max(vhw, vhh) + vm;
         st.region = whole ? { x0: -Infinity, y0: -Infinity, x1: Infinity, y1: Infinity } : { x0: vcx - vhw - g, y0: vcy - vhh - g, x1: vcx + vhw + g, y1: vcy + vhh + g };
-        st.geomBase = base; st.regionVersion = (st.regionVersion || 0) + 1;
-      }
-      const geomKey = [...base, st.regionVersion];
-      if (!same(geomKey, st.geomKey)) {
+        st.gList = st.listVersion; st.gLvl = lvl; st.gFit = fit; st.gArrows = arrowsLast; st.gWhole = whole;
         const region = whole ? null : st.region;
         st.built = L.build(links, lvl, L.PIECES_MAX, undefined, arrowsLast, region, st.built && st.built.data);
-        if (links.length) p.setInstances(st.built.data, st.built.count);
-        // The hit polylines: made for a link only when a pick first reaches its box (linkLine).
-        st.hitN = L.counts(links, lvl, L.HIT_SAG); st.hit = new Array(links.length).fill(null); st.hitRegion = region;
-        st.geomKey = geomKey; st.geomVersion++; st.builds++; st.bandKey = null; st.clipKey = null;
+        p.setInstances(st.built.data, st.built.count);
+        // The hit polylines: made for a link only when a pick first reaches its box (linkLine); their counts capped on
+        // the same region's windows (a reference's: its whole straight line).
+        st.hitN = L.counts(links, lvl, L.HIT_SAG, undefined, st.built.windows); st.hit = new Array(links.length).fill(null); st.hitRegion = region;
+        st.geomVersion++; st.builds++; st.bandOf = -1; st.clipOf = -1;
         st.buildMs = performance.now() - started; st.buildPieces = st.built.count;
       }
-      // The cut (graph.js 2251-2257) with graph.js's resolved flags (kept by the pass for roadmaps out of the cull).
-      const cutStart = performance.now(), pass = this.scene.marks.pass, index = this.scene.marks.roadmapIndex;
-      const resolvedOf = id => { const i = index.get(id); return i !== undefined && !!pass.resolved && !!pass.resolved[i]; };
-      if (!st.cuts || st.cuts.length !== 2 * links.length) st.cuts = new Float64Array(2 * links.length).fill(NaN);
+      // The cut (graph.js 2251-2257) with graph.js's resolved flags (kept by the pass for roadmaps out of the cull),
+      // into the pass's arrays (no array or closure per frame).
+      const cutStart = performance.now();
+      if (!st.cuts || st.cuts.length !== 2 * links.length) { st.cuts = new Float64Array(2 * links.length).fill(NaN); st.boxArr = new Float64Array(4 * links.length); st.boxes = links.map((l, i) => st.boxArr.subarray(4 * i, 4 * i + 4)); st.cutsOf = -1; }
+      const resolvedOf = this.linkResolved || (this.linkResolved = id => { const marks = this.scene.marks, i = marks.roadmapIndex.get(id); return i !== undefined && !!marks.pass.resolved && !!marks.pass.resolved[i]; });
       let cutChanged = st.cutsOf !== st.geomVersion;
       // testLinks.frozenCut (a control): the cut at the level's scale, not the frame's.
-      const cutK = test && test.frozenCut ? lvl / fit : k;
+      const cutK = test && test.frozenCut ? lvl / fit : k, one = st.scratch;
       for (let i = 0; i < links.length; i++) {
-        const [s, t] = L.cut(links[i], cutK, resolvedOf);
-        if (st.cuts[2 * i] !== s || st.cuts[2 * i + 1] !== t) { st.cuts[2 * i] = s; st.cuts[2 * i + 1] = t; cutChanged = true; }
+        L.cut(links[i], cutK, resolvedOf, one, 0);
+        if (st.cuts[2 * i] !== one[0] || st.cuts[2 * i + 1] !== one[1]) { st.cuts[2 * i] = one[0]; st.cuts[2 * i + 1] = one[1]; cutChanged = true; }
       }
-      if (cutChanged) { st.cutsOf = st.geomVersion; st.cutVersion++; st.boxes = links.map((l, i) => L.cutBox(l, st.hit[i], st.cuts[2 * i], st.cuts[2 * i + 1])); }
-      // The dashed links clipped to the view and 16 px, in double precision (their dash's phase, 3.4).
-      const clipKey = [st.geomVersion, frame.camHi[0], frame.camHi[1], frame.camLo[0], frame.camLo[1], frame.k, frame.width, frame.height];
-      if (st.built.dashed.length && !same(clipKey, st.clipKey)) {
-        st.clipKey = clipKey;
-        const cx = frame.camHi[0] + frame.camLo[0], cy = frame.camHi[1] + frame.camLo[1], hw = frame.width / 2 / frame.k, hh = frame.height / 2 / frame.k;
-        const view = { x0: cx - hw, y0: cy - hh, x1: cx + hw, y1: cy + hh };
+      if (cutChanged) { st.cutsOf = st.geomVersion; st.cutVersion++; for (let i = 0; i < links.length; i++) L.cutBox(links[i], null, st.cuts[2 * i], st.cuts[2 * i + 1], st.boxes[i]); }
+      // The dashed links clipped to the view and 16 px, in double precision (their dash's phase, 3.4), when the camera
+      // or the geometry changed.
+      const dashed = st.built.dashed;
+      if (dashed.length && !(st.clipOf === st.geomVersion && st.clipHx === frame.camHi[0] && st.clipHy === frame.camHi[1] && st.clipLx === frame.camLo[0] && st.clipLy === frame.camLo[1] && st.clipK === frame.k && st.clipW === frame.width && st.clipH === frame.height)) {
+        st.clipOf = st.geomVersion; st.clipHx = frame.camHi[0]; st.clipHy = frame.camHi[1]; st.clipLx = frame.camLo[0]; st.clipLy = frame.camLo[1]; st.clipK = frame.k; st.clipW = frame.width; st.clipH = frame.height;
+        const view = st.view;
+        view.x0 = vcx - vhw; view.y0 = vcy - vhh; view.x1 = vcx + vhw; view.y1 = vcy + vhh;
         // Written, then sent as one range (the dashed links, references, come last in the list: their instances are together).
         let lo = Infinity, hi = -1;
-        st.built.dashed.forEach(([slot, i]) => { L.writeDashed(st.built.data, i, links[slot], slot, L.clipDashed(links[slot], view, 16 / frame.k, frame.k)); if (i < lo) lo = i; if (i > hi) hi = i; });
+        for (let d = 0; d < dashed.length; d++) {
+          const slot = dashed[d][0], i = dashed[d][1];
+          L.writeDashed(st.built.data, i, links[slot], slot, L.clipDashed(links[slot], view, 16 / frame.k, frame.k, st.clipped));
+          if (i < lo) lo = i;
+          if (i > hi) hi = i;
+        }
         if (hi >= lo) p.writeInstances(lo, st.built.data, lo, hi - lo + 1);
       }
       st.cutMs = performance.now() - cutStart;
       // The focus band (1.3: a link stop showing its focus): the link's pieces cut at [s, t], at the buffer's tail.
       // Only while its stop still has focus (a stop removed with focus gets no blur).
       const bandEl = this.bandId == null ? null : this.stops.elements.get(this.bandId);
-      const bi = !bandEl || document.activeElement !== bandEl ? -1 : links.findIndex(l => l.id === this.bandId);
-      const bandKey = bi < 0 ? null : [st.geomVersion, bi, st.cuts[2 * bi], st.cuts[2 * bi + 1]];
-      if (!same(bandKey, st.bandKey)) {
+      const bi = !bandEl || document.activeElement !== bandEl ? -1 : this.linkIndex(this.bandId);
+      const bs = bi < 0 ? 0 : st.cuts[2 * bi], bt = bi < 0 ? 0 : st.cuts[2 * bi + 1];
+      if (!(st.bandOf === st.geomVersion && st.bandI === bi && st.bandS === bs && st.bandT === bt)) {
         const bandStart = performance.now(), tail = st.built.count;
-        st.bandKey = bandKey; st.bandCount = 0;
+        st.bandOf = st.geomVersion; st.bandI = bi; st.bandS = bs; st.bandT = bt; st.bandCount = 0;
         // Only its pieces within the region (as the link's own; none where the link misses it).
         const win = bi >= 0 ? st.built.windows[bi] : null;
-        if (bi >= 0 && (win || links[bi].reference)) { st.bandCount = L.writeSpans(st.built.data, tail, links[bi], st.built.n[bi], st.cuts[2 * bi], st.cuts[2 * bi + 1], links.length, win || undefined) - tail; p.writeInstances(tail, st.built.data, tail, st.bandCount); }
+        if (bi >= 0 && (win || links[bi].reference)) { st.bandCount = L.writeSpans(st.built.data, tail, links[bi], st.built.n[bi], bs, bt, links.length, win || undefined) - tail; p.writeInstances(tail, st.built.data, tail, st.bandCount); }
         st.bandMs = performance.now() - bandStart;
       }
       // The link table: each link's look, then the band's (graph.js 247: rgba(240, 228, 200, .18), 14 px).
-      const lookKey = [st.listVersion, this.selectedLinkId, this.hoveredLinkId, bi, test];
-      if (!same(lookKey, st.lookKey)) {
+      if (!(st.lookList === st.listVersion && st.lookSel === this.selectedLinkId && st.lookHov === this.hoveredLinkId && st.lookBand === bi && st.lookTest === test)) {
         const tableStart = performance.now();
         st.looks = links.map(l => Object.assign(L.look(l, this.selectedLinkId, this.hoveredLinkId, test), { dir: l.dir }));
-        if (links.length) p.setTable(st.looks.concat([{ colour: L.SELECTED, opacity: bi >= 0 ? .18 : 0, width: 14, dash: false, arrow: false }]));
-        st.lookKey = lookKey; st.tableMs = performance.now() - tableStart;
+        p.setTable(st.looks.concat([{ colour: L.SELECTED, opacity: bi >= 0 ? .18 : 0, width: 14, dash: false, arrow: false }]));
+        st.lookList = st.listVersion; st.lookSel = this.selectedLinkId; st.lookHov = this.hoveredLinkId; st.lookBand = bi; st.lookTest = test; st.tableMs = performance.now() - tableStart;
       }
-      st.count = links.length ? st.built.count + st.bandCount : 0;
+      st.count = st.built.count + st.bandCount;
       return st.count;
+    }
+    // The place of a link in the frame's list, or -1 (a loop: no closure).
+    linkIndex(id) {
+      const st = this.linkState, links = st ? st.links : null;
+      if (!links) return -1;
+      for (let i = 0; i < links.length; i++) if (links[i].id === id) return i;
+      return -1;
     }
     // A link stop's box (7): its hit curve's (cut at [s, t]) px bounding box in the box, clipped to the chart; null when
     // the link is not drawn.
     linkBox(id) {
-      const st = this.linkState, i = st ? st.links.findIndex(l => l.id === id) : -1;
+      const st = this.linkState, i = this.linkIndex(id);
       if (i < 0 || !st.boxes) return null;
       const [x0, y0, x1, y1] = st.boxes[i], t = this.transform, fit = this.boxFit(), [bw, bh] = this.box && this.box[0] > 0 ? this.box : [this.width, this.height];
       const X = x => fit.x + (x * t.k + t.x) * fit.fit, Y = y => fit.y + (y * t.k + t.y) * fit.fit;
@@ -290,8 +318,9 @@
       const LS = TauGLLiveStars, stars = this.liveStars || [], t = this.transform, k = t.k, fit = this.boxFit(), grow = LS.grow(k), [bw, bh] = this.box && this.box[0] > 0 ? this.box : [this.width, this.height];
       // Kept while the stars, their clocks' set and the camera and box are those it was made for (a hover's map frame
       // makes none: 641 objects at the overview otherwise). Whether one shows is still asked at the pick's time.
-      const key = [stars, this.liveClocks, t.x, t.y, k, fit.fit, fit.x, fit.y, bw, bh], kept = this.livePickCache;
-      if (kept && kept.key.every((v, i) => v === key[i])) return kept.value;
+      // (Its fields compared, no key array: this runs every map frame.)
+      const kept = this.livePickCache;
+      if (kept && kept.stars === stars && kept.clocks === this.liveClocks && kept.x === t.x && kept.y === t.y && kept.k === k && kept.fit === fit.fit && kept.fx === fit.x && kept.fy === fit.y && kept.bw === bw && kept.bh === bh) return kept.value;
       const reach = LS.LIVE_HALO * grow * 2.3 * fit.fit + 2, list = [];
       stars.forEach(s => {
         if (!this.liveClocks.has(s.key)) return;
@@ -300,7 +329,7 @@
         list.push({ key: s.key, x, y, r: LS.LIVE_HALO * grow * fit.fit, url: s.url });
       });
       const value = { stars: list, keys: new Set(this.liveClocks.keys()), visible: key => !this.liveFaded(key) };
-      this.livePickCache = { key, value };
+      this.livePickCache = { stars, clocks: this.liveClocks, x: t.x, y: t.y, k, fit: fit.fit, fx: fit.x, fy: fit.y, bw, bh, value };
       return value;
     }
     // Whether a star shows nothing now (its look at now(): opacity or group at 0; graph.js, liveFaded).
@@ -312,14 +341,15 @@
       const look = TauGLLiveStars.look(star, clock, this.now(), !!(this.reducedMotion && this.reducedMotion.matches), this.fadedLook || (this.fadedLook = {}), this.testLive);
       return look.opacity <= 0 || look.group <= 0;
     }
-    // The links as picking reads them (pick.js, link): kept while the geometry and cut are those of the last frame.
+    // The links as picking reads them (pick.js, link): made once per geometry; each one's cut and box are views of the
+    // pass's arrays, which the pass writes in place when the cut changes (a zoom frame makes no objects here).
     linkPicks() {
       const st = this.linkState;
       if (!st || !st.links.length) return [];
-      if (st.picksOf !== st.cutVersion) {
-        st.picksOf = st.cutVersion;
+      if (st.picksOf !== st.geomVersion || st.picksCuts !== st.cuts) {
+        st.picksOf = st.geomVersion; st.picksCuts = st.cuts;
         const geom = st.geomVersion;
-        st.picks = st.links.map((l, i) => ({ id: l.id, source: l.source, target: l.target, c: l.c, cut: [st.cuts[2 * i], st.cuts[2 * i + 1]], box: st.boxes[i], line: () => this.linkLine(i, geom) }));
+        st.picks = st.links.map((l, i) => ({ id: l.id, source: l.source, target: l.target, c: l.c, cut: st.cuts.subarray(2 * i, 2 * i + 2), box: st.boxes[i], line: () => this.linkLine(i, geom) }));
       }
       return st.picks;
     }
@@ -336,14 +366,18 @@
       return st.hit[i];
     }
     // What the links' list depends on (linkPass): the scale only while a paper link is among them.
-    linkListKey(st) { return [this.universe, this.edgeIndex, this.activeId(), this.showReferences, this.testLinks || null, st && st.paper ? this.transform.k : 0]; }
+    // Whether the list made last (st's) is the present state's: its universe, index, active object, references, test
+    // and (while a paper link is among them) the scale. Fields, not a key array (this runs every map frame).
+    linkListSame(st) {
+      return !!st && st.lkU === this.universe && st.lkIndex === this.edgeIndex && st.lkActive === this.activeId() && st.lkRefs === this.showReferences && st.lkTest === (this.testLinks || null) && st.lkK === (st.paper ? this.transform.k : 0);
+    }
     // Whether the links of the last frame are those of the present state (debugState reads them then; else a frame first).
-    linksFresh() { const st = this.linkState, key = st && st.listKey, now = this.linkListKey(st); return !!key && key.every((v, i) => v === now[i]); }
+    linksFresh() { return this.linkListSame(this.linkState); }
     // Points along a link's hit curve (the curve cut at [s, t], its hit polyline) at these fractions of its length, in
     // the box's px (graph.js, linkPoints): [[x, y], ...], or null with no such link.
     linkPoints(id, fractions) {
       if (!this.linksFresh() && this.universe && !this.destroyed && !this.lost) this.render();
-      const st = this.linkState, i = st ? st.links.findIndex(l => l.id === id) : -1;
+      const st = this.linkState, i = this.linkIndex(id);
       if (i < 0) return null;
       // The whole hit polyline (the frame's may hold only the region's part).
       const L = TauGLLinks, link = st.links[i], line = L.hitLine(link, st.hitN[i], 0, 1), s = st.cuts[2 * i], t = st.cuts[2 * i + 1], pts = [L.point(link, s)];
@@ -797,12 +831,14 @@
       // The map part runs for a direct call, a map request, an M not yet drawn (made again, or after a direct draw).
       const mapPart = part !== 'top' || this.loop.map || !this.mapValid || direct;
       this.loop.drawn(mapPart);
-      if (this.destroyed || this.lost) return;
+      // A frame that returns before drawing the map leaves M as it was: the next frame draws it (mapValid false), as a
+      // map request it used up would have.
+      if (this.destroyed || this.lost) { this.mapValid = false; return; }
       // A top-only frame of a renderer that failed (it waits for the page to swap) draws nothing more.
       if (!mapPart && this.failed) return;
       // A buffer with no pixels (a box with no size) draws nothing; before a universe comes the map is the page's
       // background, not the canvas's black.
-      if (!(gl.drawingBufferWidth > 0 && gl.drawingBufferHeight > 0)) return;
+      if (!(gl.drawingBufferWidth > 0 && gl.drawingBufferHeight > 0)) { this.mapValid = false; return; }
       const started = performance.now();
       let frame = this.lastFrame, draws = 0;
       if (mapPart) {
@@ -1433,13 +1469,13 @@
       return covered;
     }
     pick(x, y) { const hit = this.pickAt(x, y); return hit ? { id: hit.id, kind: hit.kind, tier: hit.tier } : null; }
-    // The card at a point of the box (4.3): only inside the card's kept client rect, where the topmost element decides
-    // (graph.js, pickOf: an end's node, or the card); null elsewhere, with no layout read.
+    // The card at a point of the box (4.3): only inside the card's kept rect (relative to the box: true after a scroll),
+    // where the topmost element decides (graph.js, pickOf: an end's node, or the card); null elsewhere, with no layout read.
     cardAt(x, y) {
       const card = this.card, rect = card && card.shown ? card.rect() : null;
       if (!rect) return null;
+      if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) return null;
       const box = this.frameRect || this.container.getBoundingClientRect(), cx = box.left + x, cy = box.top + y;
-      if (cx < rect.left || cx > rect.right || cy < rect.top || cy > rect.bottom) return null;
       const top = document.elementFromPoint(cx, cy);
       return top && card.contains(top) ? TauGLCard.pickOf(top) : null;
     }
@@ -1448,7 +1484,7 @@
     // only): { shift } px added to its place, { noCount } the caption's count dropped, { arrowPrefix } a reference's
     // prefix → in place of ↔.
     cardPass() {
-      const st = this.linkState, id = this.selectedLinkId, i = st && id ? st.links.findIndex(l => l.id === id) : -1, test = this.testCard || {};
+      const st = this.linkState, id = this.selectedLinkId, i = st && id ? this.linkIndex(id) : -1, test = this.testCard || {};
       if (i < 0) { if (this.card.shown) this.card.update(null); return; }
       const L = TauGLLinks, link = st.links[i], name = nid => { const n = this.universe.byId.get(nid); return (n && (n.label || n.title)) || nid; }, pre = L.prefixes(link);
       let caption = L.caption(link);
@@ -1809,7 +1845,8 @@
         twin.graph.beforePrint(); this.settleTwin(twin.graph);
         style = document.createElement('style');
         style.className = 'tau-gl-print';
-        style.textContent = '@media print { canvas.tau-graph-gl { display: none !important; } .tau-gl-twin { visibility: visible !important; } }';
+        // The link card (card.js) too: the twin draws its own (restored with the selected link), the only one printed.
+        style.textContent = '@media print { canvas.tau-graph-gl { display: none !important; } svg.tau-gl-card { display: none !important; } .tau-gl-twin { visibility: visible !important; } }';
         document.head.appendChild(style);
       } catch (error) { if (style) style.remove(); twin.destroy(); throw error; }  // nothing is left half made
       this.printTwin = twin; this.printStyle = style; this.twinMs = performance.now() - started;

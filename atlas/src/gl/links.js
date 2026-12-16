@@ -48,26 +48,27 @@
   function list(universe, edgeIndex, activeId, k, showReferences, test) {
     const out = [], byId = universe.byId, node = activeId == null ? null : byId.get(activeId), T = test || {}, B = T.bend || 1, GAP = T.gap || 11;
     if (!node || T.none) return out;
-    const at = (edges, kind) => (edgeIndex[kind].get(node.id) || []).map(i => [edges[i], i]);
-    const ends = edge => { const a = byId.get(edge.source), b = byId.get(edge.target); return a && b ? [a, b] : null; };
-    if (node.level === 'star') at(universe.starEdges || [], 'star').forEach(([edge, i]) => {
-      const e = ends(edge); if (!e) return; const [a, b] = e;
-      out.push(record('star:' + i, 'star', 'star', edge, curve(a.x, a.y, b.x, b.y, Math.min(12, Math.hypot(b.x - a.x, b.y - a.y) * .12) * B), true, false, byId));
-    });
+    // Each edge of `kind` at the node, in the index's order, with both ends in the universe, made by make(edge, i, a, b)
+    // (plain loops: no array per edge).
+    const each = (edges, kind, make) => {
+      const at = edgeIndex[kind].get(node.id);
+      if (!at) return;
+      for (let j = 0; j < at.length; j++) {
+        const i = at[j], edge = edges[i], a = byId.get(edge.source), b = byId.get(edge.target);
+        if (a && b) out.push(make(edge, i, a, b));
+      }
+    };
+    if (node.level === 'star') each(universe.starEdges || [], 'star', (edge, i, a, b) =>
+      record('star:' + i, 'star', 'star', edge, curve(a.x, a.y, b.x, b.y, Math.min(12, Math.hypot(b.x - a.x, b.y - a.y) * .12) * B), true, false, byId));
     if (node.level === 'constellation') {
-      at(universe.constellationEdges || [], 'constellation').forEach(([edge, i]) => {
-        const e = ends(edge); if (!e) return; const [a, b] = e;
-        out.push(record('roadmap:' + i, 'roadmap', 'constellation', edge, curve(a.x, a.y, b.x, b.y, Math.min(60, Math.hypot(b.x - a.x, b.y - a.y) * .1) * B), true, false, byId));
-      });
-      if (showReferences) at(universe.relatedEdges || [], 'related').forEach(([edge, i]) => {
-        const e = ends(edge); if (!e) return; const [a, b] = e;
-        out.push(record('related:' + i, 'related', 'constellation', edge, curve(a.x, a.y, b.x, b.y, 0), false, true, byId));
-      });
+      each(universe.constellationEdges || [], 'constellation', (edge, i, a, b) =>
+        record('roadmap:' + i, 'roadmap', 'constellation', edge, curve(a.x, a.y, b.x, b.y, Math.min(60, Math.hypot(b.x - a.x, b.y - a.y) * .1) * B), true, false, byId));
+      if (showReferences) each(universe.relatedEdges || [], 'related', (edge, i, a, b) =>
+        record('related:' + i, 'related', 'constellation', edge, curve(a.x, a.y, b.x, b.y, 0), false, true, byId));
     }
-    if (node.level === 'artefact') at(universe.artefactEdges || [], 'artefact').forEach(([edge, i]) => {
-      const e = ends(edge); if (!e) return; const [a, b] = e;
+    if (node.level === 'artefact') each(universe.artefactEdges || [], 'artefact', (edge, i, a, b) => {
       const dx = b.x - a.x, dy = b.y - a.y, length = Math.max(1e-6, Math.hypot(dx, dy)), gap = Math.min(length / 2, GAP / k);
-      out.push(record('paper:' + i, 'paper', 'artefact', edge, curve(a.x, a.y, b.x - dx / length * gap, b.y - dy / length * gap, Math.min(40, length * .1) * B), true, false, byId));
+      return record('paper:' + i, 'paper', 'artefact', edge, curve(a.x, a.y, b.x - dx / length * gap, b.y - dy / length * gap, Math.min(40, length * .1) * B), true, false, byId);
     });
     return out;
   }
@@ -75,10 +76,15 @@
   const hasPaper = links => links.some(l => l.kind === 'paper');
 
   // graph.js 2251-2257: the hit curve's cut [s, t], each end cleared by an opened roadmap's disc (1.08 r) or the node's
-  // radius, and at least 12 px; len the drawn chord. resolvedOf(id): graph.js's resolved flag of a roadmap.
-  function cut(link, k, resolvedOf) {
-    const clear = (id, e) => Math.max(e.roadmap && resolvedOf(id) ? e.r * 1.08 : e.r, 12 / k);
-    return [Math.min(.45, clear(link.source, link.ends[0]) / link.chord), Math.max(.55, 1 - clear(link.target, link.ends[1]) / link.chord)];
+  // radius, and at least 12 px; len the drawn chord. resolvedOf(id): graph.js's resolved flag of a roadmap. Into out at
+  // `at` (out[at] = s, out[at + 1] = t) when given (the pass's, every frame: no array), else a new [s, t].
+  function cut(link, k, resolvedOf, out, at) {
+    const e0 = link.ends[0], e1 = link.ends[1], least = 12 / k;
+    const c0 = Math.max(e0.roadmap && resolvedOf(link.source) ? e0.r * 1.08 : e0.r, least), c1 = Math.max(e1.roadmap && resolvedOf(link.target) ? e1.r * 1.08 : e1.r, least);
+    const s = Math.min(.45, c0 / link.chord), t = Math.max(.55, 1 - c1 / link.chord);
+    if (!out) return [s, t];
+    out[at] = s; out[at + 1] = t;
+    return out;
   }
   // The curve at t: [x, y] (into out when given).
   function point(link, t, out) {
@@ -102,15 +108,27 @@
   // The scale pieces are made at: the next power of two up from the frame's (a level), so that within a level the sag
   // stays under its bound and nothing is rebuilt.
   const level = scale => Math.pow(2, Math.ceil(Math.log2(Math.max(scale, 1e-9))));
-  // Each link's piece count at scale, scaled down together so that pieces and heads stay within max.
-  function counts(links, scale, sag, max) {
+  // The pieces of a link cut in n steps that a window [a, b] overlaps (writeSpans' range, before empty end pieces are
+  // dropped: at least those made).
+  const inWindow = (n, w) => Math.max(0, Math.min(n - 1, Math.ceil(w[1] * n) - 1)) - Math.max(0, Math.min(n - 1, Math.floor(w[0] * n))) + 1;
+  // Each link's piece count at scale, scaled down together so that what is made stays within max: the heads and each
+  // link's pieces, all of them, or with windows (per link [a, b] (windowOf), or null: none) only those its window
+  // overlaps (a reference's: all). So the cap is on what a region's build makes, not on the links' whole length: at a
+  // deep scale the pieces in view keep their sag while the region's fit (DESIGN-V2-G3.md 3.2, 11). A link keeps one
+  // piece at least; a window's end pieces can need a second pass.
+  function counts(links, scale, sag, max, windows) {
     const n = Int32Array.from(links, l => pieceCount(l, scale, sag));
-    const heads = links.filter(l => l.arrow).length, room = (max || LINK_PIECES_MAX) - heads;
-    let total = n.reduce((a, b) => a + b, 0);
-    if (total > room) {
+    let heads = 0;
+    for (let i = 0; i < links.length; i++) if (links[i].arrow) heads++;
+    const room = (max || LINK_PIECES_MAX) - heads;
+    const made = () => { let s = 0; for (let i = 0; i < n.length; i++) s += !windows || links[i].reference ? n[i] : windows[i] ? inWindow(n[i], windows[i]) : 0; return s; };
+    let total = made();
+    for (let pass = 0; total > room && pass < 8; pass++) {
       const f = room / total;
-      for (let i = 0; i < n.length; i++) n[i] = Math.max(1, Math.floor(n[i] * f));
-      total = n.reduce((a, b) => a + b, 0);
+      let fewer = false;
+      for (let i = 0; i < n.length; i++) { const m = Math.max(1, Math.floor(n[i] * f)); if (m < n[i]) fewer = true; n[i] = m; }
+      if (!fewer) break;
+      total = made();
     }
     return n;
   }
@@ -210,15 +228,16 @@
   // link's first instance), dashed (each dashed link's instance), windows (per link [a, b] or null) }.
   // arrowsLast (a control, graph.testLinks): every arrowhead after all the strokes.
   function build(links, scale, extra, max, arrowsLast, region, reuse) {
-    const n = counts(links, scale, DRAW_SAG, max), first = new Int32Array(links.length), dashed = [], windows = new Array(links.length);
+    const first = new Int32Array(links.length), dashed = [], windows = new Array(links.length);
+    for (let slot = 0; slot < links.length; slot++) windows[slot] = links[slot].reference ? null : windowOf(links[slot], region, [0, 1]);
+    // The cap on the region's pieces (counts with the windows).
+    const n = counts(links, scale, DRAW_SAG, max, windows);
     let total = 0;
     for (let slot = 0; slot < links.length; slot++) {
       const link = links[slot];
       if (link.arrow) total++;
-      if (link.reference) { windows[slot] = null; total++; continue; }
-      const w = windowOf(link, region, [0, 1]);
-      windows[slot] = w;
-      if (w) total += Math.max(0, Math.min(n[slot] - 1, Math.ceil(w[1] * n[slot]) - 1) - Math.max(0, Math.min(n[slot] - 1, Math.floor(w[0] * n[slot]))) + 1);
+      if (link.reference) total++;
+      else if (windows[slot]) total += inWindow(n[slot], windows[slot]);
     }
     const size = (total + (extra || 0)) * LINK_FLOATS, data = reuse && reuse.length >= size ? reuse : new Float32Array(size);
     let i = 0;
@@ -241,16 +260,20 @@
     return { poly, ts, m };
   }
   // The hit polylines at `scale` (a level): per link the curve's points at t_j = j / n and the t_j; with a region,
-  // only the steps its window (windowOf) overlaps (none: empty).
+  // only the steps its window (windowOf) overlaps (none: empty), n capped on those (counts with the windows).
   const NO_POINTS = new Float64Array(0);
   function hitLines(links, scale, region) {
-    const n = counts(links, scale, HIT_SAG), w = [0, 1];
-    return links.map((link, i) => windowOf(link, region, w) ? hitLine(link, n[i], w[0], w[1]) : { poly: NO_POINTS, ts: NO_POINTS, m: n[i] });
+    const windows = links.map(link => windowOf(link, region, [0, 1])), n = counts(links, scale, HIT_SAG, undefined, windows);
+    return links.map((link, i) => windows[i] ? hitLine(link, n[i], windows[i][0], windows[i][1]) : { poly: NO_POINTS, ts: NO_POINTS, m: n[i] });
   }
   // The box (map units) of a link's curve cut at [s, t]: its ends and, where it lies inside, each coordinate's turning
-  // point (the quadratic's exact bounds; line, the hit polyline, is not needed: kept for the callers).
-  function cutBox(link, line, s, t) {
-    const a = point(link, s), b = point(link, t), c = link.c, box = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
+  // point (the quadratic's exact bounds; line, the hit polyline, is not needed: kept for the callers). Into out (four
+  // numbers: x0, y0, x1, y1) when given.
+  function cutBox(link, line, s, t, out) {
+    const c = link.c, us = 1 - s, ut = 1 - t, box = out || [0, 0, 0, 0];
+    const ax = us * us * c[0] + 2 * us * s * c[2] + s * s * c[4], ay = us * us * c[1] + 2 * us * s * c[3] + s * s * c[5];
+    const bx = ut * ut * c[0] + 2 * ut * t * c[2] + t * t * c[4], by = ut * ut * c[1] + 2 * ut * t * c[3] + t * t * c[5];
+    box[0] = Math.min(ax, bx); box[1] = Math.min(ay, by); box[2] = Math.max(ax, bx); box[3] = Math.max(ay, by);
     for (let axis = 0; axis < 2; axis++) {
       const d = c[axis] - 2 * c[2 + axis] + c[4 + axis];
       if (!d) continue;
@@ -263,14 +286,22 @@
   // A dashed (straight) link's instance, clipped in double precision to the view (map units { x0, y0, x1, y1 }) grown
   // by `margin` map units: { ax, ay, bx, by, along0 } with along0 the px length from the link's start to the clipped
   // start, mod 8 (the dash's period), so that float32 keeps the phase whatever the scale; null when nothing is in view.
-  function clipDashed(link, view, margin, scale) {
-    const [x0, y0] = [link.c[0], link.c[1]], [x1, y1] = [link.c[4], link.c[5]], dx = x1 - x0, dy = y1 - y0;
+  // Into out (an object kept by the caller: this runs every camera frame) when given.
+  function clipDashed(link, view, margin, scale, out) {
+    const c = link.c, x0 = c[0], y0 = c[1], dx = c[4] - x0, dy = c[5] - y0;
     let t0 = 0, t1 = 1;
-    const clip = (p, q) => { if (p === 0) return q >= 0; const r = q / p; if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; } else { if (r < t0) return false; if (r < t1) t1 = r; } return true; };
-    if (!(clip(-dx, x0 - (view.x0 - margin)) && clip(dx, view.x1 + margin - x0) && clip(-dy, y0 - (view.y0 - margin)) && clip(dy, view.y1 + margin - y0))) return null;
+    // Liang-Barsky: the part of [0, 1] where p t <= q for each of the four edges.
+    for (let e = 0; e < 4; e++) {
+      const p = e === 0 ? -dx : e === 1 ? dx : e === 2 ? -dy : dy;
+      const q = e === 0 ? x0 - (view.x0 - margin) : e === 1 ? view.x1 + margin - x0 : e === 2 ? y0 - (view.y0 - margin) : view.y1 + margin - y0;
+      if (p === 0) { if (q >= 0) continue; return null; }
+      const r = q / p;
+      if (p < 0) { if (r > t1) return null; if (r > t0) t0 = r; } else { if (r < t0) return null; if (r < t1) t1 = r; }
+    }
     if (!(t1 > t0)) return null;
-    const along = t0 * Math.hypot(dx, dy) * scale;
-    return { ax: x0 + dx * t0, ay: y0 + dy * t0, bx: x0 + dx * t1, by: y0 + dy * t1, along0: along - 8 * Math.floor(along / 8) };
+    const along = t0 * Math.hypot(dx, dy) * scale, o = out || {};
+    o.ax = x0 + dx * t0; o.ay = y0 + dy * t0; o.bx = x0 + dx * t1; o.by = y0 + dy * t1; o.along0 = along - 8 * Math.floor(along / 8);
+    return o;
   }
   // A dashed link's instance written again (clipDashed's result, or a piece of no length off the view when null).
   function writeDashed(out, i, link, slot, clipped) {
