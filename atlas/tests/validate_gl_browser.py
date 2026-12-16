@@ -2882,6 +2882,23 @@ def export_and_print(browser):
            {'before': left_before, 'after': left_after})
     record('Print: the GL renderer draws on after printing', drawing(gl) == 'gl' and gl.evaluate("() => getComputedStyle(TauExplorer.graph.canvas).display") == 'block')
     record('Print: the universe is as before (D1)', gl.evaluate(FINGERPRINT) == print_before, [print_before, gl.evaluate(FINGERPRINT)])
+    # The link card in print (GL page only; the G3 review fix): with a link selected, the GL card (svg.tau-gl-card, DOM
+    # over the canvas) is hidden under print media and the hidden SVG graph's card is the only g.tau-link-card shown.
+    chosen = gl.evaluate("() => { const g = TauExplorer.graph, l = g.debugState().links; g.selectedLinkId = l.length ? l[0].id : null; g.render(); return g.selectedLinkId; }")
+    settle(gl, 300)
+    card_look = """() => { const c = document.querySelector('svg.tau-gl-card'), shown = e => { for (let n = e; n && n.nodeType === 1; n = n.parentNode) if (getComputedStyle(n).display === 'none') return false; return getComputedStyle(e).visibility === 'visible'; };
+      const cards = [...document.querySelectorAll('g.tau-link-card')]; return { glCard: c && getComputedStyle(c).display, cards: cards.length, shown: cards.filter(shown).length, twinShown: cards.filter(e => shown(e) && e.closest('.tau-gl-twin')).length }; }"""
+    card_screen = gl.evaluate(card_look)
+    gl.evaluate("() => window.dispatchEvent(new Event('beforeprint'))")
+    gl.emulate_media(media='print'); settle(gl, 300)
+    card_print = gl.evaluate(card_look)
+    gl.emulate_media(media='screen'); gl.evaluate("() => window.dispatchEvent(new Event('afterprint'))")
+    gl.evaluate("() => { const g = TauExplorer.graph; g.selectedLinkId = null; g.render(); }"); settle(gl, 300)
+    numbers['print: the link card (screen, print)'] = {'link': chosen, 'screen': card_screen, 'print': card_print}
+    record('Print: a link selected for the card check', chosen is not None, chosen)
+    record('Print: on screen the GL link card shows (one card shown)', card_screen['glCard'] != 'none' and card_screen['shown'] == 1, numbers['print: the link card (screen, print)'])
+    record('Print: in print svg.tau-gl-card is hidden and the hidden SVG graph\'s card is the only one shown', card_print['glCard'] == 'none' and card_print['shown'] == 1 and card_print['twinShown'] == 1,
+           numbers['print: the link card (screen, print)'])
     # beforeprint twice, afterprint alone, destroy() while printing, the SVG graph's print step throwing.
     twins = "() => document.querySelectorAll('.tau-gl-twin').length + '/' + document.querySelectorAll('style.tau-gl-print').length"
     gl.evaluate("() => { window.dispatchEvent(new Event('beforeprint')); window.dispatchEvent(new Event('beforeprint')); }")
@@ -3909,12 +3926,15 @@ def card_part(browser):
     for page in (svg, gl):
         page.evaluate(PAPERS, roadmap); page.evaluate(PAPER_EDGES, roadmap)
     cams = svg.evaluate(LINK_CAMERAS, [roadmap, None])
+    scroll_state = None
     for name, camera, active, refs in (('roadmap link', cams['roadmap'], roadmap, False), ('reference link', cams['roadmap'], roadmap, True), ('paper link', cams['paper'], 'test:paper-0', False),
                                        ('overview', cams['overview'], roadmap, False)):
         ids = svg.evaluate(LINK_STATE, [camera, active, None, None, refs])
         chosen = next((i for i in ids if i.startswith('related:')), None) if refs else ids[0] if ids else None
         if not chosen:
             record('Card %s: a link to select' % name, False, ids); continue
+        if name == 'roadmap link':
+            scroll_state = [camera, active, chosen, None, refs]
         for page in (svg, gl):
             page.evaluate(LINK_STATE, [camera, active, chosen, None, refs])
         settle(svg, 200); settle(gl, 200)
@@ -3929,7 +3949,79 @@ def card_part(browser):
             gl.evaluate("() => { const g = TauExplorer.graph; g.testCard = { shift: 1 }; g.render(); }")
             record('Card control, the GL card moved 1 px fails', not card_compare('control shift', svg, gl, True))
         gl.evaluate("() => { const g = TauExplorer.graph; g.testCard = null; g.render(); }")
+    if scroll_state:
+        card_scroll(gl, scroll_state)
+    else:
+        record('Card after a scroll: a roadmap link to select', False)
     ctx_svg.close(); ctx_gl.close()
+
+
+# The card after the page scrolls (GL page only; the G3 review fix: the card's kept rect is relative to the box, so a
+# scroll that moves the box leaves it true). The chart's shell gets S px of room above and below the box and starts
+# scrolled by S (the box where it was); then it scrolls by S, up or down, whichever keeps the card in view, with S more
+# than the card's height (a rect kept from before the scroll cannot overlap the card after it). A pick at the target
+# end's centre (box px, read from the layout after the scroll) must give that end's node, and a click on the source end
+# select its node. Control: the card's rect kept in client px (the old code: f946e74) misses the end after the scroll.
+CARD_SCROLL_SETUP = """() => { const g = TauExplorer.graph, box = g.container, shell = box.parentNode, card = g.card.svg.querySelector('.tau-link-card-box');
+  if (!card) return null; const o = box.getBoundingClientRect(), r = card.getBoundingClientRect(), S = Math.ceil(r.height) + 24;
+  const pad = () => { const d = document.createElement('div'); d.className = 'tau-check-scroll-pad'; d.style.cssText = 'display:block;height:' + S + 'px;flex:none'; return d; };
+  shell.insertBefore(pad(), box); shell.appendChild(pad()); shell.scrollTop = S;
+  const top = r.top - o.top, bottom = r.bottom - o.top, to = top - S >= 4 ? 2 * S : bottom + S <= o.height - 4 ? 0 : null;
+  return { S, to, moved: box.getBoundingClientRect().top - o.top, height: r.height }; }"""
+CARD_SCROLL_TO = "y => { const shell = TauExplorer.graph.container.parentNode; shell.scrollTop = y; return TauExplorer.graph.container.getBoundingClientRect().top; }"
+CARD_SCROLL_END = """which => { const g = TauExplorer.graph, o = g.container.getBoundingClientRect(), e = g.card.svg.querySelector('.tau-link-card [data-end="' + which + '"]');
+  if (!e) return null; const r = e.getBoundingClientRect(), x = (r.left + r.right) / 2 - o.left, y = (r.top + r.bottom) / 2 - o.top, hit = g.pick(x, y);
+  return { id: e.getAttribute('data-node-id'), client: [(r.left + r.right) / 2, (r.top + r.bottom) / 2], at: [x, y], hit }; }"""
+CARD_SCROLL_UNDO = """() => { const g = TauExplorer.graph, shell = g.container.parentNode; shell.querySelectorAll('.tau-check-scroll-pad').forEach(d => d.remove()); shell.scrollTop = 0;
+  if (g.card.__ownRect) { g.card.rect = g.card.__ownRect; delete g.card.__ownRect; } g.card.forget(); g.render(); }"""
+# The control: the old card rect, read once in client px and kept; given to the new box-relative test as that rect less
+# the box's place now (old: the client point box.left + x against the kept client rect).
+CARD_RECT_CLIENT = """() => { const g = TauExplorer.graph, c = g.card, own = c.rect.bind(c); let kept = null; c.__ownRect = c.rect;
+  c.rect = () => { const r = own(); if (!r) return r; const o = g.container.getBoundingClientRect(); if (!kept) kept = { left: r.left + o.left, top: r.top + o.top, right: r.right + o.left, bottom: r.bottom + o.top };
+    return { left: kept.left - o.left, top: kept.top - o.top, right: kept.right - o.left, bottom: kept.bottom - o.top }; }; c.forget(); c.rect(); }"""
+
+
+def card_scroll(gl, state):
+    def fresh():
+        gl.mouse.move(1, 1)
+        gl.evaluate(LINK_STATE, state); settle(gl, 200)
+        return gl.evaluate("() => { const g = TauExplorer.graph; g.card.rect(); return !!g.debugState().card; }")
+    if not fresh():
+        record('Card after a scroll: the card shown', False); return
+    before = gl.evaluate(CARD_SCROLL_END, 'target')
+    setup = gl.evaluate(CARD_SCROLL_SETUP)
+    numbers['card scroll setup'] = setup
+    if not setup or setup['to'] is None or abs(setup['moved']) > .01:
+        record('Card after a scroll: room to scroll the box with the card in view', False, setup)
+        gl.evaluate(CARD_SCROLL_UNDO); return
+    # Control first (the card is still the same; the kept rect read before the scroll).
+    gl.evaluate(CARD_RECT_CLIENT)
+    gl.evaluate(CARD_SCROLL_TO, setup['to']); settle(gl, 200)
+    bad = gl.evaluate(CARD_SCROLL_END, 'target')
+    gl.evaluate("() => { const g = TauExplorer.graph; g.card.rect = g.card.__ownRect; delete g.card.__ownRect; g.card.forget(); }")
+    gl.evaluate(CARD_SCROLL_TO, setup['S']); settle(gl, 200)
+    # The fixed code: the rect read before the scroll (box px), then the scroll.
+    if not fresh():
+        record('Card after a scroll: the card shown again', False); gl.evaluate(CARD_SCROLL_UNDO); return
+    top = gl.evaluate("() => TauExplorer.graph.container.getBoundingClientRect().top")
+    moved = gl.evaluate(CARD_SCROLL_TO, setup['to']) - top
+    settle(gl, 200)
+    after = gl.evaluate(CARD_SCROLL_END, 'target')
+    numbers['card scroll'] = {'before': before, 'after': after, 'moved': moved, 'control (client rect kept)': bad}
+    record('Card after a scroll: a pick at the target end gives its node, before and after the box moved %d px' % setup['S'],
+           bool(before and after and before['hit'] and after['hit'] and before['hit']['id'] == before['id'] and after['hit']['id'] == after['id'] and after['hit']['kind'] == 'card' and abs(abs(moved) - setup['S']) < .5), numbers['card scroll'])
+    record('Card after a scroll control, the card\'s rect kept in client px misses the end', bool(bad) and not (bad['hit'] and bad['hit']['id'] == bad['id'] and bad['hit']['kind'] == 'card'), bad)
+    # A click on the source end (the page's own events) selects its node (one click: a hover on the end first could
+    # change the active object, and with it the links shown, before the press).
+    src = gl.evaluate(CARD_SCROLL_END, 'source')
+    if src:
+        gl.mouse.click(*src['client']); settle(gl, 400)
+        picked = gl.evaluate("() => TauExplorer.graph.selectedId")
+        record('Card after a scroll: a click on the source end selects its node', picked == src['id'], {'end': src, 'selected': picked})
+    else:
+        record('Card after a scroll: the source end found', False)
+    gl.mouse.move(1, 1)
+    gl.evaluate(CARD_SCROLL_UNDO); settle(gl, 200)
 
 
 # ----- part stops-links (DESIGN-V2-G3.md 10.2 "stops", extended; a part of its own beside G2c's stops) -------------------
@@ -4033,9 +4125,13 @@ def live_clock(browser):
         worst = max(abs(x - y) for k in a for x, y in zip(a[k], want[k]))
         numbers['live clock %s' % ages] = {'svg': a, 'live-stars.js': want, 'worst': worst}
         record('Live clock %s: the paused SVG look equals live-stars.js\'s at that age within .01' % ages, worst <= .01, numbers['live clock %s' % ages])
-    # A travel started with testClock set reaches its end (the camera keeps the real clock).
-    end = svg.evaluate("""async id => { const g = TauExplorer.graph; g.testClock = 5; g.zoomTo(id, true); await new Promise(r => setTimeout(r, 2000)); const out = { busy: g.busy, k: g.transform.k }; g.testClock = null; return out; }""", roadmap)
-    record('Live clock: a camera travel started with testClock set completes', not end['busy'], end)
+    # A travel started with testClock set reaches its end (the camera keeps the real clock). Polled every 100 ms for up
+    # to 6 s (was one read after a fixed 2 s: the software SVG page was still travelling then, k 2.94, G3 run 3), and the
+    # camera must have moved (a travel that never started is not one that completed).
+    end = svg.evaluate("""async id => { const g = TauExplorer.graph, k0 = g.transform.k, t0 = performance.now(); g.testClock = 5; g.zoomTo(id, true);
+      await new Promise(r => setTimeout(r, 100)); while (g.busy && performance.now() - t0 < 6000) await new Promise(r => setTimeout(r, 100));
+      const out = { busy: g.busy, k0, k: g.transform.k, ms: Math.round(performance.now() - t0) }; g.testClock = null; return out; }""", roadmap)
+    record('Live clock: a camera travel started with testClock set completes (polled, up to 6 s) and moved the camera', not end['busy'] and end['k'] != end['k0'], end)
     ctx.close()
 
 
