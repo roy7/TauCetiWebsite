@@ -83,6 +83,20 @@ each record, and the GL page's keyboard stops to rest (debugState().gl.stops.pen
 links (the SVG page's edgeIndex emptied), disk items (grid points and stops) and the sequences that need them.
 --renderers svg,svg proves the mode itself: the same page on both sides must be equal at every step.
 
+Recorded SVG base (GL mode, base svg: svg_tape.py): --svg-refs auto|record|use|off (default auto). Each sequence's
+conversation with the SVG page (the base) is kept on disk (ATLAS_SVG_REFS, else REPO/tmp/svg-refs, folder
+equivalence) under a key of the sequence, the scope, the renderers, the SVG page without its GL scripts and the
+base's browser and flags, and played back on a later run: the base's browser is then not started, and each step's
+base record, probe and answer is the recorded one; the GL page is driven live as before. A call the record does not
+hold at that place (the sequence asks the base something else: Run.measured's re-seeded names with other GL widths,
+a branch taken differently), a file the SVG page loaded that has changed, or a comparison of the two pages' clocks
+(clicksSuppressed read on either side of a deadline: the recorded page's clock is another run's) makes the sequence
+run again live and record anew. Sequences that use the base page in ways a record cannot hold (pinch: a CDP
+session) are recorded as such and always run live. auto: play back where a record is, else live and record;
+record: always live, recording; use: play back, else live without recording; off: always live.
+--svg-refs-check N: N of the sequences played back (at random) run again live afterwards; a sequence whose outcome
+(ok, steps, problems) differs fails the run.
+
 Determinism: the page asks GitHub for open pull requests (the live stars) and loads a web font; every request off the
 local server is refused, on both pages alike, so the live stars are off. Pointer moves wait until the page has no
 frame pending, so a move never depends on how fast a page draws. Sequences in which a step makes the camera travel
@@ -92,15 +106,21 @@ from run to run (see SEQUENCES).
 import argparse
 import functools
 import http.server
+import os
 import json
 import math
 import re
 import sys
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import svg_tape  # noqa: E402
+from svg_tape import TapeMiss  # noqa: E402
 
 DESKTOP, PHONE = (1500, 950), (390, 844)
 VERBOSE = False
@@ -112,6 +132,7 @@ SCOPE = None
 HIT_GRID = 48
 MIN_DOM = 100_000
 CHROME = None  # --chrome: the browser for GL pages with --gpu
+TAPE_PLAYING = [None]  # the tape the base page is played back from (neutral_diff: no cross-page clock comparison)
 
 # ----- in-page probes --------------------------------------------------------------------------------------------
 
@@ -790,6 +811,9 @@ def neutral_diff(a, b, tip=False, focus_head=None, notes=None, drag=False):
         # window's end fell between the two reads). That the tap in the window did nothing is compared (selectedId); that each deadline is the pinch's
         # end + 700 ms is checked in the pinch sequence (pinch_deadlines).
         num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
+        if TAPE_PLAYING[0] is not None and num(da) and num(db):
+            # The two pages' deadlines and clocks are compared: a recorded base's are those of another run.
+            raise TAPE_PLAYING[0].miss_now('clicksSuppressed differs and the two pages\' clocks would be compared')
         if num(da) and num(db) and abs(da - db) <= 1500 and 'now' in a and 'now' in b and abs(a['now'] - da) <= 1500 and abs(b['now'] - db) <= 1500:
             qa.pop('clicksSuppressed', None); qb.pop('clicksSuppressed', None)
             excused.append(f'clicksSuppressed read on either side of the window\'s end (deadlines {db - da:+d} ms apart)')
@@ -938,6 +962,7 @@ class Side:
         # GL mode: the renderer this side's page asks for (#renderer=), and its browser's flags.
         self.args, self.renderer = list(args or LAUNCH_ARGS), renderer
         self.browser = self.ctx = self.page = self.failed = None
+        self.tape = None  # svg_tape.Tape while this side's page is recorded
         self.lock, self.ready = threading.Condition(), threading.Event()
         self.thread = threading.Thread(target=self.loop, daemon=True)
         self.thread.start()
@@ -973,25 +998,72 @@ class Side:
 
     # What the thread runs (fn(side)):
     def open(self, origin, path, viewport, coarse, still):
-        self.ctx = self.browser.new_context(viewport={'width': viewport[0], 'height': viewport[1]}, device_scale_factor=1, has_touch=coarse,
-                                            is_mobile=coarse, reduced_motion='reduce' if still else 'no-preference')
         self.errors = []
+        if self.tape is not None:  # recorded (svg_tape): the page and its answers kept
+            self.tape.on_error = self.errors.append
+            self.ctx, self.page = self.tape.open(open_signature(path, viewport, coarse, still, self.renderer),
+                                                 lambda on_error, on_request: self.open_page(origin, path, viewport, coarse, still, on_error, on_request))
+            return
+        self.ctx, self.page = self.open_page(origin, path, viewport, coarse, still, self.errors.append, None)
+
+    def open_page(self, origin, path, viewport, coarse, still, on_error, on_request):
+        ctx = self.ctx = self.browser.new_context(viewport={'width': viewport[0], 'height': viewport[1]}, device_scale_factor=1, has_touch=coarse,
+                                                  is_mobile=coarse, reduced_motion='reduce' if still else 'no-preference')
         # Only requests off the local server are refused (no live stars from GitHub, no web font); the server's own
         # files are not routed through Python.
-        self.ctx.route(re.compile(r'^(?!' + re.escape(origin) + r'/)'), lambda route: route.abort())
-        self.ctx.add_init_script(INFLIGHT)
+        ctx.route(re.compile(r'^(?!' + re.escape(origin) + r'/)'), lambda route: route.abort())
+        ctx.add_init_script(INFLIGHT)
         if SCOPE == 'g2c' and self.renderer == 'svg':
-            self.ctx.add_init_script(NO_LINKS)
-        self.page = self.ctx.new_page()
-        self.page.on('pageerror', lambda e: self.errors.append(str(e)))
-        self.page.goto(origin + path + (f'#renderer={self.renderer}' if self.renderer else ''))
-        self.page.wait_for_function('window.TauExplorer && TauExplorer.graph && TauExplorer.lazy && (!TauExplorer.lazy.enabled || TauExplorer.lazy.complete())', timeout=180000)
-        if self.page.evaluate(IDLE) == -1:
+            ctx.add_init_script(NO_LINKS)
+        page = ctx.new_page()
+        if on_request:
+            page.on('request', lambda request: on_request(request.url))
+        page.on('pageerror', lambda e: on_error(str(e)))
+        page.goto(origin + path + (f'#renderer={self.renderer}' if self.renderer else ''))
+        page.wait_for_function('window.TauExplorer && TauExplorer.graph && TauExplorer.lazy && (!TauExplorer.lazy.enabled || TauExplorer.lazy.complete())', timeout=180000)
+        if page.evaluate(IDLE) == -1:
             raise Precondition('the page did not come to rest after loading')
+        return ctx, page
 
     def close(self):
         if self.ctx: self.ctx.close()
         self.ctx = self.page = None
+
+
+def open_signature(path, viewport, coarse, still, renderer):
+    return [path, list(viewport), coarse, still, renderer, SCOPE]
+
+
+class ReplaySide:
+    """The base side played back from a record (svg_tape): no browser; what is submitted runs at once, in the caller's
+    thread, against the recorded page."""
+
+    def __init__(self, tape, renderer='svg'):
+        self.label, self.tape, self.renderer, self.errors = 'base', tape, renderer, []
+        self.ctx = self.page = None
+
+    def submit(self, fn):
+        box = {'done': threading.Event()}
+        try:
+            box['value'] = fn(self)
+        except BaseException as e:  # noqa: BLE001 (as Side.loop)
+            box['error'] = e
+        box['done'].set()
+        return box
+
+    def open(self, origin, path, viewport, coarse, still):
+        self.errors = []
+        self.tape.on_error = self.errors.append
+        self.ctx, self.page = self.tape.open(open_signature(path, viewport, coarse, still, self.renderer), None)
+
+    def close(self):
+        if self.ctx:
+            self.ctx.close()
+        self.tape.finish()
+        self.ctx = self.page = None
+
+    def stop(self):
+        pass
 
 
 class Proxy:
@@ -1037,7 +1109,7 @@ class Run:
                 raise CheckError(f'a browser did not answer within {timeout} s')
         (a, b) = boxes
         if 'error' in a:
-            if isinstance(a['error'], (Precondition, CheckError)): raise a['error']
+            if isinstance(a['error'], (Precondition, CheckError, TapeMiss)): raise a['error']
             raise CheckError(f'base page: {type(a["error"]).__name__}: {str(a["error"])[:600]}')
         if 'error' in b:
             if isinstance(b['error'], Precondition):
@@ -1050,7 +1122,9 @@ class Run:
             # GL mode: a probe reads the base page's DOM; the head's pick() must find there what the base's finds.
             a = self.base.submit(lambda side: side.page.evaluate(js, arg))
             if not a['done'].wait(600): raise CheckError('a browser did not answer within 600 s')
-            if 'error' in a: raise CheckError(f'base page: {type(a["error"]).__name__}: {str(a["error"])[:600]}')
+            if 'error' in a:
+                if isinstance(a['error'], TapeMiss): raise a['error']
+                raise CheckError(f'base page: {type(a["error"]).__name__}: {str(a["error"])[:600]}')
             answer, points = a.get('value'), points_of(a.get('value'))
             if points:
                 x, y = self.both(lambda side: side.page.evaluate(PICKS_AT, points))
@@ -1179,7 +1253,9 @@ class Run:
         def one(side, js, arg=None):
             box = side.submit(lambda s_: s_.page.evaluate(js, arg))
             if not box['done'].wait(600): raise CheckError('a browser did not answer within 600 s')
-            if 'error' in box: raise CheckError(f'{side.label} page: {type(box["error"]).__name__}: {str(box["error"])[:600]}')
+            if 'error' in box:
+                if isinstance(box['error'], TapeMiss): raise box['error']
+                raise CheckError(f'{side.label} page: {type(box["error"]).__name__}: {str(box["error"])[:600]}')
             return box.get('value')
         # Only where nothing but the names differs (name_only): any other difference stands as first recorded.
         if not name_only(a, b, tip, focus_head, drag):
@@ -1192,6 +1268,8 @@ class Run:
             one(self.base, SETTLE)
             a2 = one(self.base, NEUTRAL, [HIT_GRID, self.mouse if pointer else None, tip, SCOPE])
         except BaseException as first:
+            if isinstance(first, TapeMiss):  # a played-back base asked what it did not record: the sequence runs live
+                raise
             # The original error stands: one in putting the page back is only added to it.
             try:
                 one(self.base, UNSEED); one(self.base, SETTLE); one(self.base, HOLD_OFF)
@@ -2295,7 +2373,7 @@ def run(sides, origins, path, viewport, coarse, still, fn, past=False):
                 raise CheckError('a page did not finish loading within 600 s')
         if 'error' in boxes[0]:
             e = boxes[0]['error']
-            raise e if isinstance(e, (Precondition, CheckError)) else CheckError(f'base page did not load: {type(e).__name__}: {str(e)[:600]}')
+            raise e if isinstance(e, (Precondition, CheckError, TapeMiss)) else CheckError(f'base page did not load: {type(e).__name__}: {str(e)[:600]}')
         if 'error' in boxes[1]:
             return 0, 'at the start', [f'head page did not load: {type(boxes[1]["error"]).__name__}: {str(boxes[1]["error"])[:600]}'], [], r
         fn(r)
@@ -2326,6 +2404,8 @@ def main():
     ap.add_argument('--scope', choices=['g2c', 'g3'], help='GL mode: leave out what the GL renderer does not draw yet (g2c: links, disk items; g3: disk items)')
     ap.add_argument('--gpu', action='store_true', help='GL mode: GL pages on the machine\'s GPU (else SwiftShader)')
     ap.add_argument('--chrome', help='GL mode with --gpu: the browser to run GL pages in')
+    ap.add_argument('--svg-refs', choices=['auto', 'record', 'use', 'off'], default='auto', help='GL mode (svg,gl): the SVG base recorded and played back (svg_tape.py)')
+    ap.add_argument('--svg-refs-check', type=int, default=0, help='N sequences played back run again live; their outcomes must agree')
     args = ap.parse_args()
     global VERBOSE, RENDERERS, SCOPE, CHROME
     VERBOSE = args.verbose
@@ -2360,16 +2440,93 @@ def main():
 
     report, failed, structural, error, t0 = [], 0, 0, None, time.time()
     servers, sides = [serve(args.base), serve(args.head)], []
+    origins = [o for _, o in servers]
+    # The recorded SVG base (svg_tape.py): GL mode with an SVG base and a GL head (svg,svg proves the mode itself, live).
+    taping = RENDERERS == ('svg', 'gl') and args.svg_refs != 'off'
+    flags = lambda renderer: LAUNCH_ARGS + ((GL_GPU if args.gpu else GL_SOFTWARE) if renderer == 'gl' else [])
+    started = sides = []  # the sides started (the base only once a sequence runs it live), stopped at the end
+
+    def new_side(label, renderer=None):
+        s_ = Side(label, flags(renderer) if RENDERERS else None, renderer)
+        started.append(s_)
+        return s_
+
+    base_side, head_side = [None], [None]
+
+    def real_base():
+        if base_side[0] is None:
+            base_side[0] = new_side('base', RENDERERS[0] if RENDERERS else None)
+        return base_side[0]
+
+    refs = {}
+    if taping:
+        with sync_playwright() as p_:
+            exe = p_.chromium.executable_path
+        refs['browser'] = [exe, os.path.getsize(exe) if os.path.exists(exe) else None]
+        refs['root'] = svg_tape.default_root(Path(__file__).resolve().parents[1]) / 'equivalence'
+        refs['test'] = svg_tape.source_hash(__file__, svg_tape.__file__)
+
+    def relative(url, origin=origins[0], site=args.base):
+        if not url.startswith(origin + '/'):
+            return None, None
+        rel = urllib.parse.unquote(urllib.parse.urlparse(url).path).lstrip('/')
+        if not rel or (site / rel).is_dir():
+            rel = (rel.rstrip('/') + '/index.html').lstrip('/')
+        return rel, site / rel
+
+    def run_seq(name, path, viewport, coarse, still, fn, live=False):
+        """One sequence, the base played back where its record answers, else live (and recorded). Returns (run's
+        result, the sides used, how the base ran)."""
+        go = lambda base: run([base, head_side[0]], origins, path, viewport, coarse, still, fn, args.past_structure)
+        if not taping or live:
+            return go(real_base()), [real_base(), head_side[0]], 'live' if taping else None
+        key = svg_tape.key_of(['equivalence', name, SCOPE, RENDERERS, svg_tape.file_hash(args.base / path.lstrip('/') / 'index.html'), refs['browser'], flags(RENDERERS[0])])
+        where = refs['root'] / ('%s-%s.zip' % (name, key))
+        if args.svg_refs in ('auto', 'use'):
+            tape, why = svg_tape.Tape.load(where, sleep_waits=False, resolve=lambda rel: args.base / rel)
+            if tape is not None:
+                rs = ReplaySide(tape, RENDERERS[0])
+                TAPE_PLAYING[0], result = tape, None
+                try:
+                    result = go(rs)
+                except (TapeMiss, CheckError, Precondition):
+                    if tape.missed is None:
+                        raise
+                finally:
+                    TAPE_PLAYING[0] = None
+                    tape.close()
+                if tape.missed is None:
+                    print(f'     svg-refs {name}: played back ({tape.pos} of {len(tape.entries)} base calls)', flush=True)
+                    return result, [rs, head_side[0]], 'played back'
+                why = f'the record did not answer ({tape.missed[:300]})'
+            print(f'     svg-refs {name}: {why}; running live', flush=True)
+        base = real_base()
+        if args.svg_refs == 'use':
+            return go(base), [base, head_side[0]], 'live'
+        base.tape, ok = svg_tape.Tape('record', where, meta={'sequence': name, 'test': refs['test'], 'recorded': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}), False
+        try:
+            result = go(base)
+            ok = True
+        finally:
+            tape, base.tape = base.tape, None
+            if ok:
+                tape.save(relative)
+                print(f'     svg-refs {name}: recorded ({len(tape.entries)} base calls)' + (f'; not replayable, live every time: {tape.cannot_why}' if tape.cannot_why else ''), flush=True)
+            else:
+                tape.discard()
+        return result, [base, head_side[0]], 'recorded'
+
     try:
         if RENDERERS:
-            flags = lambda renderer: LAUNCH_ARGS + ((GL_GPU if args.gpu else GL_SOFTWARE) if renderer == 'gl' else [])
-            sides = [Side('base', flags(RENDERERS[0]), RENDERERS[0]), Side('head', flags(RENDERERS[1]), RENDERERS[1])]
+            head_side[0] = new_side('head', RENDERERS[1])
+            if not taping:
+                real_base()
         else:
-            sides = [Side('base'), Side('head')]
+            base_side[0], head_side[0] = new_side('base'), new_side('head')
         for name, path, viewport, coarse, still, quick, least, fn in chosen:
             t = time.time()
             try:
-                steps, where, problems, notes, r = run(sides, [o for _, o in servers], path, viewport, coarse, still, fn, args.past_structure)
+                (steps, where, problems, notes, r), used, how = run_seq(name, path, viewport, coarse, still, fn)
                 if not problems and steps < least:
                     raise CheckError(f'it took {steps} steps, fewer than the {least} it takes when it does all it is for')
             except (CheckError, Precondition) as e:
@@ -2377,14 +2534,14 @@ def main():
                 report.append({'sequence': name, 'ok': False, 'error': str(e)})
                 print(f'ERROR {error}', flush=True)
                 break
-            errors = {side.label: list(side.errors) for side in sides}
+            errors = {side.label: list(side.errors) for side in used}
             problems = list(problems or [])
             # An error the head's page throws and the base's does not is a difference even where everything compared
             # agrees; so is one the base throws that the head does not, or throws differently.
             if errors['base'] != errors['head']:
                 problems.append(f'page errors: base {errors["base"][:3]} / head {errors["head"][:3]}')
             entry = {'sequence': name, 'steps': steps, 'where': where, 'seconds': round(time.time() - t, 1), 'ok': not problems, 'problems': problems, 'page_errors': errors, 'notes': notes,
-                     'reseeded': r.reseeded, 'declared': r.known}
+                     'reseeded': r.reseeded, 'declared': r.known, **({'svg_refs': how} if how else {})}
             for step, sname, why, put in r.known:
                 print(f'     declared difference in {name}, step {step} "{sname}": {why}; excused ({len(put)}):', flush=True)
                 for p in put: print(f'       {p}', flush=True)
@@ -2422,6 +2579,22 @@ def main():
             else:
                 print(f'ok   {name}: {steps} steps equal ({entry["seconds"]} s)' + ''.join(f'; {n}' for n in notes), flush=True)
             if failed and args.fail_fast: break
+        # --svg-refs-check N: sequences played back run again live; the outcome must be the same.
+        played = [e for e in report if e.get('svg_refs') == 'played back']
+        if args.svg_refs_check and played and not error:
+            import random
+            for e in random.sample(played, min(args.svg_refs_check, len(played))):
+                spec = next(s_ for s_ in chosen if s_[0] == e['sequence'])
+                (steps, where, problems, notes, r), used, how = run_seq(spec[0], *spec[1:5], spec[7], live=True)
+                live_ok = not problems and {s_.label: list(s_.errors) for s_ in used}['base'] == {s_.label: list(s_.errors) for s_ in used}['head']
+                same = (live_ok, steps, where) == (e['ok'], e['steps'], e['where'])
+                e['svg_refs_check'] = {'live': {'ok': live_ok, 'steps': steps, 'where': where, 'problems': list(problems or [])[:3]}, 'same': same}
+                if same:
+                    print(f'ok   svg-refs check {e["sequence"]}: a live run agrees ({steps} steps, {"ok" if live_ok else "differs at " + str(where)})', flush=True)
+                else:
+                    failed += 1
+                    print(f'FAIL svg-refs check {e["sequence"]}: played back ok={e["ok"]} steps={e["steps"]} where={e["where"]}, live ok={live_ok} steps={steps} where={where}', flush=True)
+                    for problem in list(problems or [])[:3]: print('      ' + problem, flush=True)
     except CheckError as e:
         error = error or str(e)
         print(f'ERROR {error}', flush=True)

@@ -14,9 +14,10 @@ first failure). Prints each part's checks, failures and wall time, the whole wal
 (numbers['timing']); exits 1 if any part failed or did not finish. With --times FILE the measured walls are written
 back to FILE (the mode's own entry: software or gpu).
 
-Recorded SVG references (svg_tape.py): --svg-refs MODE (auto, record, use, off; default auto) goes to every part;
---svg-refs-check N picks N of the parts at random (GL suite parts that do not always run live) and has each check
-its played-back SVG references against a live run (validate_gl_browser.py --svg-refs-check 1).
+Recorded SVG references (svg_tape.py): --svg-refs MODE (auto, record, use, off; default auto) goes to every part and
+equivalence shard; --svg-refs-check N picks N of the parts at random (GL suite parts that do not always run live) and
+has each check its played-back SVG references against a live run (validate_gl_browser.py --svg-refs-check 1), and
+gives each equivalence shard --svg-refs-check 1 when N is 1 or more.
 
 Timing parts (TIMING_PARTS: hovercost, namestiming, livetiming) measure milliseconds of the page's main thread and must
 run on a quiet machine: they are not in the default list; --with-timing runs them one at a time after the others
@@ -102,6 +103,7 @@ def command(part, args, report=None):
         return [sys.executable, str(HERE / 'validate_gl_browser.py'), '--only', part, *args]
     return [sys.executable, str(HERE / 'validate_equivalence_browser.py'), '--renderers', 'svg,gl', '--site', str(site_of(args)), '--scope', 'g3' if part.startswith('equivalence-g3:') else 'g2c',
             '--only', part.split(':', 1)[1], *(['--report', str(report)] if report else []), *(['--gpu'] if '--gpu' in args else []),
+            *(['--svg-refs', args[args.index('--svg-refs') + 1]] if '--svg-refs' in args else []),
             *(['--chrome', args[args.index('--chrome') + 1]] if '--gpu' in args and '--chrome' in args else [])]
 
 
@@ -211,7 +213,7 @@ def main():
         log = open(logs / ('gl-%s.log' % name), 'w')
         report = tmp / 'report.json' if part.startswith('equivalence-') else None
         mask = slots[slot] if slots and slot is not None else None
-        cmd = command(part, args, report) + (['--svg-refs-check', '1'] if part in checked else [])
+        cmd = command(part, args, report) + (['--svg-refs-check', '1'] if part in checked or (refs_check and part.startswith('equivalence-')) else [])
         proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, env={**os.environ, 'TMPDIR': str(tmp)},
                                 preexec_fn=(lambda: os.sched_setaffinity(0, mask)) if mask else None)
         running[part] = {'proc': proc, 'log': log, 'path': logs / ('gl-%s.log' % name), 't0': time.time(), 'slot': slot, 'report': report}
