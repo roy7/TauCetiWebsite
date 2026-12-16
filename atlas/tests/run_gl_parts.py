@@ -21,7 +21,10 @@ have ended, and --parts timing runs them alone (one at a time).
 --pin (software runs): each part pinned to its own share of the cores this runner may use (its affinity, e.g.
 taskset -c 64-71): N slots of cores/N each; when no part is waiting, the cores of finished slots go to the parts still
 running. Off by default: measured on rh-b (8 cores, jobs 4) every part about twice as slow with 2 cores each.
-marks and names run as their pieces (marks-core/-deep/-variants, names-place/-more) when --jobs is 3 or more.
+marks and names run as their pieces (marks-core/-deep/-variants, names-place/-more) when --jobs is 6 or more: each
+piece repeats its pages' setup (+81 s of work for marks), so on 8 cores at jobs 4, where the run is bound by total
+work, whole parts are as fast (rh-b: 2350 s with pieces vs 2331 whole); with more cores the pieces shorten the
+longest part (names 2060 s).
 Starts are 2.5 s apart (the first N), so that N browsers do not all start at once.
 
 Equivalence (DESIGN-V2-G2C.md 9.3, DESIGN-V2-G3.md 10): --parts equivalence-g3 runs every scope g3 sequence of
@@ -149,8 +152,8 @@ def main():
         args.append('--no-stop')
     mode = 'gpu' if '--gpu' in args else 'software'
     # The pieces of marks and names pay their own browser starts and page loads: used when there are slots for them.
-    default = PARTS if jobs >= 3 else [p for p in PARTS if not p.startswith(('marks-', 'names-'))] + ['marks', 'names']
-    parts = expand(take('--parts', ','.join(default)).split(','), jobs >= 3)
+    default = PARTS if jobs >= 6 else [p for p in PARTS if not p.startswith(('marks-', 'names-'))] + ['marks', 'names']
+    parts = expand(take('--parts', ','.join(default)).split(','), jobs >= 6)
     timing = [p for p in parts if p in TIMING_PARTS] + ([p for p in TIMING_PARTS if p not in parts] if with_timing else [])
     parts = [p for p in parts if p not in TIMING_PARTS]
     try:
