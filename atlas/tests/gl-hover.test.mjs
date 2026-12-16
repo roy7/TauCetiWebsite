@@ -286,3 +286,32 @@ test('out: the last place kept when the mouse goes onto something over the chart
   const w = H.move(H.create(), g, C, 10, 10, always);
   assert.equal(w.hoveredId, null); assert.equal(w.disk, 'peek'); assert.equal(w.changed, true, 'the disk asked to peek is a change');
 });
+
+// ----- G3 review (SONNET-MEDIUM): the link rows the mutants found untested -----
+test('G3 links: the target end keeps the hover; no pick-out while dragging; a link hover alone is a change; undefined is none', () => {
+  // keepsHover for a link whose target (not source) is the hovered object.
+  assert.equal(RAW.keepsHover({hoveredId: 'r9'}, L1), true);
+  assert.equal(RAW.keepsHover({hoveredId: 'r1'}, L1), true);
+  assert.equal(RAW.keepsHover({hoveredId: 'r5'}, L1), false);
+  const g = over => ({hoveredId: 'r1', hoveredLinkId: null, diskState: 'closed', isCoarse: false, pointerAtTravel: null, dragging: false, ...over});
+  // A move over a link during a drag: no pick-out.
+  let m = RAW.create(); m.under = R1;
+  let w = RAW.move(m, g({dragging: true}), L1, 5, 5, () => true);
+  assert.equal(w.hoveredLinkId, null); assert.equal(w.changed, false);
+  // The same move without a drag: the link picked out, and that alone is a change.
+  m = RAW.create(); m.under = R1;
+  w = RAW.move(m, g(), L1, 5, 5, () => true);
+  assert.equal(w.hoveredLinkId, 'star:3'); assert.equal(w.hoveredId, 'r1'); assert.equal(w.changed, true);
+  // hoveredLinkId undefined (a graph before any link) reads as none: no change from a move that keeps it none.
+  m = RAW.create(); m.under = R1;
+  w = RAW.move(m, g({hoveredLinkId: undefined}), R1, 5, 5, () => true);
+  assert.equal(w.hoveredLinkId, null); assert.equal(w.changed, false);
+});
+
+test('G3: a press on a link focuses its stop; the cursor over an open pull request\'s star is the pointer', () => {
+  assert.equal(RAW.pressFocus(L1), 'star:3');
+  assert.equal(RAW.STOP.has('link'), true);
+  assert.equal(RAW.cursorOf(pick('live', '7@c3', {url: 'https://x/7'})), 'pointer');
+  assert.equal(RAW.cursorOf(L1), 'pointer');
+  assert.equal(RAW.cursorOf(null), '');
+});
