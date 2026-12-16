@@ -310,7 +310,7 @@ def drawing(page):
 def home(page):
     page.evaluate("TauExplorer.navigate({view:'all',id:null,layer:null,selected:null})")
     settle(page, 500, quiet=True)
-    page.evaluate("() => TauExplorer.graph.fitAll(false)")
+    page.evaluate("() => { TauExplorer.graph.fitAll(false); }")
     settle(page, 300, quiet=True)
 
 
@@ -399,7 +399,7 @@ def camera_to(page, camera):
 def screenshot_pair(svg_page, gl_page, name, camera, highlight=None, pics=None):
     """pics: a dict, given the two pictures ('svg', 'gl') for a later use at the same camera and state."""
     for page in (svg_page, gl_page):
-        page.evaluate("id => TauExplorer.graph.select(id)", highlight)
+        page.evaluate("id => { TauExplorer.graph.select(id); }", highlight)
         camera_to(page, camera)
         settle(page, 500, quiet=True)
     same = svg_page.evaluate("() => TauExplorer.graph.captureCamera()") == gl_page.evaluate("() => TauExplorer.graph.captureCamera()")
@@ -441,7 +441,7 @@ def screenshots(browser):
     svg.add_style_tag(content=HIDE_SVG_G1B + HIDE_CONTROLS); gl.add_style_tag(content=HIDE_CONTROLS); gl.evaluate(MARKS_GL, False)
     # The landed clouds swamp these cameras' faint layers: none on either side here (they have their own, clouds).
     for page in (svg, gl):
-        page.evaluate("() => TauExplorer.graph.setLanded({})")
+        page.evaluate("() => { TauExplorer.graph.setLanded({}); }")
     home(svg); home(gl)
     cams = svg.evaluate(CAMERAS)
     numbers['cameras'] = cams
@@ -462,7 +462,7 @@ def screenshots(browser):
     # Controls: a layer missing or misplaced must fail the thresholds of its camera.
     def control(name, camera, highlight, hide, shift=0):
         for page in (svg, gl):
-            page.evaluate("id => TauExplorer.graph.select(id)", highlight)
+            page.evaluate("id => { TauExplorer.graph.select(id); }", highlight)
         moved = dict(camera); moved['x'] += shift
         camera_to(svg, camera); camera_to(gl, moved)
         style = svg.add_style_tag(content=hide + ' { display: none !important; }') if hide else None
@@ -487,7 +487,7 @@ def screenshots(browser):
     # The disk open: the sector rules start at its rim (setDisk), seen close up where a major rule meets it (the disk's
     # own drawing, step G4, hidden on the SVG side).
     for page in (svg, gl):
-        page.evaluate("() => TauExplorer.graph.setDisk('open', false)")
+        page.evaluate("() => { TauExplorer.graph.setDisk('open', false); }")
     rim = svg.evaluate("""() => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), W = g.width, H = g.height, R = Math.max(u.guides.inner, u.disk.outer);
       const rule = u.guides.rules.filter(r => r.major)[2] || u.guides.rules[0], x = Math.cos(rule.angle) * R, y = Math.sin(rule.angle) * R, k = 4;
       return { x: W / 2 - x * k, y: H / 2 - y * k, k, width: W, height: H }; }""")
@@ -497,7 +497,7 @@ def screenshots(browser):
     record(within('Disk open, the rules at its rim'), passes(result, 'Disk open, the rules at its rim'), result)
     control('Disk open, the rules at its rim, the SVG rules hidden', rim, None, '.tau-sector-rule')
     for page in (svg, gl):
-        page.evaluate("() => TauExplorer.graph.setDisk('closed', false)")
+        page.evaluate("() => { TauExplorer.graph.setDisk('closed', false); }")
     # The near dust alone is a few faint specks among the rules: its light is compared. Each chart is taken with and
     # without its near dust (the GL one by skipping its near pass), and each's light is summed over the whole chart
     # against its own base. (A shared base, the SVG's, counted the two bases' differences along the rules as light, and
@@ -510,7 +510,7 @@ def screenshots(browser):
     # darkens none). So the ratio SVG/GL must be 1 within a factor of 2, on the GPU and in software alike. The control
     # is the SVG's near dust hidden: its light is 0.
     for page in (svg, gl):
-        page.evaluate("() => TauExplorer.graph.select(null)")
+        page.evaluate("() => { TauExplorer.graph.select(null); }")
         camera_to(page, cams['near'])
     settle(svg, 500, quiet=True); settle(gl, 500, quiet=True)
     with_dust, gl_image = shot(svg), shot(gl)
@@ -542,7 +542,7 @@ def screenshots(browser):
         svg.add_style_tag(content=HIDE_SVG_G1B + HIDE_CONTROLS); gl.add_style_tag(content=HIDE_CONTROLS); gl.evaluate(MARKS_GL, False)
         # The landed clouds swamp these cameras' faint layers: none on either side here (they have their own, clouds).
         for page in (svg, gl):
-            page.evaluate("() => TauExplorer.graph.setLanded({})")
+            page.evaluate("() => { TauExplorer.graph.setLanded({}); }")
         home(svg); home(gl)
         if scale == 1:
             # A roadmap open beside the chart leaves it under 160 px tall (as in the query checks).
@@ -674,7 +674,7 @@ def sun_place(browser, ratio, viewport, css, label, full=False, against='svg'):
     ctx_gl, gl = open_page(browser, 'gl', viewport=viewport, device_scale_factor=ratio)
     svg.add_style_tag(content=HIDE_SVG_G1B + HIDE_CONTROLS + css); gl.add_style_tag(content=HIDE_CONTROLS + css); gl.evaluate(MARKS_GL, False)
     for page in (svg, gl):
-        page.evaluate("() => TauExplorer.graph.setLanded({})")
+        page.evaluate("() => { TauExplorer.graph.setLanded({}); }")
     home(svg); home(gl)
     camera = svg.evaluate("""() => { const g = TauExplorer.graph, c = TauExplorer.getUniverse().core, k = 20 / c.r;
       return { x: g.width / 2 + .37 - c.x * k, y: g.height / 2 + .61 - c.y * k, k, width: g.width, height: g.height }; }""")
@@ -702,7 +702,7 @@ def sun_place(browser, ratio, viewport, css, label, full=False, against='svg'):
     print('sun centre at', label, json.dumps(numbers['sun centre at %s, device px' % label]), flush=True)
     record('Pixel ratio %s: the GL sun is drawn where the %s puts it, within half a device pixel' % (label, 'SVG renderer' if against == 'svg' else 'layout'), max(map(abs, offset)) <= .5, numbers['sun centre at %s, device px' % label])
     # The control: the GL camera a CSS pixel off is caught.
-    gl.evaluate("c => TauExplorer.graph.restoreCamera({ ...c, x: c.x + 1 })", camera); settle(gl, 500)
+    gl.evaluate("c => { TauExplorer.graph.restoreCamera({ ...c, x: c.x + 1 }); }", camera); settle(gl, 500)
     moved = centre(gl, 1)
     numbers['sun centre at %s, GL camera 1 px off' % label] = moved
     record('Control at %s: the GL camera a pixel off moves the sun by more than half a device pixel' % label, abs(moved[0] - a[0]) > .5, [a, moved])
@@ -840,13 +840,13 @@ def clouds(browser):
     # The disk opened and peeking: the sun is the same (the disk's own drawing, step G4, hidden on the SVG side).
     for state in ('open', 'peek'):
         for page in (svg, gl):
-            page.evaluate("s => TauExplorer.graph.setDisk(s, false)", state)
+            page.evaluate("s => { TauExplorer.graph.setDisk(s, false); }", state)
         camera = svg.evaluate("() => { const g = TauExplorer.graph, t = g.diskTransform(); return { x: t.x, y: t.y, k: t.k, width: g.width, height: g.height }; }")
         name = 'Sun with the disk %s' % state
         result = screenshot_pair(svg, gl, name, camera)
         record(within(name), passes(result, name), result)
     for page in (svg, gl):
-        page.evaluate("() => TauExplorer.graph.setDisk('closed', false)")
+        page.evaluate("() => { TauExplorer.graph.setDisk('closed', false); }")
 
     def control(name, camera, hide):
         for page in (svg, gl):
@@ -893,7 +893,7 @@ def clouds(browser):
     # The sun's pick, hover and click as the SVG renderer's.
     for page in (svg, gl):
         home(page)
-        page.evaluate("() => TauExplorer.graph.select(null)")
+        page.evaluate("() => { TauExplorer.graph.select(null); }")
     found = {}
     for label, page in (('svg', svg), ('gl', gl)):
         place = page.evaluate("() => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(); return g.screenOf(u.core.id); }")
@@ -928,7 +928,7 @@ def clouds(browser):
         page.mouse.move(box['left'] + place['x'], box['top'] + place['y']); settle(page, 400)
         cursor = page.evaluate("p => getComputedStyle(document.elementFromPoint(p.x, p.y)).cursor", {'x': box['left'] + place['x'], 'y': box['top'] + place['y']})
         page.mouse.move(box['left'] + 5, box['top'] + 5); settle(page, 400)
-        page.evaluate("() => TauExplorer.graph.setDisk('closed', false)")
+        page.evaluate("() => { TauExplorer.graph.setDisk('closed', false); }")
         # A click within 700 ms of a pinch does nothing.
         page.evaluate("() => { TauExplorer.graph.suppressClicksUntil = Date.now() + 5000; }")
         page.mouse.click(box['left'] + place['x'], box['top'] + place['y']); settle(page, 600)
@@ -966,11 +966,11 @@ def clouds(browser):
       return { touch, pen, after: g.diskState }; }""", place)
     numbers['sun under a touch and a pen'] = touched
     record('Sun: a touch does not peek, a pen does (as a mouse)', touched['touch'] == 'closed' and touched['pen'] == 'peek', touched)
-    gl.evaluate("() => TauExplorer.graph.setDisk('closed', false)")
+    gl.evaluate("() => { TauExplorer.graph.setDisk('closed', false); }")
     # The sun brought under a pointer at rest by the camera: the disk peeks as in SVG (the browser re-tests its hover).
     resting = {}
     for label, page in (('svg', svg), ('gl', gl)):
-        page.evaluate("() => TauExplorer.graph.setDisk('closed', false)")
+        page.evaluate("() => { TauExplorer.graph.setDisk('closed', false); }")
         home(page)
         place = page.evaluate("() => TauExplorer.graph.screenOf(TauExplorer.getUniverse().core.id)")
         box = page.evaluate("() => TauExplorer.graph.chartBox()")
@@ -985,7 +985,7 @@ def clouds(browser):
     record('Sun: brought under a resting pointer by the camera, the disk does as in SVG', resting['svg'] == resting['gl'] and resting['gl'][0] == 'closed', resting)
     # Idle with the sun and the landed clouds in view: no frame (nothing there animates in the SVG renderer either).
     for page in (svg, gl):
-        page.evaluate("() => TauExplorer.graph.setDisk('closed', false)")
+        page.evaluate("() => { TauExplorer.graph.setDisk('closed', false); }")
     camera_to(gl, cams['landedWhole']); settle(gl, 600)
     before = gl.evaluate("() => TauExplorer.graph.frames"); gl.wait_for_timeout(2000)
     after = gl.evaluate("() => ({ frames: TauExplorer.graph.frames, pending: TauExplorer.graph.renderScheduled })")
@@ -1153,7 +1153,7 @@ def marks_page(browser, viewport, ratio=1):
     for renderer in ('svg', 'gl'):
         ctx, page = open_page(browser, renderer, viewport=viewport, device_scale_factor=ratio)
         page.add_style_tag(content=HIDE_CONTROLS + (HIDE_SVG_G2A if renderer == 'svg' else ''))
-        page.evaluate("() => TauExplorer.graph.setLanded({})")
+        page.evaluate("() => { TauExplorer.graph.setLanded({}); }")
         home(page)
         page.mouse.move(2, 2)
         pages.append((ctx, page))
@@ -1173,7 +1173,7 @@ def marks(browser, group=None):
     setup = svg.evaluate(MARK_SETUP)
     numbers['marks setup'] = {key: value for key, value in setup.items() if key != 'progress'}
     for page in (svg, gl):
-        page.evaluate("p => TauExplorer.graph.setProgress(p)", setup['progress'])
+        page.evaluate("p => { TauExplorer.graph.setProgress(p); }", setup['progress'])
     cams = svg.evaluate(MARK_CAMERAS, setup)
     numbers['mark cameras'] = cams
     if want('core'):
@@ -1185,7 +1185,7 @@ def marks(browser, group=None):
 
     def pair(name, camera, highlight=None, controls=(), kind=ALL_MARKS, focus=None, looks=(), switches=(), own=False):
         for page in (svg, gl):
-            page.evaluate("id => TauExplorer.graph.select(id)", highlight)
+            page.evaluate("id => { TauExplorer.graph.select(id); }", highlight)
             camera_to(page, camera)
         settle(svg, 500, quiet=True); settle(gl, 500, quiet=True)
         same = svg.evaluate("() => TauExplorer.graph.captureCamera()") == gl.evaluate("() => TauExplorer.graph.captureCamera()")
@@ -1329,14 +1329,14 @@ def marks(browser, group=None):
             (ctx_svg, svg), (ctx_gl, gl) = marks_page(browser, viewport, ratio)
             for page in (svg, gl):
                 page.evaluate(PAPERS, setup['id'])
-                page.evaluate("p => TauExplorer.graph.setProgress(p)", setup['progress'])
+                page.evaluate("p => { TauExplorer.graph.setProgress(p); }", setup['progress'])
             if ratio == 1:
                 for page in (svg, gl):
                     page.evaluate("id => TauExplorer.openItem(id)", setup['id'])
                     settle(page, 1200)
                 camera = svg.evaluate("() => TauExplorer.graph.captureCamera()")
                 for page in (svg, gl):
-                    page.evaluate("() => TauExplorer.graph.select(null)")
+                    page.evaluate("() => { TauExplorer.graph.select(null); }")
             else:
                 camera = svg.evaluate(MARK_CAMERAS, setup)['roadmap']
             # At the phone's camera the map is far out: its beacons, scaled with it.
@@ -1404,7 +1404,7 @@ def highlight(browser):
     (ctx_svg, svg), (ctx_gl, gl) = marks_page(browser, {'width': 1440, 'height': 900})
     setup = svg.evaluate(MARK_SETUP)
     for page in (svg, gl):
-        page.evaluate("p => TauExplorer.graph.setProgress(p)", setup['progress'])
+        page.evaluate("p => { TauExplorer.graph.setProgress(p); }", setup['progress'])
         page.evaluate(PAPERS, setup['id'])
     gl.evaluate(MARKS_GL, [False, ['names']])
     cams = svg.evaluate(MARK_CAMERAS, setup)
@@ -1486,7 +1486,7 @@ def stops_pages(browser, viewport, coarse=False):
     out = []
     for renderer in ('svg', 'gl'):
         ctx, page = open_page(browser, renderer, init=NO_LINKS if renderer == 'svg' else None, viewport=viewport, device_scale_factor=1, **extra)
-        page.evaluate("() => TauExplorer.graph.setLanded({})")
+        page.evaluate("() => { TauExplorer.graph.setLanded({}); }")
         home(page)
         page.mouse.move(2, 2)
         out.append((ctx, page))
@@ -1514,7 +1514,7 @@ def stops(browser):
     setup = svg.evaluate(MARK_SETUP)
     for page in (svg, gl):
         page.evaluate(PAPERS, setup['id'])
-        page.evaluate("p => TauExplorer.graph.setProgress(p)", setup['progress'])
+        page.evaluate("p => { TauExplorer.graph.setProgress(p); }", setup['progress'])
     cams = svg.evaluate(MARK_CAMERAS, setup)
     W, H = 1440, 900
     cams['empty'] = {'x': W / 2 + 40000, 'y': H / 2 + 40000, 'k': 40, 'width': W, 'height': H}
@@ -1585,12 +1585,12 @@ def stops(browser):
         return got == want, got
 
     o = cams['overview']
-    checks = [('the same camera again', "c => TauExplorer.graph.restoreCamera(c)", 0, o),
-              ('a pan of a quarter of the view', "c => TauExplorer.graph.restoreCamera({ ...c, x: c.x + c.width / 4 })", 1, o),
+    checks = [('the same camera again', "c => { TauExplorer.graph.restoreCamera(c); }", 0, o),
+              ('a pan of a quarter of the view', "c => { TauExplorer.graph.restoreCamera({ ...c, x: c.x + c.width / 4 }); }", 1, o),
               ('a hover change', "() => { const g = TauExplorer.graph; g.hoveredId = g.universe.constellations[0].id; g.render(); }", 0, None),
-              ('setProgress', "p => TauExplorer.graph.setProgress(p)", 1, {}),
-              ('the disk opening', "() => TauExplorer.graph.setDisk('open', false)", 1, None),
-              ('the disk closing', "() => TauExplorer.graph.setDisk('closed', false)", 1, None),
+              ('setProgress', "p => { TauExplorer.graph.setProgress(p); }", 1, {}),
+              ('the disk opening', "() => { TauExplorer.graph.setDisk('open', false); }", 1, None),
+              ('the disk closing', "() => { TauExplorer.graph.setDisk('closed', false); }", 1, None),
               ('setUniverse', "() => { const g = TauExplorer.graph; g.setUniverse(TauExplorer.getUniverse(), { camera: g.captureCamera() }); }", 1, None)]
     for label, script, want, arg in checks:
         ok, got = trigger(label, script, want, arg)
@@ -1625,16 +1625,16 @@ def stops(browser):
         gl.evaluate(FOCUS_STOP, target)
         gl.evaluate("() => { window.__focusedStop = document.activeElement; }")
         a = cams['area']
-        gl.evaluate("c => TauExplorer.graph.restoreCamera({ ...c, x: c.x + 37, y: c.y - 23 })", a)
-        gl.evaluate("p => TauExplorer.graph.setProgress(p)", setup['progress'])
+        gl.evaluate("c => { TauExplorer.graph.restoreCamera({ ...c, x: c.x + 37, y: c.y - 23 }); }", a)
+        gl.evaluate("p => { TauExplorer.graph.setProgress(p); }", setup['progress'])
         stops_rest(gl)
         r = gl.evaluate("id => { const g = TauExplorer.graph, a = document.activeElement; return { same: a === window.__focusedStop && a.isConnected, active: a && a.getAttribute('data-node-id'), id }; }", target)
         gl.evaluate("() => { const g = TauExplorer.graph; g.testStops = null; document.activeElement && document.activeElement.blur(); g.restoreCamera(g.captureCamera()); }")
         return r
     r = survives()
     record('Stops: focus survives a refresh (the same element, still focused)', r['same'], r)
-    svg.evaluate("c => TauExplorer.graph.restoreCamera({ ...c, x: c.x + 37, y: c.y - 23 })", cams['area'])
-    gl.evaluate("c => TauExplorer.graph.restoreCamera({ ...c, x: c.x + 37, y: c.y - 23 })", cams['area'])
+    svg.evaluate("c => { TauExplorer.graph.restoreCamera({ ...c, x: c.x + 37, y: c.y - 23 }); }", cams['area'])
+    gl.evaluate("c => { TauExplorer.graph.restoreCamera({ ...c, x: c.x + 37, y: c.y - 23 }); }", cams['area'])
     same_stops('after the refresh with focus')
     r = survives({'reorder': 'rebuild'})
     record('Control Stops: every element made again at the refresh, the focus check fails', not r['same'], r)
@@ -1700,7 +1700,7 @@ MOVE_COST = """() => { const g = TauExplorer.graph, p = g.debugState().gl.pick, 
 
 def hovercost(browser):
     ctx, gl = open_page(browser, 'gl', viewport={'width': 1440, 'height': 900}, device_scale_factor=1)
-    gl.evaluate("() => TauExplorer.graph.setLanded({})")
+    gl.evaluate("() => { TauExplorer.graph.setLanded({}); }")
     home(gl)
     setup = gl.evaluate(MARK_SETUP)
     cams = gl.evaluate(MARK_CAMERAS, setup)
@@ -1837,7 +1837,7 @@ def names_page(browser, renderer, viewport, ratio=1, controls=False):
     ctx, page = open_page(browser, renderer, viewport=viewport, device_scale_factor=ratio)
     if not controls:
         page.add_style_tag(content=HIDE_CONTROLS)
-    page.evaluate("() => TauExplorer.graph.setLanded({})")
+    page.evaluate("() => { TauExplorer.graph.setLanded({}); }")
     home(page)
     page.mouse.move(2, 2)
     return ctx, page
@@ -1898,7 +1898,7 @@ def names_place(browser):
             continue
         for label, camera in setup['cameras'].items():
             if ratio == 1:
-                svg.evaluate("c => TauExplorer.graph.restoreCamera(c)", camera); settle(svg, 250)
+                svg.evaluate("c => { TauExplorer.graph.restoreCamera(c); }", camera); settle(svg, 250)
                 plain_svg = svg.evaluate(NAMES_STATE)
             a, b = names_at(svg, camera), names_at(gl, camera)
             # At scale 900 on a layer only planets' names are drawn (G2b draws none: 1.1), and the SVG draws none there.
@@ -1907,7 +1907,7 @@ def names_place(browser):
                 numbers['names %s: the plain SVG page against GL (estimates kept)' % label] = len(name_differences(plain_svg['boxes'], b['boxes'])[0])
         for label, camera, selected in (('roadmap selected', setup['cameras']['area'], setup['roadmapId']), ('area selected', setup['cameras']['overview'], setup['areaId'])):
             same_names('%s ratio %g' % (label, ratio), names_at(svg, camera, selected), names_at(gl, camera, selected))
-        svg.evaluate("() => TauExplorer.graph.select(null)"); gl.evaluate("() => TauExplorer.graph.select(null)")
+        svg.evaluate("() => { TauExplorer.graph.select(null); }"); gl.evaluate("() => { TauExplorer.graph.select(null); }")
         if ratio == 1:
             # Controls, each must fail at the overview and the roadmap: widths 3% wider; alternatives tried last first.
             for label in ('overview', 'roadmap'):
@@ -2461,7 +2461,7 @@ def namepix_page(browser, viewport, ratio=1):
     for renderer in ('svg', 'gl'):
         ctx, page = open_page(browser, renderer, viewport=viewport, device_scale_factor=ratio)
         page.add_style_tag(content=HIDE_CONTROLS + (HIDE_SVG_G2B if renderer == 'svg' else ''))
-        page.evaluate("() => TauExplorer.graph.setLanded({})")
+        page.evaluate("() => { TauExplorer.graph.setLanded({}); }")
         home(page)
         page.mouse.move(2, 2)
         pages.append((ctx, page))
@@ -2566,7 +2566,7 @@ def namepix(browser):
                 names_at(page, cams['roadmap'], setup['roadmapId'])
             name_pix('roadmap selected ratio 1', svg, gl, selected=setup['roadmapId'])
             for page in (svg, gl):
-                page.evaluate("() => TauExplorer.graph.select(null)")
+                page.evaluate("() => { TauExplorer.graph.select(null); }")
         ctx_svg.close(); ctx_gl.close()
     for size in ((390, 844), (568, 320)):
         (ctx_svg, svg), (ctx_gl, gl) = namepix_page(browser, {'width': size[0], 'height': size[1]})
@@ -2795,7 +2795,7 @@ def export_and_print(browser):
     record('Export: the Download button under #renderer=gl saves the SVG file', normalise(saved) == normalise(b), {'name': info.value.suggested_filename, 'size': len(saved)})
     # Progress given to the renderers (setProgress) is in the file.
     for page in (svg, gl):
-        page.evaluate("id => TauExplorer.graph.setProgress({ [id]: 37 })", roadmap)
+        page.evaluate("id => { TauExplorer.graph.setProgress({ [id]: 37 }); }", roadmap)
         settle(page, 600)
     view_before = gl.evaluate(GL_VIEW)
     svg.evaluate(FRESH_NAMES); svg.evaluate(QUIET, 5000); gl.evaluate(QUIET, 5000)
@@ -3010,11 +3010,11 @@ def camera_parity(browser):
         ('zoom out button twice', lambda p: (p.click('#zoom-out'), p.wait_for_timeout(300), p.click('#zoom-out'))),
         ('open a roadmap (zoomTo, animated)', lambda p: p.evaluate("id => TauExplorer.openItem(id)", roadmap)),
         ('fit button', lambda p: p.click('#fit-graph')),
-        ('fitAll', lambda p: p.evaluate("() => TauExplorer.graph.fitAll(true)")),
+        ('fitAll', lambda p: p.evaluate("() => { TauExplorer.graph.fitAll(true); }")),
         ('resize (aspect change)', lambda p: p.set_viewport_size({'width': 900, 'height': 900})),
         ('address change to an area', lambda p: p.evaluate("id => { location.hash = '#view=group&id=' + encodeURIComponent(id) + '&renderer=' + TauExplorer.renderer.asked; }", group)),
         ('resize back', lambda p: p.set_viewport_size({'width': 1440, 'height': 900})),
-        ('zoomTo the roadmap without animation', lambda p: p.evaluate("id => TauExplorer.graph.zoomTo(id, false)", roadmap)),
+        ('zoomTo the roadmap without animation', lambda p: p.evaluate("id => { TauExplorer.graph.zoomTo(id, false); }", roadmap)),
         ('wheel out far', lambda p: (p.mouse.move(box(p)['left'] + 640, box(p)['top'] + 360), [p.mouse.wheel(0, 400) for _ in range(4)])),
     ]
     compared = 0
@@ -3036,7 +3036,7 @@ def camera_parity(browser):
     after = gl.evaluate("() => ({ frames: TauExplorer.graph.frames, pending: TauExplorer.graph.renderScheduled })")
     numbers['idle frames over 2 s'] = after['frames'] - before
     record('Idle: no frame drawn over 2 s with nothing changing', after['frames'] == before and not after['pending'], [before, after])
-    gl.evaluate("() => TauExplorer.graph.zoomIn()"); settle(gl, 600)
+    gl.evaluate("() => { TauExplorer.graph.zoomIn(); }"); settle(gl, 600)
     moved = gl.evaluate("() => TauExplorer.graph.frames") - after['frames']
     numbers['frames for a 140 ms zoom'] = moved
     record('A camera change draws frames (and only while it lasts)', 1 <= moved <= 40, moved)
@@ -3176,7 +3176,7 @@ def fallback(browser):
     record('A context lost for good: GL until 2 s have passed', still == 'gl', still)
     record('A context lost for good: then the SVG renderer, in the same box', after['renderer']['drawing'] == 'svg' and after['svg'] and not after['canvas'] and after['visible']['constellations'] > 0, after)
     same_state('A context lost for good', before, page.evaluate(SNAP, roadmap), roadmap)
-    page.evaluate("() => TauExplorer.graph.zoomIn()"); settle(page, 500)
+    page.evaluate("() => { TauExplorer.graph.zoomIn(); }"); settle(page, 500)
     record('After the fallback the SVG map answers the camera', page.evaluate("() => TauExplorer.graph.transform.k") > after['camera']['k'])
     ctx.close()
 
@@ -3204,9 +3204,9 @@ def navigation_and_errors(browser):
     page.mouse.click(b['left'] + 500, b['top'] + 300); settle(page, 300)
     page.set_viewport_size({'width': 1000, 'height': 700}); settle(page, 600)
     page.set_viewport_size({'width': 1440, 'height': 900}); settle(page, 600)
-    page.evaluate("() => TauExplorer.graph.toggleDisk()"); settle(page, 900)
+    page.evaluate("() => { TauExplorer.graph.toggleDisk(); }"); settle(page, 900)
     disk = page.evaluate("() => TauExplorer.graph.diskState")
-    page.evaluate("() => TauExplorer.graph.toggleDisk()"); settle(page, 900)
+    page.evaluate("() => { TauExplorer.graph.toggleDisk(); }"); settle(page, 900)
     page.click('[data-view="subjects"]'); settle(page, 600)
     page.click('[data-view="all"]'); settle(page, 900)
     page.evaluate("() => { TauExplorer.graph.setReferences(true); TauExplorer.graph.setProgress({}); TauExplorer.graph.tabStops(); TauExplorer.graph.pick(10, 10); TauExplorer.graph.screenOf('x'); TauExplorer.graph.tooltipOf('x'); TauExplorer.graph.debugState(); TauExplorer.graph.restoreState(TauExplorer.graph.captureState()); }")
@@ -3269,7 +3269,7 @@ def picking_pages(browser, viewport, coarse=False, ratio=1):
     for renderer in ('svg', 'gl'):
         # The SVG page without links (G3's), as the checker's scope g2c has it.
         ctx, page = open_page(browser, renderer, init=NO_LINKS if renderer == 'svg' else None, viewport=viewport, device_scale_factor=ratio, **({'is_mobile': True, 'has_touch': True} if coarse else {}))
-        page.evaluate("() => TauExplorer.graph.setLanded({})")
+        page.evaluate("() => { TauExplorer.graph.setLanded({}); }")
         home(page)
         page.mouse.move(1, 1)
         pages.append((ctx, page))
@@ -3425,7 +3425,7 @@ def picking(browser):
     (ctx_svg, svg), (ctx_gl, gl) = picking_pages(browser, {'width': 1440, 'height': 900})
     setup = svg.evaluate(MARK_SETUP)
     for page in (svg, gl):
-        page.evaluate("p => TauExplorer.graph.setProgress(p)", setup['progress'])
+        page.evaluate("p => { TauExplorer.graph.setProgress(p); }", setup['progress'])
         page.evaluate(PAPERS, setup['id'])
     cams = svg.evaluate(MARK_CAMERAS, setup)
     setup['star'] = svg.evaluate("id => TauExplorer.getUniverse().byId.get(id).starIds[0]", setup['id'])
@@ -3786,7 +3786,7 @@ def links_part(browser):
         for renderer in ('svg', 'gl'):
             ctx, page = open_page(browser, renderer, viewport=viewport, device_scale_factor=ratio, **extra)
             page.add_style_tag(content=HIDE_CONTROLS + (HIDE_SVG_G3 if renderer == 'svg' else ''))
-            page.evaluate("() => TauExplorer.graph.setLanded({})")
+            page.evaluate("() => { TauExplorer.graph.setLanded({}); }")
             page.evaluate("id => TauExplorer.openItem(id)", roadmap); page.mouse.move(2, 2); settle(page, 1200)
             pages.append((ctx, page))
         (ctx_svg, svg), (ctx_gl, gl) = pages
@@ -3865,7 +3865,7 @@ def picking_links(browser):
     pages = []
     for renderer in ('svg', 'gl'):
         ctx, page = open_page(browser, renderer, viewport={'width': 1440, 'height': 900}, device_scale_factor=1)
-        page.evaluate("() => TauExplorer.graph.setLanded({})")
+        page.evaluate("() => { TauExplorer.graph.setLanded({}); }")
         home(page); page.mouse.move(1, 1)
         pages.append((ctx, page))
     (ctx_svg, svg), (ctx_gl, gl) = pages
@@ -3931,7 +3931,7 @@ def card_part(browser):
     for renderer in ('svg', 'gl'):
         ctx, page = open_page(browser, renderer, viewport={'width': 1440, 'height': 900}, device_scale_factor=1)
         page.add_style_tag(content=HIDE_CONTROLS)
-        page.evaluate("() => TauExplorer.graph.setLanded({})")
+        page.evaluate("() => { TauExplorer.graph.setLanded({}); }")
         home(page); page.mouse.move(1, 1)
         pages.append((ctx, page))
     (ctx_svg, svg), (ctx_gl, gl) = pages
@@ -4047,7 +4047,7 @@ def stops_links(browser):
     for renderer in ('svg', 'gl'):
         ctx, page = open_page(browser, renderer, viewport={'width': 1440, 'height': 900}, device_scale_factor=1)
         page.add_style_tag(content=HIDE_CONTROLS)
-        page.evaluate("() => TauExplorer.graph.setLanded({})")
+        page.evaluate("() => { TauExplorer.graph.setLanded({}); }")
         home(page); page.mouse.move(2, 2)
         pages.append((ctx, page))
     (ctx_svg, svg), (ctx_gl, gl) = pages
@@ -4257,7 +4257,7 @@ def live_pages(browser, viewport, ratio, motion='no-preference', extra=None, ren
         ctx, page = open_page(browser, renderer, viewport=viewport, device_scale_factor=ratio, reduced_motion=motion, **(extra or {}))
         # GL draws no names in these parts (open_page): the SVG's names' layer hidden too.
         page.add_style_tag(content=HIDE_CONTROLS + ('#graph svg.tau-above { visibility: hidden !important; }' if renderer == 'svg' else ''))
-        page.evaluate("() => TauExplorer.graph.setLanded({})")
+        page.evaluate("() => { TauExplorer.graph.setLanded({}); }")
         home(page); page.mouse.move(2, 2)
         pages.append((ctx, page))
     return pages
