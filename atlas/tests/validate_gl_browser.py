@@ -422,12 +422,15 @@ def screenshots(browser):
     numbers['cameras'] = cams
     deep = 'Deep zoom zone %d scale 900' % cams['ring']
     record('A major or minor rule lies outside (-π, π] (the cut camera)', cams['cut'] is not None, cams['cutRule'])
+    taken = {}  # the cameras' own pictures, by [camera, selection], for the controls
     for name, camera, highlight in (('Overview', cams['overview'], None), ('Sector zoom', cams['sectorLarge'], None),
                                     ('Sector zoom highlighted', cams['sectorSmall'], cams['smallId']), (deep, cams['deep'], None),
                                     ('Deep zoom across the ±π cut, rule at %.4f' % cams['cutRule'], cams['cut'], None),
                                     ('Field star at scale 15', cams['field'], None), ('Inside an area at scale 3', cams['tint'], None),
                                     ('Near dust at scale 0.75', cams['near'], None)):
-        result = screenshot_pair(svg, gl, name, camera, highlight)
+        pics = {}
+        result = screenshot_pair(svg, gl, name, camera, highlight, pics=pics)
+        taken[json.dumps([camera, highlight], sort_keys=True)] = pics
         if name == deep:
             numbers['GL frame at the deep camera (software GL)'] = gl.evaluate("() => TauExplorer.graph.debugState().gl")
         record(within(name), passes(result, name), result)
@@ -439,7 +442,12 @@ def screenshots(browser):
         camera_to(svg, camera); camera_to(gl, moved)
         style = svg.add_style_tag(content=hide + ' { display: none !important; }') if hide else None
         settle(svg, 500, quiet=True); settle(gl, 500, quiet=True)
-        result = compare('Control ' + name, shot(svg), shot(gl), keep=False)
+        # The page the control does not change is the camera's own picture (taken by its screenshot_pair at the same
+        # camera and selection), not taken again: an SVG layer hidden changes the SVG page only, a GL shift GL's only.
+        own = taken.get(json.dumps([camera, highlight], sort_keys=True))
+        a = own['svg'] if own and not hide else shot(svg)
+        b = own['gl'] if own and not shift else shot(gl)
+        result = compare('Control ' + name, a, b, keep=False)
         if style:
             style.evaluate("e => e.remove()")
         record('Control %s fails the thresholds of its camera' % name, not passes(result, name), result)
@@ -458,7 +466,9 @@ def screenshots(browser):
     rim = svg.evaluate("""() => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), W = g.width, H = g.height, R = Math.max(u.guides.inner, u.disk.outer);
       const rule = u.guides.rules.filter(r => r.major)[2] || u.guides.rules[0], x = Math.cos(rule.angle) * R, y = Math.sin(rule.angle) * R, k = 4;
       return { x: W / 2 - x * k, y: H / 2 - y * k, k, width: W, height: H }; }""")
-    result = screenshot_pair(svg, gl, 'Disk open, the rules at its rim', rim)
+    pics = {}
+    result = screenshot_pair(svg, gl, 'Disk open, the rules at its rim', rim, pics=pics)
+    taken[json.dumps([rim, None], sort_keys=True)] = pics
     record(within('Disk open, the rules at its rim'), passes(result, 'Disk open, the rules at its rim'), result)
     control('Disk open, the rules at its rim, the SVG rules hidden', rim, None, '.tau-sector-rule')
     for page in (svg, gl):
@@ -785,11 +795,13 @@ def clouds(browser):
     numbers['cloud cameras'] = cams
     owners = gl.evaluate("() => [...TauExplorer.graph.landedOwners]")
     record('Landed: both renderers place the same counts on the same roadmaps', owners == svg.evaluate("() => [...TauExplorer.graph.landedOwners]") and len(owners) > 0, len(owners))
+    taken = {}  # the cameras' own pictures, by camera, for the controls
     named = (('Landed overview with the sun', cams['overview']), ('Landed sector zoom', cams['landedSector']), ('Landed cloud whole', cams['landedWhole']), ('Landed cloud close', cams['landedClose']),
              ('Sun whole', cams['sunWhole']), ('Sun small', cams['sunSmall']), ('Sun limb at scale 900', cams['sunLimb']), ('Sun granules and a spot at scale 25', cams['sunGranules']))
     for name, camera in named:
         pics = {}
         result = screenshot_pair(svg, gl, name, camera, pics=pics)
+        taken[json.dumps(camera, sort_keys=True)] = pics
         record(within(name), passes(result, name), result)
         if name == 'Sun small':
             # The sun at 6 px: the 48 px square round it alone, as the dust round it outweighs it in the whole chart.
@@ -816,7 +828,9 @@ def clouds(browser):
             camera_to(page, camera)
         style = svg.add_style_tag(content=hide + ' { display: none !important; }')
         settle(svg, 500, quiet=True); settle(gl, 500, quiet=True)
-        result = compare('Control ' + name, shot(svg), shot(gl), keep=False)
+        # An SVG layer hidden changes the SVG page only: GL's picture is the camera's own (same camera, disk closed).
+        own = taken.get(json.dumps(camera, sort_keys=True))
+        result = compare('Control ' + name, shot(svg), own['gl'] if own else shot(gl), keep=False)
         style.evaluate("e => e.remove()")
         record('Control %s fails the thresholds of its camera' % name, not passes(result, name), result)
     control('Landed overview with the sun, the SVG landed clouds hidden', cams['overview'], '.tau-layer-landed')
