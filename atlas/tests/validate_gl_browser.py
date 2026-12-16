@@ -4161,7 +4161,7 @@ def live_clock(browser):
 
 # ----- part fboidentity (DESIGN-V2-G3.md 8.2) ------------------------------------------------------------------------------
 # The frame read back (readPixels after render()) with the map drawn straight onto the canvas (testNoMapCache) and with
-# the map texture and its copy (blit or quad): equal byte for byte. Controls: the speck passes coming back to the canvas
+# the map texture and its copy (quad, the default, or blit, a check's option): equal byte for byte. Controls: the speck passes coming back to the canvas
 # instead of M; a linear copy half a texel off.
 FBO_IDENTITY = """how => { const g = TauExplorer.graph, gl = g.gl;
   const read = () => { g.render(); const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, a = new Uint8Array(w * h * 4); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, a); return a; };
@@ -4190,13 +4190,14 @@ def fbo_identity(browser):
         gl.evaluate(LINK_STATE, [camera, roadmap, None, None, False])
         if selected_link:
             gl.evaluate("() => { const g = TauExplorer.graph, l = g.debugState().links[0]; g.selectedLinkId = l ? l.id : null; g.render(); }")
-        for how in ('blit', 'quad'):
+        for how in ('blit', 'quad', None):
             got = gl.evaluate(FBO_IDENTITY, how)
-            record('fbo-identity %s, ratio 1, %s: the frame with the map texture equals the frame drawn straight, byte for byte' % (label, how), got['diff'] == 0 and got['copy'] == how, got)
+            # The default copy is the quad on every platform (the blit copied nothing on ANGLE/Direct3D 11's top-only frames).
+            record('fbo-identity %s, ratio 1, %s: the frame with the map texture equals the frame drawn straight, byte for byte' % (label, how or 'default (quad)'), got['diff'] == 0 and got['copy'] == (how or 'quad'), got)
         gl.evaluate("() => { const g = TauExplorer.graph; g.selectedLinkId = null; g.render(); }")
     gl.evaluate(LINK_STATE, [cams['overview'], None, None, None, False])
     gl.evaluate("() => { TauExplorer.graph.testSpeckNull = true; }")
-    bad = gl.evaluate(FBO_IDENTITY, 'blit')
+    bad = gl.evaluate(FBO_IDENTITY, None)
     gl.evaluate("() => { TauExplorer.graph.testSpeckNull = false; TauExplorer.graph.render(); }")
     record('fbo-identity control, the speck passes coming back to the canvas, fails', bad['diff'] != 0, bad)
     ctx.close()

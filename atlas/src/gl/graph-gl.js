@@ -824,7 +824,7 @@
     // frame: M copied onto the canvas 1:1, then the open pull requests' stars, then the names. A top-only frame (a
     // 'top' request: the stars' twinkle) draws no map, so it costs the copy and the stars. graph.testNoMapCache (checks
     // only) draws the map part straight onto the canvas, as before G3 (every frame a map frame); graph.testCopy:
-    // 'blit', 'quad' or 'linear' (a control), the copy's method. Each mark's look follows the scale uniform and the
+    // 'quad' (the default), 'blit' or 'linear' (a control), the copy's method. Each mark's look follows the scale uniform and the
     // pass's flags; nothing here animates by itself.
     render(part) {
       const gl = this.gl, direct = !!this.testNoMapCache;

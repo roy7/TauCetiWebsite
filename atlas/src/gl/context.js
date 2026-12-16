@@ -159,10 +159,12 @@
       release() { if (fbo) gl.deleteFramebuffer(fbo); if (texture) gl.deleteTexture(texture); fbo = texture = null; width = height = 0; }
     };
   }
-  // The copy of the map texture onto the canvas, 1:1: blitFramebuffer (same rectangle, NEAREST), or where a driver
-  // refuses it a full-screen triangle whose fragment shader takes the texel under it (texelFetch, blending off). Both
-  // exact. how: 'blit', 'quad', or 'linear' (a control: the quad sampling with LINEAR filtering half a texel off).
-  // Returns the method used.
+  // The copy of the map texture onto the canvas, 1:1: a full-screen triangle whose fragment shader takes the texel under
+  // it (texelFetch, blending off), on every platform. blitFramebuffer (same rectangle, NEAREST) is exact too, but only
+  // a check's option now: on Chrome over ANGLE/Direct3D 11 (Windows, RTX 2070 Super) the blit onto the canvas copied
+  // nothing on the top-only frames, with no error, so the frame showed only the stars and names on black. how: 'quad'
+  // (or nothing), 'blit', or 'linear' (a control: the quad sampling with LINEAR filtering half a texel off). Returns
+  // the method used ('refused' where the blit was asked for and the driver refused it: nothing copied).
   function mapCopy(gl) {
     const prog = program(gl, 'map copy', `#version 300 es
 in vec2 a_pos;
@@ -182,16 +184,17 @@ void main() { colour = u_linear > .5 ? texture(u_map, (gl_FragCoord.xy + .5) / u
     return {
       copy(target, how) {
         const w = target.width, h = target.height;
-        if ((how === 'blit' || !how) && !refused) {
+        if (how === 'blit' && !refused) {
           // Before the first blit, errors left by earlier calls are drained, so that the one read after it is the blit's
           // own (an earlier error is not taken for a refusal, nor does it hide one). At most a few: one per flag.
           if (!tried) for (let n = 0; n < 8 && gl.getError() !== gl.NO_ERROR; n++) { /* drained */ }
           gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.fbo); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
           gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
-          // A driver that refuses the blit says so once (INVALID_OPERATION); the quad from then on.
+          // A driver that refuses the blit says so once (INVALID_OPERATION).
           if (!tried) { tried = true; if (gl.getError() === gl.INVALID_OPERATION) refused = true; }
-          if (!refused || how === 'blit') { gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null); return refused ? 'refused' : 'blit'; }
+          gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null); return refused ? 'refused' : 'blit';
         }
+        if (how === 'blit') return 'refused';
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         const linear = how === 'linear';
         gl.disable(gl.BLEND);
