@@ -51,6 +51,8 @@ page: index.html beside atlas/, as the other suites). --shots DIR keeps each cam
 runs the parts side by side), or a piece of one (marks-core, marks-deep, marks-variants; names-place, names-more;
 namestiming, the names pass's cost alone). --no-stop reports every failed check and goes on (for measuring).
 --fixed-settle: every settle a fixed wait, as before the quiet settles (for comparing).
+--smoke (run_gl_parts.py --smoke; NOT A GATE, the full run is): a part ends after its first camera's checks (SMOKE_UNTIL);
+recorded SVG references are played where they answer, never recorded.
 --svg-refs auto|record|use|off (default auto): recorded SVG references (svg_tape.py). Each part's conversation with its
 SVG pages is kept on disk (ATLAS_SVG_REFS, else tmp/svg-refs) under a key of the SVG page without its GL scripts, the
 browser, its flags and the drawing mode; a later run plays it back instead of opening the SVG pages, call by call, and
@@ -147,6 +149,18 @@ SVG_REFS = args[args.index('--svg-refs') + 1] if '--svg-refs' in args else 'auto
 if SVG_REFS not in ('auto', 'record', 'use', 'off'):
     sys.exit('--svg-refs takes auto, record, use or off')
 SVG_REFS_CHECK = int(args[args.index('--svg-refs-check') + 1]) if '--svg-refs-check' in args else 0
+# --smoke (run_gl_parts.py --smoke; test speed batch 3; not a gate): a part ends after the check whose name starts with
+# its marker here (its first camera's picture or picks); recorded SVG references are played, never recorded.
+SMOKE = '--smoke' in args
+SMOKE_UNTIL = {'screenshots': 'Screenshot Overview within', 'clouds': 'Screenshot Landed overview with the sun within',
+               'marks-core': 'Screenshot Marks overview within', 'highlight': 'Screenshot Highlight roadmap at the overview within',
+               'namepix': 'Namepix overview ratio 1', 'names-place': 'Names overview ratio 1', 'picking': 'Picking overview: screenOf',
+               'stops': 'Stops at the overview', 'links': 'Links overview heads', 'picking-links': 'Picking links overview',
+               'card': 'Card roadmap link', 'live': 'Screenshot Live ratio 1, overview, twinkle a', 'picking-live': 'Picking live roadmap framed: tooltipOf'}
+
+
+class SmokeDone(Exception):
+    """--smoke: the part's marker check is done."""
 gpu = '--gpu' in args
 chrome = args[args.index('--chrome') + 1] if '--chrome' in args else __import__('os').environ.get('GL_CHROME')
 url = (positional[0] if positional else (REPO / 'index.html').as_uri()).split('#')[0]
@@ -238,6 +252,8 @@ def record(name, ok, detail=None):
     elif not ok:
         print(json.dumps({'failedCheck': name, 'detail': detail, 'checks': checks, 'pageErrors': errors}, indent=2, default=str))
         raise AssertionError(name)
+    if SMOKE and name.startswith(SMOKE_UNTIL.get(PROFILE['part'], '\0')):
+        raise SmokeDone(name)
 
 
 # A settle that ends when the page is at rest rather than after a fixed time (rank 5 of the test-speed review): no
@@ -4578,7 +4594,48 @@ def close_contexts(browser):
             pass
 
 
+def smoke_part(part, run, browser):
+    """--smoke: the part up to its marker (SMOKE_UNTIL), its recorded SVG references played if there are any (a miss,
+    or none: its SVG pages live, nothing recorded)."""
+    t0, how = _time.time(), 'live'
+    ended = None
+    if SVG_REFS != 'off' and PAGE_FILE is not None:
+        tape, why = svg_tape.Tape.load(refs_path(part, browser), on_error=errors.append, resolve=lambda rel: PAGE_FILE.parent / rel)
+        if tape is not None:
+            st, out, real = part_state(), _io.StringIO(), sys.stdout
+            sys.stdout, TAPE[0] = out, tape
+            try:
+                run(browser)
+            except SmokeDone as e:
+                ended = str(e)
+            except svg_tape.TapeMiss:
+                pass
+            finally:
+                TAPE[0], sys.stdout = None, real
+                tape.close()
+                if tape.missed is None:
+                    real.write(out.getvalue()); real.flush()
+            close_contexts(browser)
+            if tape.missed is None:
+                how = 'played back'
+            else:
+                restore_state(st)
+                why = 'the record did not answer (%s)' % tape.missed[:200]
+        if how == 'live':
+            print('svg-refs %s: %s; SVG pages live (smoke records nothing)' % (part, why), flush=True)
+    if how == 'live':
+        try:
+            run(browser)
+        except SmokeDone as e:
+            ended = str(e)
+        close_contexts(browser)
+    print('smoke %s: %s, %s (%.0f s)' % (part, 'ended at ' + repr(ended[:60]) if ended else 'NO MARKER MET: the whole part ran',
+                                          how, _time.time() - t0), flush=True)
+
+
 def run_part(part, run, browser):
+    if SMOKE:
+        return smoke_part(part, run, browser)
     if SVG_REFS == 'off' or part in TIMING_PARTS or PAGE_FILE is None:
         return run(browser)
     path = refs_path(part, browser)

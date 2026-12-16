@@ -7,7 +7,12 @@
    (setLanded, select, fitAll, restoreCamera, ...: they return the map) makes Playwright serialise the whole graph
    object (15-17 s in SwiftShader, ~50 MB of JSON; test speed batch 3). Such a call is written with a braced body
    ("() => { TauExplorer.graph.fitAll(false); }"). validate_equivalence_browser.py's do() already drops the answer.
+2. The change map (gl_parts_map.json, run_gl_parts.py --changed) lists every file of src/gl/ (a new file cannot be
+   left unmapped: it would select everything, silently slow), and names only parts the runner knows.
+3. Every --smoke part has its marker (validate_gl_browser.py SMOKE_UNTIL).
 """
+import ast
+import json
 import re
 import sys
 from pathlib import Path
@@ -29,8 +34,36 @@ def graph_answers():
     return out
 
 
+def change_map():
+    sys.path.insert(0, str(HERE))
+    import run_gl_parts
+    the_map = json.loads((HERE / 'gl_parts_map.json').read_text())
+    out = []
+    listed = set(the_map['everything']) | set(the_map['files'])
+    for f in sorted((HERE.parent / 'src' / 'gl').glob('*.js')):
+        rel = 'src/gl/' + f.name
+        if rel not in listed:
+            out.append('gl_parts_map.json: %s is not in the map (add it to files or everything)' % rel)
+    for rel in sorted(listed):
+        if not (HERE.parent / rel).exists():
+            out.append('gl_parts_map.json: %s is listed but does not exist' % rel)
+    known = set(run_gl_parts.PARTS + run_gl_parts.PARTS_G3 + run_gl_parts.TIMING_PARTS) | set(run_gl_parts.PIECES) | {'equivalence-g3'} \
+        | {'equivalence-g3:' + q for q in run_gl_parts.EQUIVALENCE_G3} | set(the_map.get('groups', {}))
+    for where, names in list(the_map.get('groups', {}).items()) + list(the_map['files'].items()):
+        for n in ([] if names == 'by_function' else names):
+            if n not in known:
+                out.append('gl_parts_map.json: %s names an unknown part %s' % (where, n))
+    gl_suite = (HERE / 'validate_gl_browser.py').read_text()
+    until = re.search(r"^SMOKE_UNTIL = (\{.*?\})$", gl_suite, re.M | re.S)
+    markers = ast.literal_eval(until.group(1)) if until else {}
+    for p in run_gl_parts.SMOKE_PARTS:
+        if not p.startswith('equivalence-') and p not in markers:
+            out.append('run_gl_parts.py SMOKE_PARTS: %s has no SMOKE_UNTIL marker' % p)
+    return out
+
+
 def main():
-    problems = graph_answers()
+    problems = graph_answers() + change_map()
     for p in problems:
         print(p)
     print('check_gl_tests: %s' % ('%d problem(s)' % len(problems) if problems else 'ok'))

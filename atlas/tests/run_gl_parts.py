@@ -1,8 +1,20 @@
 #!/usr/bin/env python3
 """The GL suite (validate_gl_browser.py) with its parts side by side, for a machine to oneself.
 
-  run_gl_parts.py [--jobs N] [--logs DIR] [--parts a,b,...] [--with-timing] [--times FILE] [--shards N] [--pin]
-                  [--stop] [--software | --gpu] [--svg-refs MODE] [--svg-refs-check N] [SUITE ARGS...]
+  run_gl_parts.py [--jobs N] [--logs DIR] [--parts a,b,... | --changed [BASE] | --smoke] [--list] [--with-timing]
+                  [--times FILE] [--shards N] [--pin] [--stop] [--software | --gpu] [--svg-refs MODE]
+                  [--svg-refs-check N] [SUITE ARGS...]
+
+Everyday runs (test speed batch 3). NEITHER IS A GATE: the full run (every part, G3's and equivalence-g3 included)
+stays the gate before a commit goes out.
+  --changed [BASE]  the parts the files changed against BASE touch (select_gl_parts.py, the map gl_parts_map.json;
+                    default BASE: the merge-base with the tracked branch, else HEAD~1; A..B for two commits): prints
+                    what was selected and why. A file not in the map, or a shared file, selects everything (every
+                    G1-G2c part, G3's parts and every equivalence-g3 sequence). Needs git (run it where the worktree
+                    is; --list prints the selection as --parts and exits, for a run elsewhere).
+  --smoke           a fixed short set touching every layer once (SMOKE_PARTS: each GL suite part stops after its
+                    first camera, validate_gl_browser.py --smoke; one equivalence sequence). Plays recorded SVG
+                    references and never records them (a part with none runs its SVG pages live).
 
 Runs `validate_gl_browser.py --only PART SUITE ARGS` for each part, at most N at once (default 4), longest first by
 the measured times in FILE (--times, default gl_part_times.json beside this file; parts not in it first, then the
@@ -80,6 +92,11 @@ EQUIVALENCE_G3 = {'overview': 17, 'names': 22, 'stars': 11, 'focus': 14, 'select
                   'same-frame': 7, 'hover-travel': 32, 'touch-hits': 49, 'pinch': 4, 'click-across': 36, 'focus-press': 12, 'keys': 13, 'tooltips': 11,
                   'tooltips-phone': 2, 'references': 9, 'paper-links': 16, 'link-card': 23, 'link-keys': 17, 'live': 13}
 STAGGER = 2.5  # seconds between the first starts
+# --smoke: one camera's picture per layer (base map, clouds, marks, rings, names, links, open pull requests, the card),
+# one pick per tier (marks and names, links, live stars), the keyboard stops, one equivalence sequence. Each GL suite part
+# runs with --smoke (validate_gl_browser.py SMOKE_UNTIL: it ends after its first camera's checks).
+SMOKE_PARTS = ['screenshots', 'clouds', 'marks-core', 'highlight', 'namepix', 'names-place', 'picking', 'stops', 'links',
+               'picking-links', 'card', 'live', 'picking-live', 'equivalence-g3:overview']
 
 
 def expand(parts, pieces=True):
@@ -158,6 +175,32 @@ def pin(pid, cores):
             pass
 
 
+def is_rev(text):
+    """Whether text names a commit (or A..B) in this repository."""
+    revs = [r for r in text.split('..') if r] if '..' in text else [text]
+    return bool(revs) and all(subprocess.run(['git', 'rev-parse', '--verify', '--quiet', r + '^{commit}'], cwd=HERE,
+                                             capture_output=True).returncode == 0 for r in revs)
+
+
+def changed_parts(base, jobs, with_timing):
+    """--changed: the parts selected (select_gl_parts.py), as names for this runner."""
+    import select_gl_parts
+    got, _ = select_gl_parts.select(base, all_seqs=list(EQUIVALENCE_G3), out=lambda t: print(t, flush=True))
+    if got == select_gl_parts.EVERYTHING:
+        got = PARTS + PARTS_G3 + ['equivalence-g3']
+        print('selected: everything (G1-G2c, G3, equivalence-g3)', flush=True)
+    timing = [p for p in got if p in TIMING_PARTS]
+    if timing and not with_timing:
+        print('timing parts selected but not run (add --with-timing on a quiet machine): ' + ', '.join(timing), flush=True)
+        got = [p for p in got if p not in TIMING_PARTS]
+    # marks and names: their pieces at jobs >= 6, else the whole parts.
+    out = []
+    for p in got:
+        whole = next((w for w, pieces in PIECES.items() if p == w or p in pieces), None)
+        out += ([p] if p != whole else PIECES[whole]) if whole and jobs >= 6 else [whole or p]
+    return list(dict.fromkeys(out))
+
+
 def main():
     args = sys.argv[1:]
     take = lambda flag, default: (args.pop(args.index(flag) + 1), args.remove(flag))[0] if flag in args else default
@@ -177,7 +220,25 @@ def main():
     print('mode %s (%s)' % (mode, 'asked' if software or '--gpu' in sys.argv else 'a GPU found: --software for SwiftShader' if mode == 'gpu' else 'no GPU found'), flush=True)
     # The pieces of marks and names pay their own browser starts and page loads: used when there are slots for them.
     default = PARTS if jobs >= 6 else [p for p in PARTS if not p.startswith(('marks-', 'names-'))] + ['marks', 'names']
+    listing, smoke = flag('--list'), flag('--smoke')
+    if '--changed' in args:
+        i = args.index('--changed'); args.pop(i)
+        base = args.pop(i) if i < len(args) and not args[i].startswith('--') and is_rev(args[i]) else None
+        chosen = changed_parts(base, jobs, with_timing)
+        if not chosen:
+            print('nothing to run: no browser part reads the files changed', flush=True)
+            sys.exit(0)
+        args += ['--parts', ','.join(chosen)]
+        with_timing = False  # the timing parts selected are in the list (alone at the end), not all of them
+    elif smoke:
+        print('smoke: %s (not a gate: the full run is)' % ', '.join(SMOKE_PARTS), flush=True)
+        args += ['--parts', ','.join(SMOKE_PARTS)]
     parts = expand(take('--parts', ','.join(default)).split(','), jobs >= 6)
+    if listing:
+        print('--parts ' + ','.join(parts), flush=True)
+        sys.exit(0)
+    if smoke:
+        args.append('--smoke')
     timing = [p for p in parts if p in TIMING_PARTS] + ([p for p in TIMING_PARTS if p not in parts] if with_timing else [])
     parts = [p for p in parts if p not in TIMING_PARTS]
     try:
