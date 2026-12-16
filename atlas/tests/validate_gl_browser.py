@@ -265,7 +265,7 @@ def open_page(browser, renderer, record_errors=True, init=None, **context):
     page.evaluate('() => TauExplorer.lazy.all()')
     # GL draws names from step G2b on: the parts before it compare other layers, with the SVG's names hidden (HIDE_SVG):
     # there GL draws none either (graph-gl.js, testNames). The names' own parts set it as they need.
-    if renderer == 'gl' and PROFILE['part'] not in ('names', 'namestiming', 'namepix', 'picking', 'picking-links'):
+    if renderer == 'gl' and PROFILE['part'] not in ('names', 'names-place', 'names-more', 'namestiming', 'namepix', 'picking', 'picking-links'):
         page.evaluate("() => { const g = TauExplorer.graph; if (g && g.render) { g.testNames = false; g.scheduleRender(); } }")
     # The parts of steps G1-G2c compare GL with SVG pages that draw no links (NO_LINKS, or the link layer hidden): GL
     # draws and picks none there either (testLinks.none), as before G3. G3's own parts (PARTS_G3) have them.
@@ -1821,7 +1821,23 @@ def same_names(name, svg, gl, control=False, empty=False):
     return ok
 
 
-def names(browser):
+# The part names in two about equal pieces (run_gl_parts.py runs them side by side; --only names runs both, in order).
+NAME_GROUPS = {'names-place': 'place', 'names-more': 'more'}
+
+
+def names(browser, group=None):
+    """group: 'place' (styles, placement and widths at every ratio, the small charts), 'more' (fallbacks, drag, the
+    page's controls, the atlas); None: both."""
+    if group in (None, 'place'):
+        names_place(browser)
+    if group in (None, 'more'):
+        names_fallbacks(browser)
+        names_drag(browser)
+        names_controls(browser)
+        names_atlas(browser)
+
+
+def names_place(browser):
     ctx_svg, svg = names_page(browser, 'svg', {'width': 1440, 'height': 900})
     ctx_gl, gl = names_page(browser, 'gl', {'width': 1440, 'height': 900})
     record('Names: the GL page draws with GL', drawing(gl) == 'gl', gl.evaluate("() => TauExplorer.renderer"))
@@ -1871,10 +1887,6 @@ def names(browser):
         camera = svg.evaluate("() => { const g = TauExplorer.graph, o = g.overviewTransform(); return { x: o.x, y: o.y, k: o.k, width: g.width, height: g.height }; }")
         same_names('overview %dx%d' % size, names_at(svg, camera), names_at(gl, camera))
         ctx_svg.close(); ctx_gl.close()
-    names_fallbacks(browser)
-    names_drag(browser)
-    names_controls(browser)
-    names_atlas(browser)
 
 
 def names_fallbacks(browser):
@@ -4342,9 +4354,10 @@ with sync_playwright() as p:
     numbers['context'] = info
     record('A WebGL2 context is available', bool(info), info)
     for part, run in (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks),
-                      *((name, lambda b, g=group: marks(b, g)) for name, group in MARK_GROUPS.items()), ('names', names), ('namestiming', names_timing), ('namepix', namepix), ('picking', picking), ('highlight', highlight), ('stops', stops), ('hovercost', hovercost), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors),
+                      *((name, lambda b, g=group: marks(b, g)) for name, group in MARK_GROUPS.items()), ('names', names),
+                      *((name, lambda b, g=group: names(b, g)) for name, group in NAME_GROUPS.items()), ('namestiming', names_timing), ('namepix', namepix), ('picking', picking), ('highlight', highlight), ('stops', stops), ('hovercost', hovercost), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors),
                       ('linkmeasure', link_measure), ('links', links_part), ('picking-links', picking_links), ('card', card_part), ('stops-links', stops_links), ('liveclock', live_clock), ('fboidentity', fbo_identity), ('live', live_part), ('livetiming', live_timing), ('picking-live', picking_live)):
-        if only == part or (only is None and part not in MARK_GROUPS):  # a full run: marks whole, not its pieces too
+        if only == part or (only is None and part not in MARK_GROUPS and part not in NAME_GROUPS):  # a full run: marks and names whole, not their pieces too
             profile_mark(part)
             run(browser)
     profile_mark('end')

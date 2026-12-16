@@ -44,14 +44,15 @@ from pathlib import Path
 
 # The default parts (G1-G2c), longest first when no measured times are known (software, 2026-12-10, 16 processes on 72
 # cores: marks 1428 s, screenshots 1089, clouds 1006, pixels 539, camera 285, export 284, fallback 134, session 104,
-# shapes 12). marks runs as its three pieces; names timing and hover cost are timing parts (TIMING_PARTS).
-PARTS = ['marks-variants', 'marks-core', 'marks-deep', 'screenshots', 'clouds', 'namepix', 'names', 'pixels', 'picking', 'highlight', 'stops', 'camera', 'export',
+# shapes 12; names 2446 at 6 processes, 2026-12-15). marks runs as its three pieces, names as two; names timing and hover
+# cost are timing parts (TIMING_PARTS).
+PARTS = ['names-place', 'names-more', 'marks-variants', 'marks-core', 'marks-deep', 'screenshots', 'clouds', 'namepix', 'pixels', 'picking', 'highlight', 'stops', 'camera', 'export',
          'fallback', 'session', 'shapes']
 # Step G3's parts (DESIGN-V2-G3.md 10.2): --parts g3.
 PARTS_G3 = ['linkmeasure', 'links', 'picking-links', 'card', 'stops-links', 'liveclock', 'fboidentity', 'live', 'picking-live']
 # Timing checks: run alone, one at a time (--with-timing, --parts timing).
 TIMING_PARTS = ['hovercost', 'namestiming', 'livetiming']
-ALIASES = {'g3': PARTS_G3, 'timing': TIMING_PARTS, 'marks': ['marks-core', 'marks-deep', 'marks-variants']}
+ALIASES = {'g3': PARTS_G3, 'timing': TIMING_PARTS, 'marks': ['marks-core', 'marks-deep', 'marks-variants'], 'names': ['names-place', 'names-more']}
 HERE = Path(__file__).resolve().parent
 TIMES = HERE / 'gl_part_times.json'
 # The sequences of the checker's scope g2c (validate_equivalence_browser.py, G2C_LEAST).
