@@ -48,7 +48,9 @@
 Usage: validate_gl_browser.py [PAGE_URL] [--shots DIR] [--only PART] [--no-stop] [--gpu [--chrome PATH]]   (default
 page: index.html beside atlas/, as the other suites). --shots DIR keeps each camera's svg, gl and diff images there (PNG).
 --only runs one part: screenshots, clouds, pixels, marks, export, shapes, camera, fallback or session (run_gl_parts.py
-runs the parts side by side). --no-stop reports every failed check and goes on (for measuring). --gpu draws both pages
+runs the parts side by side), or a piece of one (marks-core, marks-deep, marks-variants; names-place, names-more;
+namestiming, the names pass's cost alone). --no-stop reports every failed check and goes on (for measuring).
+--fixed-settle: every settle a fixed wait, as before the quiet settles (for comparing). --gpu draws both pages
 on the machine's GPU (ANGLE over its GL driver) instead of SwiftShader, in the Chrome at --chrome PATH (or $GL_CHROME;
 else Playwright's own); the thresholds are those measured in software, so this is for looking, not for passing.
 Needs a WebGL2 context: headless Chromium gives one through SwiftShader (--enable-unsafe-swiftshader)."""
