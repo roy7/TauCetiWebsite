@@ -2,7 +2,7 @@
 """The GL suite (validate_gl_browser.py) with its parts side by side, for a machine to oneself.
 
   run_gl_parts.py [--jobs N] [--logs DIR] [--parts a,b,...] [--with-timing] [--times FILE] [--shards N] [--pin]
-                  [--stop] [--svg-refs MODE] [--svg-refs-check N] [SUITE ARGS...]
+                  [--stop] [--software | --gpu] [--svg-refs MODE] [--svg-refs-check N] [SUITE ARGS...]
 
 Runs `validate_gl_browser.py --only PART SUITE ARGS` for each part, at most N at once (default 4), longest first by
 the measured times in FILE (--times, default gl_part_times.json beside this file; parts not in it first, then the
@@ -13,6 +13,11 @@ built page they read and the failure folder (one folder per failure). SUITE ARGS
 first failure). Prints each part's checks, failures and wall time, the whole wall time and the slowest parts' timing
 (numbers['timing']); exits 1 if any part failed or did not finish. With --times FILE the measured walls are written
 back to FILE (the mode's own entry: software or gpu).
+
+GPU or software: on the machine's GPU by default when it has one (an NVIDIA device, or a DRM render node
+/dev/dri/renderD*), in the Chrome at --chrome or $GL_CHROME (else Playwright's own); --software draws in SwiftShader
+(the thresholds were measured there: the milestone gate), --gpu asks for the GPU. Each mode has its own recorded SVG
+references and its own measured times.
 
 Recorded SVG references (svg_tape.py): --svg-refs MODE (auto, record, use, off; default auto) goes to every part and
 equivalence shard; --svg-refs-check N picks N of the parts at random (GL suite parts that do not always run live) and
@@ -41,6 +46,7 @@ sequences unrun: those run again, each in a process of its own. Each sequence is
 re-placed (Run.measured) fails, as it did when each sequence ran in a process of its own. equivalence-g3:SEQ runs one
 sequence; equivalence-gl / equivalence-gl:SEQ the same for scope g2c.
 """
+import glob
 import json
 import math
 import os
@@ -97,6 +103,11 @@ def site_of(args):
     return Path(page.replace('file://', '')).resolve().parents[1] if page else HERE.parents[1]
 
 
+def gpu_present():
+    """A GPU Chrome can draw on: an NVIDIA device or a DRM render node."""
+    return os.path.exists('/dev/nvidia0') or bool(glob.glob('/dev/dri/renderD*'))
+
+
 def command(part, args, report=None):
     """part: a GL suite part, or equivalence-g3:A,B,C (one process for those sequences; scope g2c for equivalence-gl:)."""
     if not part.startswith('equivalence-gl:') and not part.startswith('equivalence-g3:'):
@@ -104,7 +115,8 @@ def command(part, args, report=None):
     return [sys.executable, str(HERE / 'validate_equivalence_browser.py'), '--renderers', 'svg,gl', '--site', str(site_of(args)), '--scope', 'g3' if part.startswith('equivalence-g3:') else 'g2c',
             '--only', part.split(':', 1)[1], *(['--report', str(report)] if report else []), *(['--gpu'] if '--gpu' in args else []),
             *(['--svg-refs', args[args.index('--svg-refs') + 1]] if '--svg-refs' in args else []),
-            *(['--chrome', args[args.index('--chrome') + 1]] if '--gpu' in args and '--chrome' in args else [])]
+            *(['--chrome', args[args.index('--chrome') + 1] if '--chrome' in args else os.environ['GL_CHROME']]
+              if '--gpu' in args and ('--chrome' in args or os.environ.get('GL_CHROME')) else [])]
 
 
 def shard(seqs, weight, n):
@@ -157,8 +169,12 @@ def main():
     with_timing, pin_parts, stop = flag('--with-timing'), flag('--pin'), flag('--stop')
     if not stop and '--no-stop' not in args:
         args.append('--no-stop')
+    software = flag('--software')
     refs_check = int(take('--svg-refs-check', 0))
+    if '--gpu' not in args and not software and gpu_present():
+        args.append('--gpu')
     mode = 'gpu' if '--gpu' in args else 'software'
+    print('mode %s (%s)' % (mode, 'asked' if software or '--gpu' in sys.argv else 'a GPU found: --software for SwiftShader' if mode == 'gpu' else 'no GPU found'), flush=True)
     # The pieces of marks and names pay their own browser starts and page loads: used when there are slots for them.
     default = PARTS if jobs >= 6 else [p for p in PARTS if not p.startswith(('marks-', 'names-'))] + ['marks', 'names']
     parts = expand(take('--parts', ','.join(default)).split(','), jobs >= 6)
