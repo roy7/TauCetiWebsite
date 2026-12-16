@@ -4103,11 +4103,21 @@ def fbo_identity(browser):
 # 'Small live': the overview (grow 1: halo 5.5 CSS px, core 1.15) at ratio 1 mean 4.8-5.8, light .17-.32 (GL less
 # light than the SVG's canvas sprites, quarter-octave sprites drawn down: antialiasing of shapes of a few px, declared in
 # design 13 as such, but over 10% of light: reported for a look); at ratio 2 and the phone mean 1.2-3.6 -> 10.4 and .58.
-# G3 run 3: the live core filled as the canvas fills its arc (program-live.js): the overview's numbers fell to mean
+# G3 run 3: the live core filled as the canvas fills its arc (a442d40, undone 2026-12-16: below): the overview's numbers fell to mean
 # 1.0-1.5 (reduced motion 1.8 software), light .003-.013 (reduced motion software .023); GPU mean <= 1.54, light <= .004.
 # 'Small live' tightened to about 1.8 times those: mean 3.3, light .04 (were 10.4 and .58). The ordinary 'Live' limits
 # (mean 1.4, light .01) are not met by the software overview (mean 1.43-1.81) and stay for the other cameras.
-LIMITS.update({'Live': {'light': .01, 'mean': 1.4}, 'Small live': {'light': .04, 'mean': 3.3}})
+# 2026-12-16: the core's exact-area fill restored (Roy: better antialiasing is welcome; the canvas imitation of a442d40
+# undone). Before that change diag15 measured, per star at the overview, GL's total light R -.4..-1%, G -1.5..-2.5%,
+# B -6..-9% of the SVG's (about 3-4% over the three channels; peak and centre equal); the 'light' metric adds the
+# channels, so expected about .03-.04 plus the overview's run-to-run spread (.004-.013, reduced motion software .023):
+# up to about .065. 'Small live' light .04 -> .08 (an estimate from those numbers, to confirm in the browser run): a few
+# percent of a few-px star's light, under what the eye sees. A missing or misplaced star still fails on the mean (its
+# whole disc differs: tens of levels over a quarter of the compared pixels) and a missing one on the light (about 1/4
+# of it with four stars). The mean stays 3.3: the core's edge moves by about 1/(24 r) px (.04 px at r ~ 1 px), a few
+# levels on a ring of a few pixels a star, about +.1-.3 on 1.0-1.8 (an estimate, not measured). 'Live' (grow 2 and
+# more: cores of several px, where the two fills differ by under 1%) was set before a442d40 and is unchanged.
+LIMITS.update({'Live': {'light': .01, 'mean': 1.4}, 'Small live': {'light': .08, 'mean': 3.3}})
 LIVE_KIND = ('canvas.tau-live-canvas', ['live'])
 # One open star on every mapped roadmap with layers (the z-order control's test universe of stars).
 LIVE_MANY = """() => TauExplorer.getUniverse().constellations.filter(c => !c.unmapped && (c.starIds || []).length).map((c, i) => ({ key: (93000 + i) + '@' + c.id, roadmapId: c.id, number: 93000 + i, title: 'Check ' + i, url: 'https://example.invalid/m' + i, user: 'checker', state: 'open', fresh: false }))"""
