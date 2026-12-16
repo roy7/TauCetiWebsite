@@ -172,5 +172,9 @@
     return s.selectedId || null;
   }
 
-  window.TauGLHover = { linkOwner, linkOpen, create, move, out, frame, reset, press, release, cancel, click, boxClick, clickAction, pressFocus, cursorOf, key, owner, keepsHover, NODE, STOP };
+  // An object chosen on the map (graph-gl.js, choose): 'pick' (select it where the camera is: sticky focus, the page
+  // offering onPick, and not the object already selected) or 'select' (open it: graph.js's onSelect).
+  function chooseAction(sticky, id, selectedId, canPick) { return sticky && canPick && id !== selectedId ? 'pick' : 'select'; }
+
+  window.TauGLHover = { chooseAction, linkOwner, linkOpen, create, move, out, frame, reset, press, release, cancel, click, boxClick, clickAction, pressFocus, cursorOf, key, owner, keepsHover, NODE, STOP };
 })();

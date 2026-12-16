@@ -96,3 +96,34 @@ test('hover: over the object held open a link is picked out; off (or another obj
   assert.deepEqual([run('r0').hoveredId, run('r0').hoveredLinkId], ['r0', 'roadmap:0']);
   assert.deepEqual([run('r9').hoveredId, run('r9').hoveredLinkId], ['r0', null]);
 });
+
+test('two-step choice: sticky, a first click (or Enter) only selects; on the selected object it opens; off, always opens', () => {
+  const C = H.chooseAction;
+  assert.equal(C(true, 'r1', null, true), 'pick', 'nothing selected: select where the camera is');
+  assert.equal(C(true, 'r2', 'r1', true), 'pick', 'another object selected: select the new one, no travel');
+  assert.equal(C(true, 'r1', 'r1', true), 'select', 'the selected object: open it (travel)');
+  assert.equal(C(true, 'r1', null, false), 'select', 'a page without onPick: as before');
+  assert.equal(C(false, 'r1', null, true), 'select', 'off: as graph.js');
+  assert.equal(C(false, 'r2', 'r1', true), 'select');
+});
+
+test('ride: the far end chosen (both in view: not the owner; else the farther); the camera dips only partly and ends at the same scale', () => {
+  const A = {id: 'a', x: 0, y: 0}, B = {id: 'b', x: 1000, y: 0}, view = {x0: -100, y0: -100, x1: 100, y1: 100};
+  assert.equal(LK.rideEnd([A, B], view, [0, 0], 'a').id, 'b', 'one end out of view: the farther');
+  assert.equal(LK.rideEnd([A, B], view, [900, 0], 'b').id, 'a');
+  const wide = {x0: -10, y0: -10, x1: 1010, y1: 10};
+  assert.equal(LK.rideEnd([A, B], wide, [990, 0], 'a').id, 'b', 'both in view: not the owner, even when nearer');
+  assert.equal(LK.rideEnd([A, B], wide, [990, 0], 'b').id, 'a');
+  assert.equal(LK.rideEnd([A, B], wide, [990, 0], 'z').id, 'a', 'neither is the owner: the farther');
+  // A long ride: 10 boxes at k 2 on a 500 px box -> the dip stops at k / 4; 1.8 s at most.
+  const long = LK.ridePath([0, 0], [2500, 0], 2, 500);
+  assert.equal(long.kMid, .5); assert.equal(long.duration, 1800);
+  // A short ride (under 1.2 boxes): no dip at all, .6-1 s.
+  const short = LK.ridePath([0, 0], [100, 0], 2, 500);
+  assert.equal(short.kMid, 2); assert.ok(short.duration >= 600 && short.duration <= 1000, String(short.duration));
+  // The interpolator: starts and ends where asked (the same width: the same scale), dips at the middle by k / kMid.
+  const w = 500 / 2, i = long.interpolate([0, 0, w], [2500, 0, w]);
+  assert.deepEqual(Array.from(i(0)), [0, 0, w]);
+  const end = i(1); assert.ok(Math.abs(end[0] - 2500) < 1e-9 && Math.abs(end[2] - w) < 1e-9);
+  const mid = i(.5); assert.ok(Math.abs(mid[2] - w * 4) < 1e-9 && Math.abs(mid[0] - 1250) < 1e-9, JSON.stringify(Array.from(mid)));
+});

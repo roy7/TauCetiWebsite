@@ -648,13 +648,59 @@
       const cursor = TauGLHover.cursorOf(this.hover.under);
       if (cursor !== this.cursorShown) { this.canvas.style.cursor = cursor; this.cursorShown = cursor; }
     }
+    // An object chosen on the map (a click, a tap, Enter on its stop; not the card's ends, which open theirs at once):
+    // with sticky focus one not yet selected is only selected where the camera is (the page's onPick), the selected one
+    // opened (onSelect: the page travels to it); without, onSelect as graph.js (hover.js, chooseAction).
+    choose(node) {
+      if (!node) return;
+      const how = TauGLHover.chooseAction(this.stickyFocus, node.id, this.selectedId, !!this.options.onPick);
+      if (how === 'pick') this.options.onPick(node); else if (this.options.onSelect) this.options.onSelect(node);
+    }
+    // Sticky focus: a ride along a link (the owner's hop from roadmap to roadmap): the camera eases out a little, moves to
+    // the link's far end (links.js, rideEnd) and eases back in to the scale it had (ridePath, as d3-zoom's interpolator
+    // for this one travel), centred on it; there the far end is selected where the camera is (the page's onPick) and the
+    // link stays selected (it is in the far end's list). A wheel, drag or click (d3-zoom interrupts its own transition)
+    // or any key stops it where it is, the selection unchanged; reduced motion: at once. Returns false with no such link.
+    rideLink(id) {
+      const st = this.linkState, u = this.universe, link = st && st.links.find(l => l.id === id);
+      const A = link && u.byId.get(link.source), B = link && u.byId.get(link.target);
+      if (!A || !B || !Number.isFinite(A.x) || !Number.isFinite(B.x)) return false;
+      const t = this.transform, k = t.k, w = this.width, h = this.height, centre = [(w / 2 - t.x) / k, (h / 2 - t.y) / k];
+      const view = { x0: -t.x / k, y0: -t.y / k, x1: (w - t.x) / k, y1: (h - t.y) / k };
+      const end = TauGLLinks.rideEnd([{ id: A.id, x: A.x, y: A.y }, { id: B.id, x: B.x, y: B.y }], view, centre, this.linkOwnerId());
+      const target = d3.zoomIdentity.translate(w / 2 - end.x * k, h / 2 - end.y * k).scale(k);
+      const arrive = () => {
+        const node = u.byId.get(end.id);
+        if (node && this.options.onPick) this.options.onPick(node); else this.select(end.id);
+        this.selectedLinkId = id; this.linkPin = null; this.scheduleRender();
+      };
+      this.zoomHost.interrupt();
+      this.pointerAtTravel = this.pointer ? this.pointer.slice() : null;
+      if (!this.isCoarse) this.hoveredId = null;
+      if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) { this.zoomHost.call(this.zoom.transform, target); arrive(); this.scheduleFocus(); return true; }
+      const path = TauGLLinks.ridePath(centre, [end.x, end.y], k, Math.min(w, h)), kept = this.zoom.interpolate();
+      const onKey = () => this.zoomHost.interrupt(), done = () => { document.removeEventListener('keydown', onKey, true); this.zoom.interpolate(kept); this.busy = false; this.riding = null; };
+      document.addEventListener('keydown', onKey, true);
+      this.busy = true; this.riding = { id, to: end.id, k, duration: path.duration, kMid: path.kMid };
+      this.zoom.interpolate(path.interpolate);
+      // d3-zoom reads its interpolator when the transition starts (its tween's set-up); the next tween's set-up, right
+      // after, puts the usual one back.
+      this.zoomHost.transition().duration(path.duration).ease(d3.easeLinear).call(this.zoom.transform, target)
+        .tween('ride', () => { this.zoom.interpolate(kept); return null; })
+        .on('end.travel', () => { done(); arrive(); this.scheduleFocus(); }).on('interrupt.travel', done);
+      return true;
+    }
     // A click's action (hover.js, clickAction), as graph.js's handlers act.
     clicked(action) {
       if (!action || !this.universe) return;
-      if (action.select !== undefined) { const node = this.universe.byId.get(action.select); if (node && this.options.onSelect) this.options.onSelect(node); }
+      if (action.select !== undefined) this.choose(this.universe.byId.get(action.select));
       else if (action.zoomTo !== undefined) this.zoomTo(action.zoomTo);
       else if (action.toggleDisk) this.toggleDisk();
-      else if (action.toggleLink !== undefined) { this.selectedLinkId = this.selectedLinkId === action.toggleLink ? null : action.toggleLink; this.pinLinks(); this.scheduleRender(); }
+      else if (action.toggleLink !== undefined) {
+        // Sticky focus: a second click on the selected link rides it (rideLink) instead of letting it go.
+        if (this.stickyFocus && this.selectedLinkId === action.toggleLink && this.rideLink(action.toggleLink)) return;
+        this.selectedLinkId = this.selectedLinkId === action.toggleLink ? null : action.toggleLink; this.pinLinks(); this.scheduleRender();
+      }
       else if (action.open !== undefined) { if (action.open) window.open(action.open, '_blank', 'noopener'); }
       else if (action.clear) this.select(null, true);
     }
@@ -1650,13 +1696,17 @@
       if (event.key !== 'Enter' && event.key !== ' ') return;
       // A link's (graph.js 2281): selected, not toggled, the event not stopped.
       const el = this.stops.elements.get(id);
-      if (el && el.__stop.kind === 'link') { event.preventDefault(); this.selectedLinkId = id; this.pinLinks(); this.scheduleRender(); return; }
+      if (el && el.__stop.kind === 'link') {
+        event.preventDefault();
+        // Sticky focus: Enter on the selected link rides it, as a second click does.
+        if (this.stickyFocus && this.selectedLinkId === id && this.rideLink(id)) return;
+        this.selectedLinkId = id; this.pinLinks(); this.scheduleRender(); return;
+      }
       event.preventDefault(); event.stopPropagation();
       const u = this.universe;
       if (!u) return;
       if (u.core && id === u.core.id) { this.toggleDisk(); return; }
-      const node = u.byId.get(id);
-      if (node && this.options.onSelect) this.options.onSelect(node);
+      this.choose(u.byId.get(id));
     }
     // The objects Tab walks through, in its order, with their names (graph.js, tabStops): a due refresh flushed first.
     tabStops() {

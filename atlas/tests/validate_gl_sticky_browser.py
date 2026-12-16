@@ -118,7 +118,9 @@ def steps_of(plan):
     link = next((l for l in plan['links'] if l['rim']), None)
     if link:
         p = link['rim'][-1]
-        out += [('A', 'centre', cx, cy, 'park'), ('A', f"click-in {link['id']}", p[0], p[1], 'click'), ('A', f"unclick-in {link['id']}", p[0], p[1], 'click')]
+        # Then the layer's own dot clicked: it is opened again (as before), which lets the link go. (A second click on
+        # the link would ride it: R.)
+        out += [('A', 'centre', cx, cy, 'park'), ('A', f"click-in {link['id']}", p[0], p[1], 'click'), ('A', 'click the dot', cx, cy, 'click')]
     out.append(('B', 'centre', cx, cy, 'move'))
     for i, p in enumerate(plan['ring']): out.append(('B', f'ring{i}', p[0], p[1], 'move'))
     for i, p in enumerate(plan['parentPts']): out.append(('B', f'parent{i}', p[0], p[1], 'move'))
@@ -141,7 +143,7 @@ def steps_of(plan):
 
 # A link of the drawn list whose middle is in the box and picks that link: its client point (each page its own).
 LINK_HERE = """() => { const g = TauExplorer.graph, b = g.chartBox(), ids = (g.debugState().links || []).map(l => l.id);
-  const fr = Array.from({ length: 30 }, (_, i) => .02 + i * .016);
+  const fr = Array.from({ length: 200 }, (_, i) => .001 + i * .005);
   for (const id of ids) { const qs = g.linkPoints(id, fr); if (!qs) continue;
     for (const [x, y] of qs) { if (x < 30 || y < 30 || x > b.width - 30 || y > b.height - 30) continue; const p = g.pick(x, y); if (p && p.id === id) return [b.left + x, b.top + y]; } }
   return null; }"""
@@ -205,7 +207,7 @@ def check_on(plan, svg, on):
         if g == 'A' and (r['pick'] or '').endswith('/link') and r['hovLink'] != r['pick'].rsplit('/', 1)[0]:
             bad.append(f'A {lab}: the link under the pointer is not picked out (hovered link {r["hovLink"]})')
         if g == 'A' and lab.startswith('click-in') and not r['selLink']: bad.append(f'A {lab}: the click inside the circle selected no link')
-        if g == 'A' and lab.startswith('unclick-in') and r['selLink']: bad.append(f'A {lab}: a second click did not let the link go')
+        if g == 'A' and lab == 'click the dot' and (r['selLink'] or r['sel'] != plan['id']): bad.append(f'A {lab}: the layer\'s dot clicked: selected {r["sel"]}, link {r["selLink"]}')
         if g in ('A', 'B', 'C') and lab != 'Escape' and sorted(r['links']) != own: bad.append(f'{g} {lab}: the links drawn are not the selected layer\'s ({len(r["links"])})')
         if g == 'C' and lab.startswith('click '): sel_link = r['selLink']
         if g == 'C' and lab != 'Escape' and not lab.startswith('centre') and (r['selLink'] != sel_link or r['card'] != sel_link): bad.append(f'C {lab}: the selected link or its card was lost ({r["selLink"]}, {r["card"]})')
@@ -214,6 +216,126 @@ def check_on(plan, svg, on):
         if g == 'P' and lab == 'click-link' and not sel_link: bad.append('P click-link: no link selected')
         if g == 'P' and lab == 'empty' and (r['selLink'] != sel_link or r['card'] != sel_link or r['links'] != plist): bad.append(f'P empty: the pinned link or its list was lost ({r["selLink"]})')
         if g == 'P' and lab == 'Escape' and r['selLink']: bad.append('P Escape: the link is still selected')
+    return bad
+
+
+# The two-step click and the still camera on a deselection (sticky focus). From the roadmap round the layer opened by the
+# search: a click on empty space, the layer clicked once and again, empty space, the layer once and Escape, Enter on the
+# layer's stop twice, Escape, and a double click on the roadmap. After each: the selection, the view (the app's), the
+# camera, rounded.
+CAM = """() => { const g = TauExplorer.graph, s = TauExplorer.getState(); return { sel: g.selectedId, view: [s.view, s.id || null, s.layer || null], cam: [g.transform.x, g.transform.y, g.transform.k].map(v => +v.toFixed(2)), w: g.width }; }"""
+AT = """(id) => { const g = TauExplorer.graph, b = g.chartBox(), s = g.screenOf(id); return s ? [b.left + s.x, b.top + s.y] : null; }"""
+EMPTY = """() => { const g = TauExplorer.graph, b = g.chartBox(); for (let y = 40; y < b.height - 40; y += 17) for (let x = 40; x < b.width - 40; x += 17) if (!g.pick(x, y)) return [b.left + x, b.top + y]; return null; }"""
+FOCUS = """(id) => { const g = TauExplorer.graph; const el = g.stops && g.stops.elements ? g.stops.elements.get(id) : g.container.querySelector('[data-node-id="' + CSS.escape(id) + '"]'); if (!el) return false; el.focus(); return document.activeElement === el; }"""
+
+
+def two_step(page, layer, parent_pt, parent_label):
+    rec = []
+    def note(label):
+        page.evaluate(IDLE); page.evaluate(SETTLE); rec.append({'label': label, **page.evaluate(CAM)})
+    def click(pt, label, double=False):
+        if not pt: rec.append({'label': label, 'missing': True}); return
+        page.mouse.move(pt[0], pt[1], steps=3); page.evaluate(SETTLE)
+        (page.mouse.dblclick if double else page.mouse.click)(pt[0], pt[1]); note(label)
+    page.keyboard.press('Escape'); open_by_search(page, parent_label); note('search: roadmap')
+    click(page.evaluate(EMPTY), 'empty (deselect)')
+    if page.evaluate(FOCUS, layer):
+        page.keyboard.press('Enter'); note('Enter 1')
+        page.keyboard.press('Enter'); note('Enter 2')
+    else: rec.append({'label': 'Enter', 'missing': True})
+    page.keyboard.press('Escape'); note('Escape')
+    # The roadmap round the layer (where it was in the plan: at the layer's view).
+    click(parent_pt, 'parent, 1st click')
+    click(parent_pt, 'parent, 2nd click')
+    click(page.evaluate(AT, layer), 'layer, 1st click')
+    click(page.evaluate(AT, layer), 'layer, 2nd click')
+    click(page.evaluate(EMPTY), 'empty (deselect) 2')
+    click(page.evaluate(AT, layer), 'layer, 1st click 2')
+    page.keyboard.press('Escape'); note('Escape 2')
+    # Last (left out of the comparison with SVG: see check_two): a double click on the roadmap round the layer.
+    click(parent_pt, 'parent double click', double=True)
+    return rec
+
+
+# A ride along a link (sticky focus, GL only): from the layer's view, one of its links clicked once (selected, the
+# camera still), then again: the camera rides to the far end, which is selected, at the starting scale, the link still
+# selected. Back again, stopped by a key mid-way: the camera stays where it was, the selection unchanged. Reduced
+# motion: at once.
+LINK_AT = """(id) => { const g = TauExplorer.graph, b = g.chartBox(), fr = Array.from({ length: 200 }, (_, i) => .001 + i * .005), qs = g.linkPoints(id, fr) || [];
+  for (const [x, y] of qs) { if (x < 30 || y < 30 || x > b.width - 30 || y > b.height - 30) continue; const p = g.pick(x, y); if (p && p.id === id) return [b.left + x, b.top + y]; }
+  return null; }"""
+RIDE_STATE = """() => { const g = TauExplorer.graph, t = g.transform, b = g.chartBox(); const at = id => { const s = g.screenOf(id); return s ? [+s.x.toFixed(1), +s.y.toFixed(1)] : null; };
+  return { sel: g.selectedId, selLink: g.selectedLinkId, busy: !!g.busy, riding: g.riding || null, k: t.k, cam: [t.x, t.y, t.k], centre: [g.width / 2, g.height / 2], ends: (g.linkState && g.linkState.links || []).filter(l => l.id === g.selectedLinkId).map(l => [l.source, at(l.source), l.target, at(l.target)]) }; }"""
+
+
+def ride(page, layer, link_id):
+    out = {}
+    page.keyboard.press('Escape'); page.evaluate(IDLE)
+    select_by_click(page, layer)
+    page.emulate_media(reduced_motion='no-preference')
+    pt = page.evaluate(LINK_AT, link_id)
+    if not pt: return {'missing': 'no point on ' + link_id}
+    page.mouse.move(pt[0], pt[1], steps=3); page.evaluate(SETTLE); page.mouse.click(pt[0], pt[1]); page.evaluate(SETTLE)
+    out['first'] = page.evaluate(RIDE_STATE)
+    page.mouse.click(pt[0], pt[1]); page.wait_for_timeout(50)
+    out['started'] = page.evaluate(RIDE_STATE)
+    page.wait_for_function('!TauExplorer.graph.busy', timeout=10000); page.evaluate(SETTLE)
+    out['arrived'] = page.evaluate(RIDE_STATE)
+    # Back: the same link, now in the far end's list, clicked twice more? It is selected already: one click rides.
+    pt2 = page.evaluate(LINK_AT, link_id)
+    if pt2:
+        page.mouse.move(pt2[0], pt2[1], steps=3); page.evaluate(SETTLE)
+        before = page.evaluate(RIDE_STATE); page.mouse.click(pt2[0], pt2[1])
+        page.wait_for_timeout(int(((before.get('riding') or {}).get('duration') or 900) * 0) + 250)
+        page.keyboard.press('Shift'); page.evaluate(SETTLE)
+        out['beforeBack'] = before; out['interrupted'] = page.evaluate(RIDE_STATE)
+    # Reduced motion: at once.
+    page.emulate_media(reduced_motion='reduce')
+    pt3 = page.evaluate(LINK_AT, link_id)
+    if pt3:
+        page.mouse.move(pt3[0], pt3[1], steps=3); page.evaluate(SETTLE)
+        out['beforeJump'] = page.evaluate(RIDE_STATE); page.mouse.click(pt3[0], pt3[1]); page.evaluate(SETTLE)
+        out['jumped'] = page.evaluate(RIDE_STATE)
+    return out
+
+
+def check_ride(r, layer):
+    bad = []
+    if r.get('missing'): return ['R: ' + r['missing']]
+    f, s, a = r['first'], r['started'], r['arrived']
+    if f['sel'] != layer or not f['selLink']: bad.append(f'R first click: {f["sel"]}, link {f["selLink"]}')
+    if not s['busy'] or not s['riding']: bad.append(f'R second click: no ride under way {s}')
+    to = (s.get('riding') or {}).get('to')
+    if a['sel'] != to or a['selLink'] != f['selLink']: bad.append(f'R arrival: selected {a["sel"]} (wanted {to}), link {a["selLink"]}')
+    if abs(a['k'] - f['k']) > 1e-9 * f['k']: bad.append(f'R arrival: scale {a["k"]} not the starting {f["k"]}')
+    end = next((e for e in a['ends'] for i in (0, 2) if e[i] == to), None)
+    place = end and (end[1] if end[0] == to else end[3])
+    if not place or abs(place[0] - a['centre'][0]) > 1 or abs(place[1] - a['centre'][1]) > 1: bad.append(f'R arrival: the far end at {place}, not the centre {a["centre"]}')
+    if (s.get('riding') or {}).get('kMid', 0) > f['k'] + 1e-9: bad.append('R: the dip zooms in')
+    i, b = r.get('interrupted'), r.get('beforeBack')
+    if not i: bad.append('R back: no point on the link')
+    else:
+        if i['busy'] or i['sel'] != b['sel'] or i['cam'] == b['cam']: bad.append(f'R interrupt: busy {i["busy"]}, selected {i["sel"]} (was {b["sel"]}), camera {"moved" if i["cam"] != b["cam"] else "still"}')
+    j, bj = r.get('jumped'), r.get('beforeJump')
+    if not j: bad.append('R reduced motion: no point on the link')
+    elif j['busy'] or j['sel'] == bj['sel'] or abs(j['k'] - bj['k']) > 1e-9 * bj['k']: bad.append(f'R reduced motion: {bj["sel"]} -> {j["sel"]}, k {bj["k"]} -> {j["k"]}, busy {j["busy"]}')
+    return bad
+
+
+def check_two(rec):
+    """The rules with the option on: a deselection and a first choice keep the camera; the second choice travels."""
+    bad, by = [], {}
+    for i, r in enumerate(rec):
+        if r.get('missing'): bad.append(f"T {r['label']}: nothing to act on"); continue
+        prev = rec[i - 1] if i else None
+        by[r['label']] = r
+        same = prev and r['cam'] == prev['cam']
+        if r['label'].startswith(('empty', 'Escape')) and (r['sel'] or not same): bad.append(f"T {r['label']}: selection {r['sel']}, camera moved {prev and prev['cam']} -> {r['cam']}")
+        if '1st' in r['label'] or r['label'] == 'Enter 1':
+            if not same or r['sel'] is None: bad.append(f"T {r['label']}: selected {r['sel']}, camera moved {prev and prev['cam']} -> {r['cam']}")
+        if '2nd' in r['label'] or r['label'] in ('Enter 2', 'parent double click'):
+            layer = not r['label'].startswith('parent')
+            if same or (r['view'][2] is None) == layer: bad.append(f"T {r['label']}: no travel to it (view {r['view']}, camera {r['cam']})")
     return bad
 
 
@@ -230,7 +352,10 @@ def main():
             select_by_click(page, rid['id'])
             plan = res['plan'] = page.evaluate(PLAN, rid['id'])
             steps = steps_of(plan)
-            res['svg'] = run(page, steps); res['svgErrors'] = list(errs)
+            res['svg'] = run(page, steps)
+            parent = plan['parents'][0] if plan['parents'] else None
+            if parent: res['svgTwo'] = two_step(page, rid['id'], plan['parentPts'][0][:2] if plan['parentPts'] else None, parent['label'])
+            res['svgErrors'] = list(errs)
             ctx.close(); b.close()
             for mode in ('off', 'on'):
                 b = p.chromium.launch(args=BASE + (GL_GPU if CHROME else GL_SW), **({'executable_path': CHROME} if CHROME else {}))
@@ -239,6 +364,8 @@ def main():
                 assert page.evaluate('TauExplorer.graph.stickyFocus') == (mode == 'on')
                 select_by_click(page, rid['id'])
                 res[mode] = run(page, steps)
+                if parent: res[mode + 'Two'] = two_step(page, rid['id'], plan['parentPts'][0][:2] if plan['parentPts'] else None, parent['label'])
+                if mode == 'on' and plan['links']: res['ride'] = ride(page, rid['id'], next((l['id'] for l in plan['links'] if l['outside']), plan['links'][0]['id']))
                 # (4) the open pull request's star on the layer's roadmap.
                 # The roadmap opened by the search (the camera shows it whole), then let go (Escape: nothing active, so
                 # that the ring is the star's).
@@ -253,6 +380,21 @@ def main():
             if REPORT: json.dump(report, open(REPORT, 'w'), indent=1)
             diff = [(a['group'], a['label'], {f: (a.get(f), c.get(f)) for f in fields if a.get(f) != c.get(f)}) for a, c in zip(res['svg'], res['off']) if any(a.get(f) != c.get(f) for f in fields)]
             bad = check_on(plan, res['svg'], res['on'])
+            if 'ride' in res:
+                bad += check_ride(res['ride'], rid['id'])
+                print('ride:', json.dumps({k: (v if not isinstance(v, dict) else {x: v.get(x) for x in ('sel', 'selLink', 'busy', 'k', 'riding')}) for k, v in res['ride'].items()})[:1500])
+            if parent:
+                bad += check_two(res['onTwo'])
+                # The double click (last) is left out: GL picks a click against the last drawn frame, so a double click's
+                # second click, before the first one's travel is drawn, finds what the first found (reported, not this
+                # change's).
+                if res['svgTwo'][:-1] != res['offTwo'][:-1]: bad.append('T: option off differs from SVG: ' + str(next(((a, c) for a, c in zip(res['svgTwo'], res['offTwo']) if a != c), None)))
+                res['dblclick'] = {'svg': res['svgTwo'][-1], 'off': res['offTwo'][-1], 'on': res['onTwo'][-1]}
+                print('double click (svg / off / on):', res['dblclick'])
+                print(f"{'two-step':<24} {'svg (= gl off?)':<58} gl on")
+                for a, c, o in zip(res['svgTwo'], res['offTwo'], res['onTwo']):
+                    t = lambda r: f"sel={(r.get('sel') or '-')[-22:]} view={r.get('view', ['?'])[0]}/{(r.get('view') or [0, 0, 0])[2] and 'layer' or '-'} cam={r.get('cam')}"
+                    print(f"T {a['label']:<22} {t(a):<56}{'' if a == c else ' OFF DIFFERS'}  {t(o)}")
             if diff: bad.append(f'option off differs from SVG at {len(diff)} steps, first {diff[0]}')
             if res['onLive']['under'] != 'live' or not res['onLive']['ring']: bad.append(f'(4) on: the hovered star does not ring its roadmap {res["onLive"]}')
             if res['offLive']['ring']: bad.append(f'(4) off: a ring was drawn {res["offLive"]}')

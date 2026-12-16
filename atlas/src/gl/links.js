@@ -329,6 +329,34 @@
     return { colour, opacity, width, dash: link.reference && !t.noDash, arrow: link.arrow && !t.noArrows };
   }
 
-  window.TauGLLinks = { index, list, hasPaper, cut, point, blossom, pieceCount, level, counts, spans, build, writeSpans, writeRange, windowOf, hitLine, hitLines, cutBox, clipDashed, writeDashed, label, caption, prefixes, look,
+  // ----- a ride along a link (sticky focus: a second click on the selected link, graph-gl.js, rideLink) -----
+  // The end to ride to: ends [{ id, x, y }] (map units), the view's rectangle in map units { x0, y0, x1, y1 }, its centre
+  // [cx, cy], and the object whose links are shown (owner). Both ends in view: the one that is not the owner (the
+  // farther one when neither is); else the one farther from the view's centre.
+  function rideEnd(ends, view, centre, owner) {
+    const inView = e => e.x >= view.x0 && e.x <= view.x1 && e.y >= view.y0 && e.y <= view.y1;
+    const far = (a, b) => Math.hypot(a.x - centre[0], a.y - centre[1]) >= Math.hypot(b.x - centre[0], b.y - centre[1]) ? a : b;
+    const [a, b] = ends;
+    if (inView(a) && inView(b)) return a.id === owner ? b : b.id === owner ? a : far(a, b);
+    return far(a, b);
+  }
+  // The ride's camera: from the view (centre `from`, scale k) to the far end (`to`, the same k), on a box `width` px wide
+  // (its smaller side, `side`). The view's width in map units dips mid-way, so that the scale falls to kMid: at most a
+  // quarter of k, and only as far as needed to show about 1.2 boxes of the ride's length (a short ride hardly zooms out);
+  // the centre moves on a cubic ease. Its time: .6 s, plus .4 s for each doubling of the ride's length in boxes, at most
+  // 1.8 s. interpolate is d3-zoom's (zoom.interpolate): ([cx, cy, w], [cx, cy, w]) -> t -> [cx, cy, w].
+  function ridePath(from, to, k, side) {
+    const px = Math.hypot(to[0] - from[0], to[1] - from[1]) * k, boxes = px / Math.max(1, side);
+    const kMid = k * Math.max(.25, Math.min(1, 1 / Math.max(1e-9, boxes / 1.2)));
+    const duration = Math.round(Math.max(600, Math.min(1800, 600 + 400 * Math.log2(1 + boxes))));
+    const ease = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    const interpolate = (a, b) => t => {
+      const s = ease(t), dip = Math.pow(k / kMid, Math.sin(Math.PI * t));
+      return [a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s, a[2] * Math.pow(b[2] / a[2], t) * dip];
+    };
+    return { kMid, duration, interpolate };
+  }
+
+  window.TauGLLinks = { rideEnd, ridePath, index, list, hasPaper, cut, point, blossom, pieceCount, level, counts, spans, build, writeSpans, writeRange, windowOf, hitLine, hitLines, cutBox, clipDashed, writeDashed, label, caption, prefixes, look,
     LINK_LAYOUT, LINK_FLOATS, DRAW_SAG, HIT_SAG, PIECES_MAX, LINK_PIECES_MAX, ACCENT, REFERENCE, SELECTED };
 })();
