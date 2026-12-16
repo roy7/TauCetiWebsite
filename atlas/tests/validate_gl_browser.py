@@ -131,6 +131,7 @@ args = sys.argv[1:]
 shots = Path(args[args.index('--shots') + 1]) if '--shots' in args else None
 only = args[args.index('--only') + 1] if '--only' in args else None
 no_stop = '--no-stop' in args
+FIXED_SETTLE = '--fixed-settle' in args  # every settle a fixed wait, as before rank 5 (for comparing)
 positional = [a for i, a in enumerate(args) if not a.startswith('--') and (i == 0 or args[i - 1] not in ('--shots', '--only', '--chrome'))]
 gpu = '--gpu' in args
 chrome = args[args.index('--chrome') + 1] if '--chrome' in args else __import__('os').environ.get('GL_CHROME')
@@ -223,7 +224,24 @@ def record(name, ok, detail=None):
         raise AssertionError(name)
 
 
-def settle(page, ms=400):
+# A settle that ends when the page is at rest rather than after a fixed time (rank 5 of the test-speed review): no
+# frame asked for, no labels or release due, no idle, focus, stops or disk timer, the camera not travelling, the fonts
+# loaded, for two frames in a row; then the two frames the fixed settle ended with. At most ms (then as before: the
+# fixed wait's time has passed). Used where the step before is synchronous (a camera set, a style tag, a test switch,
+# a render): the pictures are those of the same state as after the fixed wait.
+SETTLE_QUIET = """ms => new Promise(done => { const t0 = performance.now(); let calm = 0; const check = () => {
+  const p = window.TauExplorer && TauExplorer.graph, gs = p ? [p, p.printTwin && p.printTwin.graph].filter(Boolean) : [];
+  const quiet = document.fonts.status === 'loaded' && gs.every(g => !g.labelsDue && !g.renderScheduled && !g.idleTimer && !g.releaseDue && !g.busy && !g.diskAnimating && !g.focusTimer && !g.stopsTimer);
+  calm = quiet ? calm + 1 : 0;
+  if (calm >= 2 || performance.now() - t0 > ms) return requestAnimationFrame(() => requestAnimationFrame(() => done(quiet)));
+  requestAnimationFrame(check); }; requestAnimationFrame(check); })"""
+
+
+def settle(page, ms=400, quiet=False):
+    """ms of waiting, then two frames; quiet: until the page is at rest (SETTLE_QUIET), at most ms, then two frames."""
+    if quiet and not FIXED_SETTLE:
+        page.evaluate(SETTLE_QUIET, ms)
+        return
     page.wait_for_timeout(ms)
     page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
 
@@ -241,8 +259,9 @@ def open_page(browser, renderer, record_errors=True, init=None, **context):
     if url.startswith('file:'):
         page.route('http://**/*', lambda route: route.abort())
         page.route('https://**/*', lambda route: route.abort())
-    page.goto(url + ('#renderer=' + renderer if renderer else ''), wait_until='load')
-    page.wait_for_function('!!window.TauExplorer', timeout=15000)
+    # Under load (8 browsers starting together) a load took over 30 s (G2c, G3 runs: parts rerun for a goto timeout).
+    page.goto(url + ('#renderer=' + renderer if renderer else ''), wait_until='load', timeout=120000)
+    page.wait_for_function('!!window.TauExplorer', timeout=60000)
     page.evaluate('() => TauExplorer.lazy.all()')
     # GL draws names from step G2b on: the parts before it compare other layers, with the SVG's names hidden (HIDE_SVG):
     # there GL draws none either (graph-gl.js, testNames). The names' own parts set it as they need.
@@ -252,7 +271,7 @@ def open_page(browser, renderer, record_errors=True, init=None, **context):
     # draws and picks none there either (testLinks.none), as before G3. G3's own parts (PARTS_G3) have them.
     if renderer == 'gl' and PROFILE['part'] not in G3_PARTS:
         page.evaluate("() => { const g = TauExplorer.graph; if (g && g.render) { g.testLinks = { none: true }; g.scheduleRender(); } }")
-    settle(page, 800)
+    settle(page, 800, quiet=True)
     return ctx, page
 
 
@@ -262,9 +281,9 @@ def drawing(page):
 
 def home(page):
     page.evaluate("TauExplorer.navigate({view:'all',id:null,layer:null,selected:null})")
-    settle(page, 500)
+    settle(page, 500, quiet=True)
     page.evaluate("() => TauExplorer.graph.fitAll(false)")
-    settle(page, 300)
+    settle(page, 300, quiet=True)
 
 
 # ----- screenshots -----------------------------------------------------------------------------------------------------
@@ -274,13 +293,15 @@ def shot(page, timeout=90000):  # 90 s: an SVG page at scale 900 with dashed lin
     picture is taken again after a frame, up to 5 times. On the real GPU a part of the page can also be stale rather
     than black (the SVG page's top 167 rows without their marks, seen once on area unmapped), so there the picture is
     taken until two in a row agree (no pixel apart by more than 24 in more than 1 in 10,000), up to 6 pictures.
-    numbers['pictures retaken'] counts the extra pictures."""
-    box = page.evaluate("() => { const b = TauExplorer.graph.chartBox(); return { x: b.left, y: b.top, width: b.width, height: b.height }; }")
+    numbers['pictures retaken'] counts the extra pictures. The stale band was seen on SVG pages only: a page drawing with
+    GL (its canvas) is taken once if painted (rank 4 of the test-speed review)."""
+    box = page.evaluate("() => { const b = TauExplorer.graph.chartBox(); return { x: b.left, y: b.top, width: b.width, height: b.height, gl: TauExplorer.renderer.drawing === 'gl' }; }")
+    twice = gpu and not box.pop('gl')
     last = None
     for attempt in range(6):
         image = np.asarray(Image.open(BytesIO(page.screenshot(clip=box, timeout=timeout))).convert('RGB')).astype(np.int16)
         painted = not (image == 0).all(axis=2).all(axis=1).any()
-        settled = not gpu or (last is not None and last.shape == image.shape
+        settled = not twice or (last is not None and last.shape == image.shape
                               and (np.abs(image - last).max(axis=2) > 24).mean() <= 1e-4)
         if attempt == 5 or (painted and settled):
             return image
@@ -352,7 +373,7 @@ def screenshot_pair(svg_page, gl_page, name, camera, highlight=None, pics=None):
     for page in (svg_page, gl_page):
         page.evaluate("id => TauExplorer.graph.select(id)", highlight)
         camera_to(page, camera)
-        settle(page, 500)
+        settle(page, 500, quiet=True)
     same = svg_page.evaluate("() => TauExplorer.graph.captureCamera()") == gl_page.evaluate("() => TauExplorer.graph.captureCamera()")
     record(name + ': both renderers have the same camera', same)
     a, b = shot(svg_page), shot(gl_page)
@@ -414,7 +435,7 @@ def screenshots(browser):
         moved = dict(camera); moved['x'] += shift
         camera_to(svg, camera); camera_to(gl, moved)
         style = svg.add_style_tag(content=hide + ' { display: none !important; }') if hide else None
-        settle(svg, 500); settle(gl, 500)
+        settle(svg, 500, quiet=True); settle(gl, 500, quiet=True)
         result = compare('Control ' + name, shot(svg), shot(gl), keep=False)
         if style:
             style.evaluate("e => e.remove()")
@@ -453,7 +474,7 @@ def screenshots(browser):
     for page in (svg, gl):
         page.evaluate("() => TauExplorer.graph.select(null)")
         camera_to(page, cams['near'])
-    settle(svg, 500); settle(gl, 500)
+    settle(svg, 500, quiet=True); settle(gl, 500, quiet=True)
     with_dust, gl_image = shot(svg), shot(gl)
     style = svg.add_style_tag(content='.tau-dust-near { display: none !important; }'); settle(svg, 300)
     base = shot(svg)
@@ -791,7 +812,7 @@ def clouds(browser):
         for page in (svg, gl):
             camera_to(page, camera)
         style = svg.add_style_tag(content=hide + ' { display: none !important; }')
-        settle(svg, 500); settle(gl, 500)
+        settle(svg, 500, quiet=True); settle(gl, 500, quiet=True)
         result = compare('Control ' + name, shot(svg), shot(gl), keep=False)
         style.evaluate("e => e.remove()")
         record('Control %s fails the thresholds of its camera' % name, not passes(result, name), result)
@@ -802,7 +823,7 @@ def clouds(browser):
     control('Sun whole, the SVG sun hidden', cams['sunWhole'], '.tau-layer-core')
     for page in (svg, gl):
         camera_to(page, cams['sunSmall'])
-    style = svg.add_style_tag(content='.tau-layer-core { display: none !important; }'); settle(svg, 500); settle(gl, 500)
+    style = svg.add_style_tag(content='.tau-layer-core { display: none !important; }'); settle(svg, 500, quiet=True); settle(gl, 500, quiet=True)
     result = sun_crop('Control Sun small, its square, the SVG sun hidden', svg, gl, keep=False)
     style.evaluate("e => e.remove()")
     record('Control Sun small, its square, the SVG sun hidden fails the thresholds of its camera', not passes(result, 'Sun small, its square'), result)
@@ -811,7 +832,7 @@ def clouds(browser):
     # Light: the landed clouds' and the far dust's, GL over SVG, where they lie.
     for page in (svg, gl):
         camera_to(page, cams['landedWhole'])
-    settle(svg, 500); settle(gl, 500)
+    settle(svg, 500, quiet=True); settle(gl, 500, quiet=True)
     result = light_ratio(svg, gl, '.tau-layer-landed', 'landed light, GL over SVG (cloud whole)')
     # GL's specks carry their area's light; Skia's do not, and by how much depends on the path's size on screen (it picks
     # its rasteriser by the path's points and bounds): measured on isolated round dots, a path of 1,444 dots across the
@@ -822,7 +843,7 @@ def clouds(browser):
     record("Landed: the GL clouds' light is the software SVG's times 1.15 to 1.45", 1.15 <= result['gl over svg'] <= 1.45, result)
     for page in (svg, gl):
         camera_to(page, cams['overview'])
-    settle(svg, 500); settle(gl, 500)
+    settle(svg, 500, quiet=True); settle(gl, 500, quiet=True)
     result = light_ratio(svg, gl, '.tau-dust-far', 'far dust light, GL over SVG (overview)')
     # The far dust is scaled to the GPU-rasterised SVG's light (FAR_LIGHT, program-dust.js: GL/SVG 1.15 there before);
     # software Skia gives less light than the GPU's, so here GL still comes out about 4% over (1.20 before the scaling).
@@ -1007,9 +1028,9 @@ def mark_shots(svg, gl, svg_hide=None, kind=ALL_MARKS, keep_svg=None, keep_gl=No
         raise ValueError('mark_shots: svg_hide changes the SVG picture; it cannot be kept')
     style = svg.add_style_tag(content=svg_hide + ' { display: none !important; }') if svg_hide else None
     if take_svg:
-        settle(svg, 300)
+        settle(svg, 300, quiet=True)
     if take_gl:
-        settle(gl, 300)
+        settle(gl, 300, quiet=True)
     a = shot(svg) if take_svg else keep_svg[0]
     b = shot(gl) if take_gl else keep_gl[0]
     if style:
@@ -1018,9 +1039,9 @@ def mark_shots(svg, gl, svg_hide=None, kind=ALL_MARKS, keep_svg=None, keep_gl=No
     if take_gl:
         gl.evaluate(MARKS_GL, [False, kind[1]])
     if take_svg:
-        settle(svg, 300)
+        settle(svg, 300, quiet=True)
     if take_gl:
-        settle(gl, 300)
+        settle(gl, 300, quiet=True)
     base_svg = shot(svg) if take_svg else keep_svg[1]
     base_gl = shot(gl) if take_gl else keep_gl[1]
     if style:
@@ -1124,7 +1145,7 @@ def marks(browser, group=None):
         for page in (svg, gl):
             page.evaluate("id => TauExplorer.graph.select(id)", highlight)
             camera_to(page, camera)
-        settle(svg, 500); settle(gl, 500)
+        settle(svg, 500, quiet=True); settle(gl, 500, quiet=True)
         same = svg.evaluate("() => TauExplorer.graph.captureCamera()") == gl.evaluate("() => TauExplorer.graph.captureCamera()")
         record(name + ': both renderers have the same camera', same)
         counts = [svg.evaluate(VISIBLE), gl.evaluate(VISIBLE)]
@@ -1301,8 +1322,8 @@ def highlight_diff(svg, gl, ident, where, band=False, keep_svg=None, pics=None):
         if page is svg and keep_svg is not None:
             diffs.append(keep_svg)
             continue
-        page.evaluate(HOVER_STATE, None); settle(page, 300); plain = shot(page)
-        page.evaluate(HOVER_STATE, ident); settle(page, 300); lit = shot(page)
+        page.evaluate(HOVER_STATE, None); settle(page, 300, quiet=True); plain = shot(page)
+        page.evaluate(HOVER_STATE, ident); settle(page, 300, quiet=True); lit = shot(page)
         page.evaluate(HOVER_STATE, None)
         diffs.append(lit - plain)
     da, db = diffs
@@ -1358,7 +1379,7 @@ def highlight(browser):
     for name, camera, ident, whole in cases:
         for page in (svg, gl):
             camera_to(page, camera)
-        settle(svg, 500); settle(gl, 500)
+        settle(svg, 500, quiet=True); settle(gl, 500, quiet=True)
         band = whole == 'band'; whole = whole is True
         pics = {}
         result = highlight_compare(name, svg, gl, ident, whole, band, pics=pics)
@@ -1377,13 +1398,13 @@ def highlight(browser):
     # by Tab (focus-visible); GL: the ring drawn (graph.sunRing, which the stops set).
     for page in (svg, gl):
         camera_to(page, cams['overview'])
-    settle(svg, 400); settle(gl, 400)
+    settle(svg, 400, quiet=True); settle(gl, 400, quiet=True)
     has_sun = svg.evaluate("() => !!document.querySelector('.tau-core-hit')")
     if has_sun:
         plain = [shot(svg), shot(gl)]
         svg.evaluate("() => { const e = document.querySelector('.tau-core-hit'); e.focus({ preventScroll: true }); }")
         svg.keyboard.press('Shift'); gl.evaluate("() => { const g = TauExplorer.graph; g.sunRing = true; g.render(); }")
-        settle(svg, 300); settle(gl, 300)
+        settle(svg, 300, quiet=True); settle(gl, 300, quiet=True)
         lit = [shot(svg), shot(gl)]
         gl.evaluate("() => { const g = TauExplorer.graph; g.sunRing = false; g.render(); }")
         da, db = lit[0] - plain[0], lit[1] - plain[1]
@@ -2224,9 +2245,9 @@ def name_shots(svg, gl, svg_hide, gl_mode, svg_extra=None, keep_svg=None, keep_g
     if take_gl:
         gl.evaluate("m => { const g = TauExplorer.graph; g.testNames = m; g.render(); }", gl_mode)
     if take_svg:
-        settle(svg, 300)
+        settle(svg, 300, quiet=True)
     if take_gl:
-        settle(gl, 300)
+        settle(gl, 300, quiet=True)
     a = shot(svg) if take_svg else keep_svg[0]
     b = shot(gl) if take_gl else keep_gl[0]
     if style:
@@ -2235,9 +2256,9 @@ def name_shots(svg, gl, svg_hide, gl_mode, svg_extra=None, keep_svg=None, keep_g
     if take_gl:
         gl.evaluate("() => { const g = TauExplorer.graph; g.testNames = false; g.render(); }")
     if take_svg:
-        settle(svg, 300)
+        settle(svg, 300, quiet=True)
     if take_gl:
-        settle(gl, 300)
+        settle(gl, 300, quiet=True)
     base_svg = shot(svg) if take_svg else keep_svg[1]
     base_gl = shot(gl) if take_gl else keep_gl[1]
     if style:
@@ -4039,9 +4060,9 @@ LIVE_CONTROLS = [('halo x1.1', {'halo': 1.1}), ('open stars\' phase ignored', {'
                  ('linear easing', {'linear': True}), ('a merged star drawn as closed', {'mergedAsClosed': True}), ('the group fade on the halo only', {'groupHaloOnly': True})]
 
 
-def live_pages(browser, viewport, ratio, motion='no-preference', extra=None):
+def live_pages(browser, viewport, ratio, motion='no-preference', extra=None, renderers=('svg', 'gl')):
     pages = []
-    for renderer in ('svg', 'gl'):
+    for renderer in renderers:
         ctx, page = open_page(browser, renderer, viewport=viewport, device_scale_factor=ratio, reduced_motion=motion, **(extra or {}))
         # GL draws no names in these parts (open_page): the SVG's names' layer hidden too.
         page.add_style_tag(content=HIDE_CONTROLS + ('#graph svg.tau-above { visibility: hidden !important; }' if renderer == 'svg' else ''))
@@ -4060,7 +4081,7 @@ def live_at(svg, gl, items, ages, camera):
                 " g.testClock = T; const st = g.captureState(); st.live = items; st.stars = stars; window.__liveHeld = false; g.restoreState(st); window.__liveHeld = true; }", [items, ages, T])
     svg.evaluate(FREEZE_SVG, T)
     gl.evaluate("() => TauExplorer.graph.render()")
-    settle(svg, 150); settle(gl, 150)
+    settle(svg, 150, quiet=True); settle(gl, 150, quiet=True)
 
 
 def live_part(browser):
@@ -4162,8 +4183,8 @@ LIVE_FRAMES = """async ms => { const g = TauExplorer.graph, d0 = g.debugState().
 
 
 def live_timing(browser):
-    (ctx_svg, svg), (ctx_gl, gl) = live_pages(browser, {'width': 1440, 'height': 900}, 1)
-    ctx_svg.close()
+    # GL's page alone (the SVG page was opened and closed unused).
+    (ctx_gl, gl), = live_pages(browser, {'width': 1440, 'height': 900}, 1, renderers=('gl',))
     # The page's live feed (live.js, offline: nothing) held off; the part's own lists go through __ownSetLive.
     gl.evaluate("() => { const g = TauExplorer.graph; if (!g.__ownSetLive) { g.__ownSetLive = g.setLive; g.setLive = function (list) { return window.__liveHeld ? this : this.__ownSetLive(list); }; } window.__liveHeld = true; }")
     roadmap = gl.evaluate(G3_ROADMAP)
@@ -4229,8 +4250,7 @@ def live_timing(browser):
     record('Livetiming: the export\'s circles\' opacities equal debugState().live within .02', len(ops) == len(ex) and all(abs(a - b) <= .02 for a, b in zip(ops, ex)), exported)
     ctx_gl.close()
     # Reduced motion: no frame in 2 s.
-    (ctx_svg, svg), (ctx_gl, gl) = live_pages(browser, {'width': 1440, 'height': 900}, 1, 'reduce')
-    ctx_svg.close()
+    (ctx_gl, gl), = live_pages(browser, {'width': 1440, 'height': 900}, 1, 'reduce', renderers=('gl',))
     camera_to(gl, framed); gl.evaluate("items => { const g = TauExplorer.graph; if (!g.__ownSetLive) { g.__ownSetLive = g.setLive; g.setLive = function (list) { return window.__liveHeld ? this : this.__ownSetLive(list); }; } window.__liveHeld = true; g.__ownSetLive(items); }", items); settle(gl, 400)
     got = gl.evaluate(LIVE_FRAMES, 2000)
     record('Livetiming: reduced motion, no frame in 2 s', got['topFrames'] == 0 and got['frames'] == 0, got)
