@@ -136,7 +136,6 @@ gpu = '--gpu' in args
 chrome = args[args.index('--chrome') + 1] if '--chrome' in args else __import__('os').environ.get('GL_CHROME')
 url = (positional[0] if positional else (REPO / 'index.html').as_uri()).split('#')[0]
 checks, errors, numbers, failed = [], [], {}, []
-own_mask = None  # the marks' own pixels of the last picture compared with own (mark_compare)
 LAUNCH = ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist']
 if gpu:
     LAUNCH = ['--use-gl=angle', '--use-angle=gl-egl', '--ignore-gpu-blocklist', '--enable-gpu']
@@ -247,7 +246,7 @@ def open_page(browser, renderer, record_errors=True, init=None, **context):
     page.evaluate('() => TauExplorer.lazy.all()')
     # GL draws names from step G2b on: the parts before it compare other layers, with the SVG's names hidden (HIDE_SVG):
     # there GL draws none either (graph-gl.js, testNames). The names' own parts set it as they need.
-    if renderer == 'gl' and PROFILE['part'] not in ('names', 'namepix', 'picking', 'picking-links'):
+    if renderer == 'gl' and PROFILE['part'] not in ('names', 'namestiming', 'namepix', 'picking', 'picking-links'):
         page.evaluate("() => { const g = TauExplorer.graph; if (g && g.render) { g.testNames = false; g.scheduleRender(); } }")
     # The parts of steps G1-G2c compare GL with SVG pages that draw no links (NO_LINKS, or the link layer hidden): GL
     # draws and picks none there either (testLinks.none), as before G3. G3's own parts (PARTS_G3) have them.
@@ -348,14 +347,18 @@ def camera_to(page, camera):
     page.evaluate("c => { const g = TauExplorer.graph; g.restoreCamera(c); }", camera)
 
 
-def screenshot_pair(svg_page, gl_page, name, camera, highlight=None):
+def screenshot_pair(svg_page, gl_page, name, camera, highlight=None, pics=None):
+    """pics: a dict, given the two pictures ('svg', 'gl') for a later use at the same camera and state."""
     for page in (svg_page, gl_page):
         page.evaluate("id => TauExplorer.graph.select(id)", highlight)
         camera_to(page, camera)
         settle(page, 500)
     same = svg_page.evaluate("() => TauExplorer.graph.captureCamera()") == gl_page.evaluate("() => TauExplorer.graph.captureCamera()")
     record(name + ': both renderers have the same camera', same)
-    return compare(name, shot(svg_page), shot(gl_page))
+    a, b = shot(svg_page), shot(gl_page)
+    if pics is not None:
+        pics.update(svg=a, gl=b)
+    return compare(name, a, b)
 
 
 CAMERAS = """() => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), W = g.width, H = g.height;
@@ -721,11 +724,12 @@ CLOUD_CAMERAS = """() => { const g = TauExplorer.graph, u = TauExplorer.getUnive
     landedSector: (() => { const t = g.transformWithHeadroom(g.footprint(node.galaxyId), 44, 8); return { x: t.x, y: t.y, k: t.k, width: W, height: H }; })() }; }"""
 
 
-def sun_crop(name, svg, gl, keep=True):
-    """The comparison over the 48 px square round the sun only."""
+def sun_crop(name, svg, gl, keep=True, pics=None):
+    """The comparison over the 48 px square round the sun only. pics: the pictures screenshot_pair just took at this
+    camera and state (none taken again)."""
     place = svg.evaluate("() => TauExplorer.graph.screenOf(TauExplorer.getUniverse().core.id)")
     x, y = int(round(place['x'])), int(round(place['y']))
-    a, b = shot(svg), shot(gl)
+    a, b = (pics['svg'], pics['gl']) if pics else (shot(svg), shot(gl))
     return compare(name, a[y - 24:y + 24, x - 24:x + 24], b[y - 24:y + 24, x - 24:x + 24], keep)
 
 
@@ -760,15 +764,17 @@ def clouds(browser):
     named = (('Landed overview with the sun', cams['overview']), ('Landed sector zoom', cams['landedSector']), ('Landed cloud whole', cams['landedWhole']), ('Landed cloud close', cams['landedClose']),
              ('Sun whole', cams['sunWhole']), ('Sun small', cams['sunSmall']), ('Sun limb at scale 900', cams['sunLimb']), ('Sun granules and a spot at scale 25', cams['sunGranules']))
     for name, camera in named:
-        result = screenshot_pair(svg, gl, name, camera)
+        pics = {}
+        result = screenshot_pair(svg, gl, name, camera, pics=pics)
         record(within(name), passes(result, name), result)
         if name == 'Sun small':
             # The sun at 6 px: the 48 px square round it alone, as the dust round it outweighs it in the whole chart.
-            result = sun_crop('Sun small, its square', svg, gl)
+            result = sun_crop('Sun small, its square', svg, gl, pics=pics)
             record(within('Sun small, its square'), passes(result, 'Sun small, its square'), result)
     # A sun of 11 px: the square round it, granules under a pixel there.
-    screenshot_pair(svg, gl, 'Sun at 11 px', cams['sunEleven'])
-    result = sun_crop('Sun at 11 px, its square', svg, gl)
+    pics = {}
+    screenshot_pair(svg, gl, 'Sun at 11 px', cams['sunEleven'], pics=pics)
+    result = sun_crop('Sun at 11 px, its square', svg, gl, pics=pics)
     record(within('Sun at 11 px, its square'), passes(result, 'Sun at 11 px, its square'), result)
     # The disk opened and peeking: the sun is the same (the disk's own drawing, step G4, hidden on the SVG side).
     for state in ('open', 'peek'):
@@ -988,28 +994,57 @@ VISIBLE_IDS = {'svg': """() => { const v = TauExplorer.graph.visible, id = d => 
 ALL_MARKS = (MARK_LAYERS, ['strokes', 'roadmaps', 'stars', 'artefacts'])
 
 
-def mark_shots(svg, gl, svg_hide=None, kind=ALL_MARKS):
+def mark_shots(svg, gl, svg_hide=None, kind=ALL_MARKS, keep_svg=None, keep_gl=None, pics=None):
     """Both charts with the marks and without them (the SVG's mark layers hidden, GL's mark programs off): the marks'
     own part of each picture is its difference from the base, so that the background's own differences (the dust's
     antialiasing) do not count. svg_hide: a layer hidden on the SVG side in the first picture (a control). kind: the
-    marks compared, (the SVG's layers, GL's programs); all of them by default."""
+    marks compared, (the SVG's layers, GL's programs); all of them by default.
+    keep_svg / keep_gl: the (picture, base) pair of that page from an earlier call at the same camera and state, used
+    instead of taking it again (a control that changes only the other page: the same arrays, fewer pictures). pics: a
+    dict, filled with every picture (a, b, base_svg, base_gl) and the own parts (da, db)."""
+    take_svg, take_gl = keep_svg is None, keep_gl is None
+    if svg_hide and not take_svg:
+        raise ValueError('mark_shots: svg_hide changes the SVG picture; it cannot be kept')
     style = svg.add_style_tag(content=svg_hide + ' { display: none !important; }') if svg_hide else None
-    settle(svg, 300); settle(gl, 300)
-    a, b = shot(svg), shot(gl)
+    if take_svg:
+        settle(svg, 300)
+    if take_gl:
+        settle(gl, 300)
+    a = shot(svg) if take_svg else keep_svg[0]
+    b = shot(gl) if take_gl else keep_gl[0]
     if style:
         style.evaluate("e => e.remove()")
-    style = svg.add_style_tag(content=kind[0] + ' { display: none !important; }'); gl.evaluate(MARKS_GL, [False, kind[1]])
-    settle(svg, 300); settle(gl, 300)
-    base_svg, base_gl = shot(svg), shot(gl)
-    style.evaluate("e => e.remove()"); gl.evaluate(MARKS_GL, [True, kind[1]])
-    return a - base_svg, b - base_gl, a, b
+    style = svg.add_style_tag(content=kind[0] + ' { display: none !important; }') if take_svg else None
+    if take_gl:
+        gl.evaluate(MARKS_GL, [False, kind[1]])
+    if take_svg:
+        settle(svg, 300)
+    if take_gl:
+        settle(gl, 300)
+    base_svg = shot(svg) if take_svg else keep_svg[1]
+    base_gl = shot(gl) if take_gl else keep_gl[1]
+    if style:
+        style.evaluate("e => e.remove()")
+    if take_gl:
+        gl.evaluate(MARKS_GL, [True, kind[1]])
+    da, db = a - base_svg, b - base_gl
+    if pics is not None:
+        pics.update(a=a, b=b, base_svg=base_svg, base_gl=base_gl, da=da, db=db)
+    return da, db, a, b
 
 
-def mark_compare(name, svg, gl, svg_hide=None, keep=True, kind=ALL_MARKS, focus=None, own=False):
+def mark_compare(name, svg, gl, svg_hide=None, keep=True, kind=ALL_MARKS, focus=None, own=False, own_mask=None, keep_svg=None, keep_gl=None, pics=None):
     """focus: points of the chart (CSS px); then only the pixels within 7 px of them are compared (a few small marks
     among many: the unmapped beacons). own: only the marks' own pixels are compared, those that the SVG's marks change by
-    more than 2 levels (faint thin lines: the figure's)."""
-    da, db, a, b = mark_shots(svg, gl, svg_hide, kind)
+    more than 2 levels (faint thin lines: the figure's); a control that hides an SVG layer (svg_hide) is compared over
+    the own pixels of the camera's own picture, own_mask (pics['own_mask'] of that call; was a module global).
+    keep_svg, keep_gl, pics: as mark_shots (pics also gets own_mask)."""
+    pics = {} if pics is None else pics
+    da, db, a, b = mark_shots(svg, gl, svg_hide, kind, keep_svg, keep_gl, pics)
+    if da.shape != db.shape:
+        record(name + ': the two screenshots have the same size', False, [da.shape, db.shape])
+        inf = float('inf')
+        return {'mean': [inf, inf, inf], 'share24': inf, 'share12': inf, 'share8': inf, 'block8': inf, 'max': 255, 'light svg': 1., 'light gl': inf, 'error': 'sizes differ'}
     whole = np.abs(da - db)
     near = None
     if focus is not None and own:
@@ -1021,13 +1056,15 @@ def mark_compare(name, svg, gl, svg_hide=None, keep=True, kind=ALL_MARKS, focus=
             near |= (xx - x * ratio) ** 2 + (yy - y * ratio) ** 2 <= (7 * ratio) ** 2
         focus = None
     if own:
-        global own_mask
         if svg_hide is None:
             own_mask = np.abs(da).max(axis=2) > 2
             # own='union' (G3 links): the pixels either page's own layer changes, so that light GL adds where the SVG
             # has none (a dash's gap filled: the control 'dashes off') counts.
             if own == 'union':
                 own_mask = own_mask | (np.abs(db).max(axis=2) > 2)
+        elif own_mask is None:
+            raise ValueError('mark_compare: a control with svg_hide and own needs the camera\'s own_mask')
+        pics['own_mask'] = own_mask
         use = own_mask & near if near is not None else own_mask
         da, db = da[use][:, None, :], db[use][:, None, :]
     if focus is not None:
@@ -1060,7 +1097,15 @@ def marks_page(browser, viewport, ratio=1):
     return pages
 
 
-def marks(browser):
+# The part marks in three about equal pieces (run_gl_parts.py runs them side by side; --only marks runs all three on one
+# pair of pages, as before): each piece opens the pages and makes the setup, then its own cameras.
+MARK_GROUPS = {'marks-core': 'core', 'marks-deep': 'deep', 'marks-variants': 'variants'}
+
+
+def marks(browser, group=None):
+    """group: 'core' (overview to the figure's own pixels), 'deep' (the resolve size, each kind alone, the deep cameras,
+    the pass's cost, the route cache, the context lost), 'variants' (unmapped, edge beacons, ratio 2, phone); None: all."""
+    want = lambda g: group in (None, g)
     (ctx_svg, svg), (ctx_gl, gl) = marks_page(browser, {'width': 1440, 'height': 900})
     setup = svg.evaluate(MARK_SETUP)
     numbers['marks setup'] = {key: value for key, value in setup.items() if key != 'progress'}
@@ -1068,10 +1113,12 @@ def marks(browser):
         page.evaluate("p => TauExplorer.graph.setProgress(p)", setup['progress'])
     cams = svg.evaluate(MARK_CAMERAS, setup)
     numbers['mark cameras'] = cams
-    record('Marks: the data has routes', setup['routes'] > 0, numbers['marks setup'])
+    if want('core'):
+        record('Marks: the data has routes', setup['routes'] > 0, numbers['marks setup'])
     for page in (svg, gl):
         page.evaluate(PAPERS, setup['id'])
-    record('Marks: the GL page draws with GL', drawing(gl) == 'gl', gl.evaluate("() => TauExplorer.renderer"))
+    if want('core'):
+        record('Marks: the GL page draws with GL', drawing(gl) == 'gl', gl.evaluate("() => TauExplorer.renderer"))
 
     def pair(name, camera, highlight=None, controls=(), kind=ALL_MARKS, focus=None, looks=(), switches=(), own=False):
         for page in (svg, gl):
@@ -1086,16 +1133,20 @@ def marks(browser):
         differ = {key: [sorted(set(ids[0][key]) - set(ids[1][key]))[:5], sorted(set(ids[1][key]) - set(ids[0][key]))[:5]] for key in ids[0] if set(ids[0][key]) != set(ids[1][key])}
         record(name + ': the per-frame pass draws what the SVG renderer draws, id for id (areas, roadmaps, resolved, layers, papers)', counts[0] == counts[1] and not differ, {'counts': counts, 'differ (svg only, gl only)': differ})
         points = svg.evaluate(focus) if focus else None
-        result = mark_compare(name, svg, gl, kind=kind, focus=points, own=own)
+        pics = {}
+        result = mark_compare(name, svg, gl, kind=kind, focus=points, own=own, pics=pics)
         record(within(name), passes(result, name), result)
+        # The controls change one page only: the other page's pictures are the camera's own (the same arrays as taking
+        # them again; fewer pictures).
+        svg_pair, gl_pair = (pics['a'], pics['base_svg']), (pics['b'], pics['base_gl'])
         for label, hide in controls:
-            control = mark_compare('Control %s, %s' % (name, label), svg, gl, hide, keep=False, kind=kind, focus=points, own=own)
+            control = mark_compare('Control %s, %s' % (name, label), svg, gl, hide, keep=False, kind=kind, focus=points, own=own, own_mask=pics.get('own_mask'), keep_gl=gl_pair)
             record('Control %s, %s fails the thresholds of its camera' % (name, label), not passes(control, name), control)
         # GL's own look changed a little (graph-gl.js, testLooks: beacon radius, stroke width, stroke opacity): caught.
         # (A third element False: measured only, for a change too faint for the camera's thresholds.)
         for label, factors, *checked in looks:
             gl.evaluate("f => { const g = TauExplorer.graph; g.testLooks = f; g.render(); }", factors)
-            control = mark_compare('Control %s, %s' % (name, label), svg, gl, None, keep=False, kind=kind, focus=points, own=own)
+            control = mark_compare('Control %s, %s' % (name, label), svg, gl, None, keep=False, kind=kind, focus=points, own=own, keep_svg=svg_pair)
             gl.evaluate("() => { const g = TauExplorer.graph; g.testLooks = null; g.render(); }")
             if checked and not checked[0]:
                 numbers['%s: %s (measured only; as drawn: %s)' % (name, label, json.dumps(result))] = control
@@ -1104,125 +1155,130 @@ def marks(browser):
         # A switch of the GL renderer's own for the checks (graph-gl.js: testPointsOnly, the old path): caught.
         for label, prop in switches:
             gl.evaluate("p => { const g = TauExplorer.graph; g[p] = true; g.render(); }", prop)
-            control = mark_compare('Control %s, %s' % (name, label), svg, gl, None, keep=False, kind=kind, focus=points, own=own)
+            control = mark_compare('Control %s, %s' % (name, label), svg, gl, None, keep=False, kind=kind, focus=points, own=own, keep_svg=svg_pair)
             gl.evaluate("p => { const g = TauExplorer.graph; g[p] = false; g.render(); }", prop)
             record('Control %s, %s fails the thresholds of its camera' % (name, label), not passes(control, name), control)
         return result
-    pair('Marks overview', cams['overview'], None, (('the SVG beacons hidden', '.tau-beacon'),), looks=(('GL beacons 15% larger', [1.15, 1, 1]),))
-    pair('Marks area', cams['area'], None, (('the SVG roadmaps hidden', '.tau-layer-constellation'),))
-    pair('Marks routes', cams['routes'], setup['area'], (('the SVG routes hidden', '.tau-route'),), looks=(('GL strokes 20% wider', [1, 1.2, 1]), ('GL routes 20% fainter', [1, 1, .8])))
     # The route that bends most, at scale 900 where it bends most: its pieces follow the curve (scene.js, ROUTE_SAG).
     route = cams['route']
-    numbers['deep route: the route bending most, and the sag of 4-unit pieces there at scale 900 (before)'] = {key: route[key] for key in ('kappa', 'length', 'oldPieces', 'oldSagPx', 'area')}
-    pair('Marks deep route', route['camera'], route['area'], (('the SVG routes hidden', '.tau-route'),))
-    pair('Marks roadmap', cams['roadmap'], None, (('the SVG layers hidden', '.tau-layer-star'), ('the SVG disc hidden', '.tau-constellation-disc')))
-    # Each kind of mark there on its own (the others drawn in both pictures): its own light, compared.
     # The figure lines are faint (.14 to .32 opacity, under a pixel wide): 20% fainter is measured, 40% must be caught.
     figure_looks = (('GL figure lines 20% fainter', [1, 1, 1, .8], False), ('GL figure lines 40% fainter', [1, 1, 1, .6]))
-    pair('Marks figure alone', cams['roadmap'], None, (('the SVG figure hidden', '.tau-layer-figure'),), ('.tau-layer-figure', ['strokes']), looks=figure_looks)
-    # The same over the figure's own pixels (where the SVG with and without its figure differ): there 20% fainter shows.
-    pair('Marks figure, its own pixels', cams['roadmap'], None, (('the SVG figure hidden', '.tau-layer-figure'),), ('.tau-layer-figure', ['strokes']),
-         looks=(('GL figure lines 20% fainter', [1, 1, 1, .8]),), own=True)
-    # The roadmap either side of the resolve threshold: a beacon at 17.9 px, a disc with its figure and layers at 18.1.
-    pair('Marks just under the resolve size', cams['under'], None, (('the SVG roadmaps hidden', '.tau-layer-constellation'),))
-    pair('Marks just over the resolve size', cams['over'], None, (('the SVG roadmaps hidden', '.tau-layer-constellation'),))
-    pair('Marks layers alone', cams['roadmap'], None, (('the SVG layers hidden', '.tau-layer-star'),), ('.tau-layer-star', ['stars']), looks=(('GL layers 15% larger', [1, 1, 1, 1, 1.15]),))
-    pair('Marks papers alone', cams['roadmap'], None, (('the SVG papers hidden', '.tau-layer-artefact'),), ('.tau-layer-artefact', ['artefacts']), looks=(('GL papers 15% larger', [1, 1, 1, 1, 1, 1.15]),))
-    pair('Marks disc alone', cams['roadmap'], None, (('the SVG roadmaps hidden', '.tau-layer-constellation'),), ('.tau-layer-constellation', ['roadmaps']), looks=(('GL discs 20% fainter', [1, 1, .8]),))
-    pair('Marks deep dashed layer', cams['dashed'], None, (('the SVG layers hidden', '.tau-layer-star'),))
-    pair('Marks deep solid layer', cams['solid'], None, (('the SVG layers hidden', '.tau-layer-star'),))
-    pair('Marks deep figure', cams['figure'], None, (('the SVG figure hidden', '.tau-layer-figure'),), looks=figure_looks)
-    # The published map has no area without a roadmap: some roadmaps are made unmapped in both pages' universes (the
-    # test's own), and both renderers given them again, for the dashed beacons (2 px on, 2 px off, #8a99a8, 1 px).
-    for page in (svg, gl):
-        page.evaluate("""() => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), camera = g.captureCamera();
-          u.constellations.forEach((c, i) => { if (i % 25 === 3) c.unmapped = true; }); g.setUniverse(u, { camera }); }""")
-    # Compared where they are: within 7 px of each unmapped roadmap in view.
-    unmapped = """() => { const g = TauExplorer.graph, t = g.transform, u = TauExplorer.getUniverse();
-      return u.constellations.filter(c => c.unmapped).map(c => [c.x * t.k + t.x, c.y * t.k + t.y]).filter(([x, y]) => x > -8 && y > -8 && x < g.width + 8 && y < g.height + 8); }"""
-    pair('Marks overview unmapped', cams['overview'], None, (('the SVG unmapped beacons hidden', '.tau-unmapped-node .tau-beacon'),), focus=unmapped)
-    pair('Marks area unmapped', cams['area'], None, (('the SVG unmapped beacons hidden', '.tau-unmapped-node .tau-beacon'),), focus=unmapped)
-    for page in (svg, gl):
-        page.evaluate("""() => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), camera = g.captureCamera();
-          u.constellations.forEach((c, i) => { if (i % 25 === 3) delete c.unmapped; }); g.setUniverse(u, { camera }); }""")
-    # Beacons across the canvas's left and top edges (the overview panned so that one beacon's centre lies 1.5 px left of
-    # the chart and another's 1.5 px above it): drawn as quads, their visible parts as SVG draws them. Its control, every
-    # beacon a point (the path before), drops those whose centre is outside.
-    edge = gl.evaluate("""c => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), W = g.width, H = g.height;
-      const on = u.constellations.map(r => [r.x * c.k + c.x, r.y * c.k + c.y]).filter(([x, y]) => x > 20 && y > 20 && x < W - 20 && y < H - 20);
-      const a = on.reduce((m, p) => p[0] < m[0] ? p : m), dx = -1.5 - a[0];
-      const b = on.filter(p => p !== a && p[0] + dx > 10).reduce((m, p) => p[1] < m[1] ? p : m), dy = -1.5 - b[1];
-      return { ...c, x: c.x + dx, y: c.y + dy }; }""", cams['overview'])
-    numbers['edge beacons camera'] = edge
-    at_edge = """() => { const g = TauExplorer.graph, t = g.transform, u = TauExplorer.getUniverse();
-      return u.constellations.map(c => [c.x * t.k + t.x, c.y * t.k + t.y]).filter(([x, y]) => (x > -8 && x < 8 && y > -8 && y < g.height + 8) || (y > -8 && y < 8 && x > -8 && x < g.width + 8)); }"""
-    pair('Marks edge beacons', edge, None, (('the SVG beacons hidden', '.tau-beacon'),), focus=at_edge, switches=(('every beacon a point', 'testPointsOnly'),))
-    numbers['edge beacons in focus'] = len(svg.evaluate(at_edge))
-    # A frame with the marks: what the per-frame pass costs (its own time, the texture's upload included), under its
-    # budget of 1 ms (D7), with the camera moving a little each frame so that its flags change.
-    for name in ('overview', 'roadmap'):
-        camera_to(gl, cams[name]); settle(gl, 300)
-        cost = gl.evaluate("""c => { const g = TauExplorer.graph, out = [];
-          for (let i = 0; i < 30; i++) { g.restoreCamera({ ...c, x: c.x + (i % 7) * 13, y: c.y - (i % 5) * 11 }); g.render(); out.push(g.debugState().gl.passMs); }
-          g.restoreCamera(c); g.render(); const d = g.debugState().gl, sorted = out.slice().sort((a, b) => a - b);
-          return { frameMs: d.frameMs, passMsMedian: sorted[sorted.length >> 1], passMsMax: sorted[sorted.length - 1], passMsMean: out.reduce((a, b) => a + b, 0) / out.length, draws: d.draws }; }""", cams[name])
-        numbers['GL frame and pass at the %s (software GL)' % name] = cost
-        # The median of 30 frames (a single frame's time can take a collection or the machine's other work).
-        record('Marks: the per-frame pass at the %s stays under 2 ms (D7; median of 30 frames)' % name, cost['passMsMedian'] < 2, cost)
-    # The routes' pieces: those made so far (the areas highlighted here) and, for every area, what packAreaRoutes makes
-    # at each level, against the 4-unit pieces made for every route at setUniverse before.
-    stats = gl.evaluate("""() => { const g = TauExplorer.graph, s = g.scene.strokes, t0 = performance.now(), levels = [0, 0, 0];
-      let bytes = 0, made = 0; s.areaRoutes.forEach((list, area) => { [0, 1, 2].forEach(i => { const l = TauGLScene.packAreaRoutes(s, area, i); levels[i] += l.data.length / 20; bytes += l.data.byteLength + l.chunks.byteLength; }); made++; });
-      const ms = performance.now() - t0, before = s.routes.reduce((t, r) => { const c = r.c, rough = Math.hypot(c[2] - c[0], c[3] - c[1]) + Math.hypot(c[4] - c[2], c[5] - c[3]) + Math.hypot(c[6] - c[4], c[7] - c[5]); return t + Math.max(8, Math.min(4096, Math.ceil(rough / 4))); }, 0);
-      return { routes: s.routes.length, areas: made, 'pieces per level, all areas (a route under each of its two areas)': levels, 'bytes, all areas': bytes, 'ms to make all areas': ms,
-        'pieces before (each route once, at setUniverse)': before, 'bytes before (Float32Array; the JS array before it about 20 boxed numbers a piece)': before * 80,
-        'made here (areas highlighted here, levels made)': g.programs.strokes.routeStats() }; }""")
-    numbers['route pieces'] = stats
-    print('route pieces', json.dumps(stats), flush=True)
-    # The routes kept on the GPU stay under their bound (program-stroke.js, ROUTE_BYTES): areas highlighted in turn at
-    # scale 900 (most pieces first), the finest levels evicted; then the deep route's area, its level made again, drawn
-    # as the SVG renderer draws it.
-    cycle = gl.evaluate("""() => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), s = g.scene.strokes, W = g.width, H = g.height, out = [];
-      const order = [...s.areaRoutes.keys()].map(area => [area, s.areaRoutes.get(area).length]).sort((a, b) => b[1] - a[1]).slice(0, 14);
-      order.forEach(([area]) => { const c = s.routes[s.areaRoutes.get(area)[0]].c, x = (c[0] + 3 * c[2] + 3 * c[4] + c[6]) / 8, y = (c[1] + 3 * c[3] + 3 * c[5] + c[7]) / 8;
-        g.select(u.galaxies[area].id); g.restoreCamera({ x: W / 2 - x * 900, y: H / 2 - y * 900, k: 900, width: W, height: H }); g.render();
-        const st = g.programs.strokes.routeStats(); out.push([area, st.entries.length, st.bytes, g.debugState().gl.routeMs]); });
-      const st = g.programs.strokes.routeStats(); g.select(null);
-      return { visited: out, bytes: st.bytes, bound: st.bound, evicted: st.evicted, kept: st.entries.length, most: Math.max(...out.map(v => v[2])), slowest: Math.max(...out.map(v => v[3])) }; }""")
-    numbers['route cache, areas in turn at scale 900 (area, entries, bytes, ms to make and send)'] = cycle
-    # Each made the first time it is highlighted at scale 900 (the areas with most routes first): within 50 ms.
-    record('Marks: an area\'s routes at scale 900 are made and sent within 50 ms (debugState().gl.routeMs, software)', 0 < cycle['slowest'] < 50, cycle['slowest'])
-    record('Marks: the routes kept on the GPU stay under their bound with areas highlighted in turn at scale 900 (some evicted)', cycle['most'] <= cycle['bound'] and cycle['evicted'] > 0, {k: v for k, v in cycle.items() if k != 'visited'})
-    pair('Marks deep route, its level made again', route['camera'], route['area'], (('the SVG routes hidden', '.tau-route'),))
-    # The context lost and given back with the marks drawn: the same picture as before.
-    camera_to(gl, cams['roadmap']); settle(gl, 400)
-    before = shot(gl)
-    gl.evaluate("() => { window.__lose = TauExplorer.graph.gl.getExtension('WEBGL_lose_context'); window.__lose.loseContext(); }"); settle(gl, 300)
-    gl.evaluate("() => window.__lose.restoreContext()"); settle(gl, 1200)
-    after = shot(gl)
-    restored = {'max': int(np.abs(before - after).max()), 'drawing': drawing(gl)}
-    numbers['marks after the context came back'] = restored
-    record('Marks: after the context is lost and comes back the picture is the same as before', restored['max'] <= 2 and restored['drawing'] == 'gl', restored)
-    ctx_svg.close(); ctx_gl.close()
-    # A pixel ratio of 2 (the roadmap framed), and a phone held sideways with the roadmap open (its chart under 160 px,
-    # the map scaled into it: the papers and beacons with it, the non-scaling strokes not).
-    for label, viewport, ratio in (('Marks ratio 2 roadmap', {'width': 1440, 'height': 900}, 2), ('Marks phone roadmap open', {'width': 568, 'height': 320}, 1)):
-        (ctx_svg, svg), (ctx_gl, gl) = marks_page(browser, viewport, ratio)
+    if want('core'):
+        pair('Marks overview', cams['overview'], None, (('the SVG beacons hidden', '.tau-beacon'),), looks=(('GL beacons 15% larger', [1.15, 1, 1]),))
+        pair('Marks area', cams['area'], None, (('the SVG roadmaps hidden', '.tau-layer-constellation'),))
+        pair('Marks routes', cams['routes'], setup['area'], (('the SVG routes hidden', '.tau-route'),), looks=(('GL strokes 20% wider', [1, 1.2, 1]), ('GL routes 20% fainter', [1, 1, .8])))
+        numbers['deep route: the route bending most, and the sag of 4-unit pieces there at scale 900 (before)'] = {key: route[key] for key in ('kappa', 'length', 'oldPieces', 'oldSagPx', 'area')}
+        pair('Marks deep route', route['camera'], route['area'], (('the SVG routes hidden', '.tau-route'),))
+        pair('Marks roadmap', cams['roadmap'], None, (('the SVG layers hidden', '.tau-layer-star'), ('the SVG disc hidden', '.tau-constellation-disc')))
+        # Each kind of mark there on its own (the others drawn in both pictures): its own light, compared.
+        pair('Marks figure alone', cams['roadmap'], None, (('the SVG figure hidden', '.tau-layer-figure'),), ('.tau-layer-figure', ['strokes']), looks=figure_looks)
+        # The same over the figure's own pixels (where the SVG with and without its figure differ): there 20% fainter shows.
+        pair('Marks figure, its own pixels', cams['roadmap'], None, (('the SVG figure hidden', '.tau-layer-figure'),), ('.tau-layer-figure', ['strokes']),
+             looks=(('GL figure lines 20% fainter', [1, 1, 1, .8]),), own=True)
+    if want('deep'):
+        # The roadmap either side of the resolve threshold: a beacon at 17.9 px, a disc with its figure and layers at 18.1.
+        pair('Marks just under the resolve size', cams['under'], None, (('the SVG roadmaps hidden', '.tau-layer-constellation'),))
+        pair('Marks just over the resolve size', cams['over'], None, (('the SVG roadmaps hidden', '.tau-layer-constellation'),))
+        pair('Marks layers alone', cams['roadmap'], None, (('the SVG layers hidden', '.tau-layer-star'),), ('.tau-layer-star', ['stars']), looks=(('GL layers 15% larger', [1, 1, 1, 1, 1.15]),))
+        pair('Marks papers alone', cams['roadmap'], None, (('the SVG papers hidden', '.tau-layer-artefact'),), ('.tau-layer-artefact', ['artefacts']), looks=(('GL papers 15% larger', [1, 1, 1, 1, 1, 1.15]),))
+        pair('Marks disc alone', cams['roadmap'], None, (('the SVG roadmaps hidden', '.tau-layer-constellation'),), ('.tau-layer-constellation', ['roadmaps']), looks=(('GL discs 20% fainter', [1, 1, .8]),))
+        pair('Marks deep dashed layer', cams['dashed'], None, (('the SVG layers hidden', '.tau-layer-star'),))
+        pair('Marks deep solid layer', cams['solid'], None, (('the SVG layers hidden', '.tau-layer-star'),))
+        pair('Marks deep figure', cams['figure'], None, (('the SVG figure hidden', '.tau-layer-figure'),), looks=figure_looks)
+    if want('variants'):
+        # The published map has no area without a roadmap: some roadmaps are made unmapped in both pages' universes (the
+        # test's own), and both renderers given them again, for the dashed beacons (2 px on, 2 px off, #8a99a8, 1 px).
         for page in (svg, gl):
-            page.evaluate(PAPERS, setup['id'])
-            page.evaluate("p => TauExplorer.graph.setProgress(p)", setup['progress'])
-        if ratio == 1:
+            page.evaluate("""() => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), camera = g.captureCamera();
+              u.constellations.forEach((c, i) => { if (i % 25 === 3) c.unmapped = true; }); g.setUniverse(u, { camera }); }""")
+        # Compared where they are: within 7 px of each unmapped roadmap in view.
+        unmapped = """() => { const g = TauExplorer.graph, t = g.transform, u = TauExplorer.getUniverse();
+          return u.constellations.filter(c => c.unmapped).map(c => [c.x * t.k + t.x, c.y * t.k + t.y]).filter(([x, y]) => x > -8 && y > -8 && x < g.width + 8 && y < g.height + 8); }"""
+        pair('Marks overview unmapped', cams['overview'], None, (('the SVG unmapped beacons hidden', '.tau-unmapped-node .tau-beacon'),), focus=unmapped)
+        pair('Marks area unmapped', cams['area'], None, (('the SVG unmapped beacons hidden', '.tau-unmapped-node .tau-beacon'),), focus=unmapped)
+        for page in (svg, gl):
+            page.evaluate("""() => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), camera = g.captureCamera();
+              u.constellations.forEach((c, i) => { if (i % 25 === 3) delete c.unmapped; }); g.setUniverse(u, { camera }); }""")
+        # Beacons across the canvas's left and top edges (the overview panned so that one beacon's centre lies 1.5 px left of
+        # the chart and another's 1.5 px above it): drawn as quads, their visible parts as SVG draws them. Its control, every
+        # beacon a point (the path before), drops those whose centre is outside.
+        edge = gl.evaluate("""c => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), W = g.width, H = g.height;
+          const on = u.constellations.map(r => [r.x * c.k + c.x, r.y * c.k + c.y]).filter(([x, y]) => x > 20 && y > 20 && x < W - 20 && y < H - 20);
+          const a = on.reduce((m, p) => p[0] < m[0] ? p : m), dx = -1.5 - a[0];
+          const b = on.filter(p => p !== a && p[0] + dx > 10).reduce((m, p) => p[1] < m[1] ? p : m), dy = -1.5 - b[1];
+          return { ...c, x: c.x + dx, y: c.y + dy }; }""", cams['overview'])
+        numbers['edge beacons camera'] = edge
+        at_edge = """() => { const g = TauExplorer.graph, t = g.transform, u = TauExplorer.getUniverse();
+          return u.constellations.map(c => [c.x * t.k + t.x, c.y * t.k + t.y]).filter(([x, y]) => (x > -8 && x < 8 && y > -8 && y < g.height + 8) || (y > -8 && y < 8 && x > -8 && x < g.width + 8)); }"""
+        pair('Marks edge beacons', edge, None, (('the SVG beacons hidden', '.tau-beacon'),), focus=at_edge, switches=(('every beacon a point', 'testPointsOnly'),))
+        numbers['edge beacons in focus'] = len(svg.evaluate(at_edge))
+    if want('deep'):
+        # A frame with the marks: what the per-frame pass costs (its own time, the texture's upload included), under its
+        # budget of 1 ms (D7), with the camera moving a little each frame so that its flags change.
+        for name in ('overview', 'roadmap'):
+            camera_to(gl, cams[name]); settle(gl, 300)
+            cost = gl.evaluate("""c => { const g = TauExplorer.graph, out = [];
+              for (let i = 0; i < 30; i++) { g.restoreCamera({ ...c, x: c.x + (i % 7) * 13, y: c.y - (i % 5) * 11 }); g.render(); out.push(g.debugState().gl.passMs); }
+              g.restoreCamera(c); g.render(); const d = g.debugState().gl, sorted = out.slice().sort((a, b) => a - b);
+              return { frameMs: d.frameMs, passMsMedian: sorted[sorted.length >> 1], passMsMax: sorted[sorted.length - 1], passMsMean: out.reduce((a, b) => a + b, 0) / out.length, draws: d.draws }; }""", cams[name])
+            numbers['GL frame and pass at the %s (software GL)' % name] = cost
+            # The median of 30 frames (a single frame's time can take a collection or the machine's other work).
+            record('Marks: the per-frame pass at the %s stays under 2 ms (D7; median of 30 frames)' % name, cost['passMsMedian'] < 2, cost)
+        # The routes' pieces: those made so far (the areas highlighted here) and, for every area, what packAreaRoutes makes
+        # at each level, against the 4-unit pieces made for every route at setUniverse before.
+        stats = gl.evaluate("""() => { const g = TauExplorer.graph, s = g.scene.strokes, t0 = performance.now(), levels = [0, 0, 0];
+          let bytes = 0, made = 0; s.areaRoutes.forEach((list, area) => { [0, 1, 2].forEach(i => { const l = TauGLScene.packAreaRoutes(s, area, i); levels[i] += l.data.length / 20; bytes += l.data.byteLength + l.chunks.byteLength; }); made++; });
+          const ms = performance.now() - t0, before = s.routes.reduce((t, r) => { const c = r.c, rough = Math.hypot(c[2] - c[0], c[3] - c[1]) + Math.hypot(c[4] - c[2], c[5] - c[3]) + Math.hypot(c[6] - c[4], c[7] - c[5]); return t + Math.max(8, Math.min(4096, Math.ceil(rough / 4))); }, 0);
+          return { routes: s.routes.length, areas: made, 'pieces per level, all areas (a route under each of its two areas)': levels, 'bytes, all areas': bytes, 'ms to make all areas': ms,
+            'pieces before (each route once, at setUniverse)': before, 'bytes before (Float32Array; the JS array before it about 20 boxed numbers a piece)': before * 80,
+            'made here (areas highlighted here, levels made)': g.programs.strokes.routeStats() }; }""")
+        numbers['route pieces'] = stats
+        print('route pieces', json.dumps(stats), flush=True)
+        # The routes kept on the GPU stay under their bound (program-stroke.js, ROUTE_BYTES): areas highlighted in turn at
+        # scale 900 (most pieces first), the finest levels evicted; then the deep route's area, its level made again, drawn
+        # as the SVG renderer draws it.
+        cycle = gl.evaluate("""() => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), s = g.scene.strokes, W = g.width, H = g.height, out = [];
+          const order = [...s.areaRoutes.keys()].map(area => [area, s.areaRoutes.get(area).length]).sort((a, b) => b[1] - a[1]).slice(0, 14);
+          order.forEach(([area]) => { const c = s.routes[s.areaRoutes.get(area)[0]].c, x = (c[0] + 3 * c[2] + 3 * c[4] + c[6]) / 8, y = (c[1] + 3 * c[3] + 3 * c[5] + c[7]) / 8;
+            g.select(u.galaxies[area].id); g.restoreCamera({ x: W / 2 - x * 900, y: H / 2 - y * 900, k: 900, width: W, height: H }); g.render();
+            const st = g.programs.strokes.routeStats(); out.push([area, st.entries.length, st.bytes, g.debugState().gl.routeMs]); });
+          const st = g.programs.strokes.routeStats(); g.select(null);
+          return { visited: out, bytes: st.bytes, bound: st.bound, evicted: st.evicted, kept: st.entries.length, most: Math.max(...out.map(v => v[2])), slowest: Math.max(...out.map(v => v[3])) }; }""")
+        numbers['route cache, areas in turn at scale 900 (area, entries, bytes, ms to make and send)'] = cycle
+        # Each made the first time it is highlighted at scale 900 (the areas with most routes first): within 50 ms.
+        record('Marks: an area\'s routes at scale 900 are made and sent within 50 ms (debugState().gl.routeMs, software)', 0 < cycle['slowest'] < 50, cycle['slowest'])
+        record('Marks: the routes kept on the GPU stay under their bound with areas highlighted in turn at scale 900 (some evicted)', cycle['most'] <= cycle['bound'] and cycle['evicted'] > 0, {k: v for k, v in cycle.items() if k != 'visited'})
+        pair('Marks deep route, its level made again', route['camera'], route['area'], (('the SVG routes hidden', '.tau-route'),))
+        # The context lost and given back with the marks drawn: the same picture as before.
+        camera_to(gl, cams['roadmap']); settle(gl, 400)
+        before = shot(gl)
+        gl.evaluate("() => { window.__lose = TauExplorer.graph.gl.getExtension('WEBGL_lose_context'); window.__lose.loseContext(); }"); settle(gl, 300)
+        gl.evaluate("() => window.__lose.restoreContext()"); settle(gl, 1200)
+        after = shot(gl)
+        restored = {'max': int(np.abs(before - after).max()), 'drawing': drawing(gl)}
+        numbers['marks after the context came back'] = restored
+        record('Marks: after the context is lost and comes back the picture is the same as before', restored['max'] <= 2 and restored['drawing'] == 'gl', restored)
+    ctx_svg.close(); ctx_gl.close()
+    if want('variants'):
+        # A pixel ratio of 2 (the roadmap framed), and a phone held sideways with the roadmap open (its chart under 160 px,
+        # the map scaled into it: the papers and beacons with it, the non-scaling strokes not).
+        for label, viewport, ratio in (('Marks ratio 2 roadmap', {'width': 1440, 'height': 900}, 2), ('Marks phone roadmap open', {'width': 568, 'height': 320}, 1)):
+            (ctx_svg, svg), (ctx_gl, gl) = marks_page(browser, viewport, ratio)
             for page in (svg, gl):
-                page.evaluate("id => TauExplorer.openItem(id)", setup['id'])
-                settle(page, 1200)
-            camera = svg.evaluate("() => TauExplorer.graph.captureCamera()")
-            for page in (svg, gl):
-                page.evaluate("() => TauExplorer.graph.select(null)")
-        else:
-            camera = svg.evaluate(MARK_CAMERAS, setup)['roadmap']
-        # At the phone's camera the map is far out: its beacons, scaled with it.
-        pair(label, camera, None, (('the SVG layers hidden', '.tau-layer-star'), ('the SVG papers hidden', '.tau-layer-artefact')) if ratio == 2 else (('the SVG beacons hidden', '.tau-beacon'),))
-        ctx_svg.close(); ctx_gl.close()
+                page.evaluate(PAPERS, setup['id'])
+                page.evaluate("p => TauExplorer.graph.setProgress(p)", setup['progress'])
+            if ratio == 1:
+                for page in (svg, gl):
+                    page.evaluate("id => TauExplorer.openItem(id)", setup['id'])
+                    settle(page, 1200)
+                camera = svg.evaluate("() => TauExplorer.graph.captureCamera()")
+                for page in (svg, gl):
+                    page.evaluate("() => TauExplorer.graph.select(null)")
+            else:
+                camera = svg.evaluate(MARK_CAMERAS, setup)['roadmap']
+            # At the phone's camera the map is far out: its beacons, scaled with it.
+            pair(label, camera, None, (('the SVG layers hidden', '.tau-layer-star'), ('the SVG papers hidden', '.tau-layer-artefact')) if ratio == 2 else (('the SVG beacons hidden', '.tau-beacon'),))
+            ctx_svg.close(); ctx_gl.close()
 
 
 # ----- highlight (step G2c, DESIGN-V2-G2C.md 4, 9.3) ---------------------------------------------------------------------
@@ -1235,16 +1291,23 @@ HIGHLIGHT_AT = """id => { const g = TauExplorer.graph, u = TauExplorer.getUniver
   return [f.x + (n.x * t.k + t.x) * f.fit, f.y + (n.y * t.k + t.y) * f.fit, (n.level === 'artefact' ? 11 : n.level === 'star' ? n.r * 2.2 * t.k : n.resolved ? n.r * 1.16 * t.k : Math.max(n.r * .9 * t.k, 7)) * f.fit]; }"""
 
 
-def highlight_diff(svg, gl, ident, where, band=False):
+def highlight_diff(svg, gl, ident, where, band=False, keep_svg=None, pics=None):
     """Each page's hovered picture less its plain one, and the mask of the active mark's own pixels. band: only the
-    ring's band (6 px either side of it), for a resolved roadmap, whose disc (.12) inside would drown the ring."""
-    pics = []
+    ring's band (6 px either side of it), for a resolved roadmap, whose disc (.12) inside would drown the ring.
+    keep_svg: the SVG page's own part (lit less plain) from an earlier call at the same camera and state (a GL control:
+    the same array, two pictures fewer); pics: a dict, given the SVG's ('svg')."""
+    diffs = []
     for page in (svg, gl):
+        if page is svg and keep_svg is not None:
+            diffs.append(keep_svg)
+            continue
         page.evaluate(HOVER_STATE, None); settle(page, 300); plain = shot(page)
         page.evaluate(HOVER_STATE, ident); settle(page, 300); lit = shot(page)
         page.evaluate(HOVER_STATE, None)
-        pics.append(lit - plain)
-    da, db = pics
+        diffs.append(lit - plain)
+    da, db = diffs
+    if pics is not None:
+        pics['svg'] = da
     mask = (np.abs(da).max(axis=2) > 2) | (np.abs(db).max(axis=2) > 2)
     if where is not None:
         ratio = da.shape[1] / svg.evaluate("() => TauExplorer.graph.chartBox().width")
@@ -1256,9 +1319,9 @@ def highlight_diff(svg, gl, ident, where, band=False):
     return da, db, mask
 
 
-def highlight_compare(name, svg, gl, ident, whole=False, band=False):
+def highlight_compare(name, svg, gl, ident, whole=False, band=False, keep_svg=None, pics=None):
     where = None if whole else svg.evaluate(HIGHLIGHT_AT, ident)
-    da, db, mask = highlight_diff(svg, gl, ident, where, band)
+    da, db, mask = highlight_diff(svg, gl, ident, where, band, keep_svg, pics)
     a, b = da[mask][:, None, :], db[mask][:, None, :]
     if not mask.any():
         record(name + ': the highlight changes some pixels', False, {'where': where})
@@ -1297,7 +1360,8 @@ def highlight(browser):
             camera_to(page, camera)
         settle(svg, 500); settle(gl, 500)
         band = whole == 'band'; whole = whole is True
-        result = highlight_compare(name, svg, gl, ident, whole, band)
+        pics = {}
+        result = highlight_compare(name, svg, gl, ident, whole, band, pics=pics)
         record(within(name), passes(result, name), result)
         for label, test in controls:
             if test.get('disc') is not None and not whole:
@@ -1305,7 +1369,8 @@ def highlight(browser):
             if test.get('width') and whole:
                 continue
             gl.evaluate("t => { const g = TauExplorer.graph; g.testHighlight = t; g.render(); }", test)
-            control = highlight_compare('Control %s, %s' % (name, label), svg, gl, ident, whole, band)
+            # testHighlight changes GL's page only: the SVG page's own part is the camera's (pics), GL's taken again.
+            control = highlight_compare('Control %s, %s' % (name, label), svg, gl, ident, whole, band, keep_svg=pics.get('svg'))
             gl.evaluate("() => { const g = TauExplorer.graph; g.testHighlight = null; g.render(); }")
             record('Control %s, %s fails the thresholds of its camera' % (name, label), not passes(control, name), control)
     # The sun's focus ring (5.4; declared: 2 px in GL, the SVG's stroke 1 map unit): measured only. SVG: its hit focused
@@ -1775,7 +1840,7 @@ def names(browser):
                     b = names_at(gl, camera)
                     gl.evaluate("h => { TauExplorer.graph[h] = null; TauExplorer.graph.render(); }", hook)
                     record('Names %s: control, %s = %s fails the comparison' % (label, hook, json.dumps(value)), not same_names(label + ' control ' + hook, a, b, control=True))
-            names_cost(gl, setup)
+            # The names pass's cost: a part of its own (namestiming, run alone: run_gl_parts.py TIMING_PARTS).
         names_widths(svg, gl, setup, ratio)
         ctx_svg.close(); ctx_gl.close()
     # Small charts: a phone (small thresholds), under 160 px tall, H < 330 (the core unnamed).
@@ -2013,6 +2078,18 @@ def names_cost(gl, setup):
         record('Names: at the %s the names pass takes under 1 ms (median, %s)' % (label, 'GPU' if gpu else 'software'), cost['names'] < 1, cost)
 
 
+def names_timing(browser):
+    """The names pass's cost (names_cost) on a GL page of its own at ratio 1: a timing check, so a part of its own that
+    run_gl_parts.py runs alone (TIMING_PARTS), out of names, whose pass or fail is then the names' own. The cameras are
+    the SVG page's, as in names."""
+    ctx_svg, svg = names_page(browser, 'svg', {'width': 1440, 'height': 900}, 1)
+    setup = svg.evaluate(NAME_CAMERAS)
+    ctx_svg.close()
+    ctx_gl, gl = names_page(browser, 'gl', {'width': 1440, 'height': 900}, 1)
+    names_cost(gl, setup)
+    ctx_gl.close()
+
+
 # The text atlas made again with pages of the given size (testAtlasSize, read when the programs are built).
 ATLAS_SIZE = """s => { const g = TauExplorer.graph; g.testAtlasSize = s; g.textAtlas.destroy(); g.textAtlas = TauGLTextAtlas.create(g.gl, g.measure, s); g.atlasGeneration++; g.quadsKey = null; g.render(); }"""
 
@@ -2135,23 +2212,39 @@ OWN_FLOOR = {'rings': 100, 'names': 1000}
 STRAY_LIMIT = .25
 
 
-def name_shots(svg, gl, svg_hide, gl_mode, svg_extra=None):
-    """(own part SVG, own part GL, picture SVG, picture GL). svg_hide: what is hidden on the SVG side for the base picture;
-    gl_mode: GL's testNames while its names are drawn ('names' or 'rings'). svg_extra: a style for the first SVG picture
-    (a control)."""
+def name_shots(svg, gl, svg_hide, gl_mode, svg_extra=None, keep_svg=None, keep_gl=None):
+    """(own part SVG, own part GL, picture SVG, picture GL, base SVG, base GL). svg_hide: what is hidden on the SVG side
+    for the base picture; gl_mode: GL's testNames while its names are drawn ('names' or 'rings'). svg_extra: a style for
+    the first SVG picture (a control). keep_svg / keep_gl: that page's (picture, base) from an earlier call at the same
+    camera and state, used instead of taking them again (a control that changes the other page only)."""
+    take_svg, take_gl = keep_svg is None, keep_gl is None
+    if svg_extra and not take_svg:
+        raise ValueError('name_shots: svg_extra changes the SVG picture; it cannot be kept')
     style = svg.add_style_tag(content=svg_extra) if svg_extra else None
-    gl.evaluate("m => { const g = TauExplorer.graph; g.testNames = m; g.render(); }", gl_mode)
-    settle(svg, 300); settle(gl, 300)
-    a, b = shot(svg), shot(gl)
+    if take_gl:
+        gl.evaluate("m => { const g = TauExplorer.graph; g.testNames = m; g.render(); }", gl_mode)
+    if take_svg:
+        settle(svg, 300)
+    if take_gl:
+        settle(gl, 300)
+    a = shot(svg) if take_svg else keep_svg[0]
+    b = shot(gl) if take_gl else keep_gl[0]
     if style:
         style.evaluate("e => e.remove()")
-    style = svg.add_style_tag(content=svg_hide + ' { display: none !important; }')
-    gl.evaluate("() => { const g = TauExplorer.graph; g.testNames = false; g.render(); }")
-    settle(svg, 300); settle(gl, 300)
-    base_svg, base_gl = shot(svg), shot(gl)
-    style.evaluate("e => e.remove()")
-    gl.evaluate("m => { const g = TauExplorer.graph; g.testNames = m; g.render(); }", gl_mode)
-    return a - base_svg, b - base_gl, a, b
+    style = svg.add_style_tag(content=svg_hide + ' { display: none !important; }') if take_svg else None
+    if take_gl:
+        gl.evaluate("() => { const g = TauExplorer.graph; g.testNames = false; g.render(); }")
+    if take_svg:
+        settle(svg, 300)
+    if take_gl:
+        settle(gl, 300)
+    base_svg = shot(svg) if take_svg else keep_svg[1]
+    base_gl = shot(gl) if take_gl else keep_gl[1]
+    if style:
+        style.evaluate("e => e.remove()")
+    if take_gl:
+        gl.evaluate("m => { const g = TauExplorer.graph; g.testNames = m; g.render(); }", gl_mode)
+    return a - base_svg, b - base_gl, a, b, base_svg, base_gl
 
 
 def ink_metrics(da, db, boxes, ratio):
@@ -2254,20 +2347,27 @@ def namepix_rings(browser):
     # pair once differed beyond the ring labels (1040 own pixels against 254; the next pair in the same run 254, its SVG
     # light as on ripper), which looks like a page still settling, not another font.
     name_shots(svg, gl, 'svg.tau-graph text.tau-ring-label', 'rings')
-    rings = judged(lambda: ink_metrics(*name_shots(svg, gl, 'svg.tau-graph text.tau-ring-label', 'rings')[:2], boxes, ratio), 'rings')
+    held = {}
+
+    def take():
+        held['shots'] = name_shots(svg, gl, 'svg.tau-graph text.tau-ring-label', 'rings')
+        return ink_metrics(*held['shots'][:2], boxes, ratio)
+    rings = judged(take, 'rings')
+    # The controls change one page only: the other page's pictures are the last judged pair's.
+    _, _, ra, rb, rbase_svg, rbase_gl = held['shots']
     numbers['Names: ring labels at the overview'] = rings
     record('Names: ring labels at the overview within the thresholds %s' % json.dumps(RING_LIMITS), not ink_failures(rings, RING_LIMITS) and rings['names'] >= 2, rings)
     # Measured only: the ring labels rasterised in white (as before rasterInColour).
     gl.evaluate("() => { const g = TauExplorer.graph; g.testInColour = []; g.render(); }")
-    da, db, a, b = name_shots(svg, gl, 'svg.tau-graph text.tau-ring-label', 'rings')
+    da, db, a, b, _, _ = name_shots(svg, gl, 'svg.tau-graph text.tau-ring-label', 'rings', keep_svg=(ra, rbase_svg))
     gl.evaluate("() => { const g = TauExplorer.graph; g.testInColour = null; g.render(); }")
     numbers['Names: ring labels at the overview, rasterised in white'] = ink_metrics(da, db, boxes, ratio)
     gl.evaluate("() => { const g = TauExplorer.graph; g.testNameLooks = { shift: 1 }; }")
-    da, db, a, b = name_shots(svg, gl, 'svg.tau-graph text.tau-ring-label', 'rings')
+    da, db, a, b, _, _ = name_shots(svg, gl, 'svg.tau-graph text.tau-ring-label', 'rings', keep_svg=(ra, rbase_svg))
     gl.evaluate("() => { const g = TauExplorer.graph; g.testNameLooks = null; g.render(); }")
     control = ink_metrics(da, db, boxes, ratio)
     record('Names: control, GL ring labels 1 device px right fail the offset', 'offset median' in ink_failures(control, RING_LIMITS), control)
-    da, db, a, b = name_shots(svg, gl, 'svg.tau-graph text.tau-ring-label', 'rings', svg_extra='svg.tau-graph text.tau-ring-label { display: none !important; }')
+    da, db, a, b, _, _ = name_shots(svg, gl, 'svg.tau-graph text.tau-ring-label', 'rings', svg_extra='svg.tau-graph text.tau-ring-label { display: none !important; }', keep_gl=(rb, rbase_gl))
     control = ink_metrics(da, db, boxes, ratio)
     record('Names: control, the SVG ring labels hidden fail the light', bool(ink_failures(control, RING_LIMITS)), control)
     ctx_svg.close(); ctx_gl.close()
@@ -2310,8 +2410,9 @@ def kind_light(da, db, boxes, ratio):
     return out
 
 
-def name_pix(name, svg, gl, selected=None, svg_extra=None, limits=None, record_it=True):
-    """The names' own part on both pages at their present camera: the metrics of 7.2, per kind light too."""
+def name_pix(name, svg, gl, selected=None, svg_extra=None, limits=None, record_it=True, keep_svg=None, keep_gl=None, pics=None):
+    """The names' own part on both pages at their present camera: the metrics of 7.2, per kind light too. keep_svg /
+    keep_gl: as name_shots (a control); pics: a dict, given the pictures taken ('shots')."""
     ratio = gl.evaluate("() => window.devicePixelRatio")
     limits = limits or (NAME_LIMITS if ratio == 1 else {**NAME_LIMITS, **NAME_LIMITS_RATIO})
     svg.evaluate(SVG_SETTLE)
@@ -2322,11 +2423,13 @@ def name_pix(name, svg, gl, selected=None, svg_extra=None, limits=None, record_i
     got = {}
 
     def take():
-        got['shots'] = name_shots(svg, gl, SVG_NAMES, 'names', svg_extra)
+        got['shots'] = name_shots(svg, gl, SVG_NAMES, 'names', svg_extra, keep_svg, keep_gl)
         return ink_metrics(*got['shots'][:2], [(x['x'], x['y'], x['w'], x['h']) for x in boxes], ratio)
     # A control with the SVG names hidden has no own pixels by design: judged as it is.
     m = take() if svg_extra else judged(take, 'names')
-    da, db, a, b = got['shots']
+    da, db, a, b, _, _ = got['shots']
+    if pics is not None:
+        pics['shots'] = got['shots']
     m['kinds'] = kind_light(da, db, boxes, ratio)
     fails = ink_failures(m, limits) + ['light ' + k for k, v in m['kinds'].items() if v is not None and abs(v - 1) > limits['light']]
     if record_it:
@@ -2352,29 +2455,33 @@ def namepix(browser):
         for label in wanted:
             for page in (svg, gl):
                 names_at(page, cams[label])
-            name_pix('%s ratio %g' % (label, ratio), svg, gl)
+            main = {}
+            name_pix('%s ratio %g' % (label, ratio), svg, gl, pics=main)
+            # The controls below change one page only: the other's pictures are the camera's own (main).
+            _, _, ma, mb, mbase_svg, mbase_gl = main['shots']
+            keep_svg, keep_gl = (ma, mbase_svg), (mb, mbase_gl)
             if ratio == 1 and label == 'overview':
-                m, fails = name_pix('control svg hidden', svg, gl, svg_extra=SVG_NAMES + ' { display: none !important; }', record_it=False)
+                m, fails = name_pix('control svg hidden', svg, gl, svg_extra=SVG_NAMES + ' { display: none !important; }', record_it=False, keep_gl=keep_gl)
                 record('Namepix: control, the SVG names hidden fail (light)', any(f.startswith('light') for f in fails), m)
                 for looks, want in (({'shift': 1}, 'offset median'), ({'halo': 0}, 'dark')):
                     gl.evaluate("l => { const g = TauExplorer.graph; g.testNameLooks = l; g.quadsKey = null; g.textAtlas.reset(); g.render(); }", looks)
-                    m, fails = name_pix('control', svg, gl, record_it=False)
+                    m, fails = name_pix('control', svg, gl, record_it=False, keep_svg=keep_svg)
                     gl.evaluate("() => { const g = TauExplorer.graph; g.testNameLooks = null; g.quadsKey = null; g.textAtlas.reset(); g.render(); }")
                     numbers['namepix control ' + json.dumps(looks)] = m
                     record('Namepix: control, GL testNameLooks %s fails (%s)' % (json.dumps(looks), want), any(f.startswith(want) for f in fails), {**m, 'fails': fails})
             if ratio == 1 and label == 'roadmap':
                 gl.evaluate("() => { const g = TauExplorer.graph, row = TauGLNameStyles.ROWS[TauGLNameStyles.ROW.constellation]; g.__weight = row.weight; row.weight = 700; g.textAtlas.reset(); g.measure.clear(); g.fontsVersion++; g.render(); }")
-                m, fails = name_pix('control weight', svg, gl, record_it=False)
+                m, fails = name_pix('control weight', svg, gl, record_it=False, keep_svg=keep_svg)
                 gl.evaluate("() => { const g = TauExplorer.graph, row = TauGLNameStyles.ROWS[TauGLNameStyles.ROW.constellation]; row.weight = g.__weight; g.textAtlas.reset(); g.measure.clear(); g.fontsVersion++; g.render(); }")
                 record('Namepix: control, the roadmaps\' name weight 400 -> 700 in GL\'s table fails (light)', any(f.startswith('light') for f in fails), {**m, 'fails': fails})
             if ratio == 1.25 and label == 'overview':
                 gl.evaluate("() => { const g = TauExplorer.graph; g.testNameLooks = { shift: 1 }; g.quadsKey = null; g.textAtlas.reset(); g.render(); }")
-                m, fails = name_pix('control', svg, gl, record_it=False)
+                m, fails = name_pix('control', svg, gl, record_it=False, keep_svg=keep_svg)
                 gl.evaluate("() => { const g = TauExplorer.graph; g.testNameLooks = null; g.quadsKey = null; g.textAtlas.reset(); g.render(); }")
                 numbers['namepix control {"shift": 1} ratio 1.25'] = m
                 record('Namepix: control, at 1.25 GL testNameLooks {"shift": 1} fails (offset median)', any(f.startswith('offset median') for f in fails), {**m, 'fails': fails})
                 gl.evaluate("() => { const g = TauExplorer.graph; g.alignCanvas = false; g.resize(); }"); settle(gl, 300)
-                m, fails = name_pix('control align', svg, gl, record_it=False)
+                m, fails = name_pix('control align', svg, gl, record_it=False, keep_svg=keep_svg)
                 gl.evaluate("() => { const g = TauExplorer.graph; g.alignCanvas = true; g.resize(); }"); settle(gl, 300)
                 record('Namepix: control, at 1.25 the canvas alignment off fails (sharpness)', 'sharpness' in fails, {**m, 'fails': fails})
         if ratio == 1:
@@ -3534,8 +3641,9 @@ def links_part(browser):
             focus = gl.evaluate("id => TauExplorer.graph.linkPoints(id, Array.from({ length: 101 }, (_, i) => i / 100))", first)
         elif name == 'crossing':
             focus = [gl.evaluate("() => [TauExplorer.graph.chartBox().width / 2, TauExplorer.graph.chartBox().height / 2]")]
+        pics = {}
         try:
-            result = mark_compare(label, svg, gl, kind=LINK_KIND, own='union', focus=focus)
+            result = mark_compare(label, svg, gl, kind=LINK_KIND, own='union', focus=focus, pics=pics)
         except ValueError as error:  # no pixel of the links' own (numpy: an empty mask): recorded, the next camera goes on
             record('Links %s: the links have pixels of their own on the SVG page' % name, False, str(error)[:200]); continue
         print('VALUES', label, json.dumps(result), flush=True)
@@ -3543,8 +3651,8 @@ def links_part(browser):
         # links' while its camera was at a deep scale).
         lim = 'Deep links' if name == 'long link' else 'Near links' if name in ('roadmap selected', 'roadmap hovered link') else 'Links'
         record('Screenshot %s within the %s thresholds (%s)' % (label, lim, ', '.join('%s <= %s' % item for item in limits(lim).items())), passes(result, lim), result)
-        da, db, _, _ = mark_shots(svg, gl, kind=LINK_KIND)
-        heads = heads_light(svg, gl, da, db)
+        # The heads over the same pictures (was a second mark_shots at the same camera and state).
+        heads = heads_light(svg, gl, pics['da'], pics['db'])
         numbers[label + ' heads'] = heads
         print('VALUES', label + ' heads', json.dumps(heads), flush=True)
         # Every camera has arrowhead boxes (HEAD_BOXES: all links' heads, in view or not). Where heads are expected in
@@ -3557,9 +3665,10 @@ def links_part(browser):
             record('Links %s heads: light within the arrowheads\' boxes (limit %s)' % (name, LIMITS[lim + ' heads']['light']), heads['heads'] > 0 and heads['light svg'] > 0 and heads['light'] <= LIMITS[lim + ' heads']['light'], heads)
         for control in LINK_CONTROLS_AT.get(name, []):
             gl.evaluate("t => { const g = TauExplorer.graph; g.testLinks = t; g.render(); }", dict(LINK_TESTS)[control])
-            bad = mark_compare('Control %s, %s' % (label, control), svg, gl, kind=LINK_KIND, own='union', keep=False, focus=focus)
-            cda, cdb, _, _ = mark_shots(svg, gl, kind=LINK_KIND)
-            bad_heads = heads_light(svg, gl, cda, cdb)
+            # A GL switch (testLinks): the SVG page's pictures are the camera's own; GL's taken again, once.
+            bad_pics = {}
+            bad = mark_compare('Control %s, %s' % (label, control), svg, gl, kind=LINK_KIND, own='union', keep=False, focus=focus, keep_svg=(pics['a'], pics['base_svg']), pics=bad_pics)
+            bad_heads = heads_light(svg, gl, bad_pics['da'], bad_pics['db'])
             gl.evaluate("() => { const g = TauExplorer.graph; g.testLinks = null; g.render(); }")
             record('Control %s, %s fails' % (label, control), not passes(bad, lim) or bad_heads['light'] > LIMITS[lim + ' heads']['light'], [bad, bad_heads])
     ctx_svg.close(); ctx_gl.close()
@@ -3986,7 +4095,8 @@ def live_part(browser):
                 if cname == 'overview':
                     focus = gl.evaluate("""() => { const out = []; TauExplorer.graph.debugState().live.forEach(s => { const R = s.r * s.scale + 2;
                       for (let dy = -R; dy <= R; dy += 5) for (let dx = -R; dx <= R; dx += 5) if (dx * dx + dy * dy <= R * R) out.push([s.x + dx, s.y + dy]); }); return out; }""")
-                result = mark_compare(name, svg, gl, kind=LIVE_KIND, own=True, focus=focus)
+                main = {}
+                result = mark_compare(name, svg, gl, kind=LIVE_KIND, own=True, focus=focus, pics=main)
                 print('VALUES', name, json.dumps(result), flush=True)
                 kind = 'Small live' if cname == 'overview' else 'Live'
                 record('Screenshot %s within the %s thresholds (%s)' % (name, kind, ', '.join('%s <= %s' % item for item in limits(kind).items())), passes(result, kind), result)
@@ -3999,13 +4109,17 @@ def live_part(browser):
                             at = gl.evaluate("([c, want]) => { const g = TauExplorer.graph, s = (g.liveStars || []).find(q => q.state === want); if (!s) return c;"
                                              " return { x: g.width / 2 - s.x * c.k, y: g.height / 2 - s.y * c.k, k: c.k, width: g.width, height: g.height }; }", [camera, want])
                             live_at(svg, gl, items, ages, at)
-                            base = mark_compare('%s, at the %s star' % (name, want), svg, gl, kind=LIVE_KIND, own=True)
+                            held = {}
+                            base = mark_compare('%s, at the %s star' % (name, want), svg, gl, kind=LIVE_KIND, own=True, pics=held)
                             print('VALUES', '%s, at the %s star' % (name, want), json.dumps(base), flush=True)
                             record(within('%s, at the %s star' % (name, want)), passes(base, 'Live'), base)
                         else:
                             live_at(svg, gl, items, ages, camera)
+                            held = main
+                        # testLive changes GL's page only: the SVG page's pictures are those just taken at this camera
+                        # and state (the clock is fixed: LIVE_AT), GL's taken again.
                         gl.evaluate("t => { const g = TauExplorer.graph; g.testLive = t; g.render(); }", test)
-                        bad = mark_compare('Control %s, %s' % (name, control), svg, gl, kind=LIVE_KIND, own=True, keep=False)
+                        bad = mark_compare('Control %s, %s' % (name, control), svg, gl, kind=LIVE_KIND, own=True, keep=False, keep_svg=(held['a'], held['base_svg']))
                         gl.evaluate("() => { const g = TauExplorer.graph; g.testLive = null; g.render(); }")
                         record('Control %s, %s fails' % (name, control), not passes(bad, 'Live'), bad)
         # Names over a star (z-order): a star whose halo meets a name's box; the names drawn before the stars must fail.
@@ -4207,9 +4321,10 @@ with sync_playwright() as p:
     probe.close()
     numbers['context'] = info
     record('A WebGL2 context is available', bool(info), info)
-    for part, run in (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks), ('names', names), ('namepix', namepix), ('picking', picking), ('highlight', highlight), ('stops', stops), ('hovercost', hovercost), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors),
+    for part, run in (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks),
+                      *((name, lambda b, g=group: marks(b, g)) for name, group in MARK_GROUPS.items()), ('names', names), ('namestiming', names_timing), ('namepix', namepix), ('picking', picking), ('highlight', highlight), ('stops', stops), ('hovercost', hovercost), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors),
                       ('linkmeasure', link_measure), ('links', links_part), ('picking-links', picking_links), ('card', card_part), ('stops-links', stops_links), ('liveclock', live_clock), ('fboidentity', fbo_identity), ('live', live_part), ('livetiming', live_timing), ('picking-live', picking_live)):
-        if only in (None, part):
+        if only == part or (only is None and part not in MARK_GROUPS):  # a full run: marks whole, not its pieces too
             profile_mark(part)
             run(browser)
     profile_mark('end')
