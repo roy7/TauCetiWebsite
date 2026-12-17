@@ -2,7 +2,8 @@
    its size on screen, three round dots one over another (a halo 3.4 times the core's width, a glow twice it, the core),
    the halo and glow in the item's glow colour, the core in its core colour (DISK_STAR: a theorem's gold, a
    definition's blue), at opacities by tier (a landmark's halo .09, glow .3, core 1; a header item's halo 0, glow .18,
-   core .8), all times the disk's opacity, at the item's place times the disk's scale. The SVG draws each as round caps
+   core .8), at the item's place times the disk's scale; the disk's opacity is its group's (under 1 the whole group is
+   drawn into a layer laid over the map at it: graph-gl.js, drawDisk). The SVG draws each as round caps
    on strokes of no length with non-scaling widths: here a disc's coverage each (COVERAGE_GLSL discCover), in device px.
    One instanced quad per item of the frame's list, in the list's order (painter's order): the items' data in a float
    texture (scene.js packDisk), the list a buffer of item indices sent when it changes. */
@@ -30,7 +31,7 @@ void main() {
   int i = int(a_item);
   ivec2 at = ivec2((i % ${ROW}) * 2, i / ${ROW});
   vec4 place = texelFetch(u_items, at, 0), info = texelFetch(u_items, at + ivec2(1, 0), 0);
-  float c = info.x * u_grow * (i == u_active ? 1.25 : 1.) * u_core;
+  float c = info.x * u_grow * (i == u_active ? 1.25 : 1.) * u_core;  // the core's width, CSS px (not times the box's fit: non-scaling)
   bool landmark = info.z > .5, theorem = info.y > .5;
   v_width = vec3(1.7 * c, c, .5 * c);
   v_alpha = landmark ? vec3(.09, .3, 1.) : vec3(0., .18, .8);

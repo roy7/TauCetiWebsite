@@ -5009,6 +5009,64 @@ def disk_pointer(browser):
         got.append([*st, page.evaluate("() => [TauExplorer.graph.selectedId, TauExplorer.graph.diskState]")])
     record('Disk stops: a landmark\'s stop focused hovers it with its ring; Enter selects it and the disk stays open, as on the SVG page', got[0] == got[1] and got[1][0] == pick and got[1][1] and got[1][2] == [pick, 'open'], got)
     ctx_svg.close(); ctx_gl.close()
+    disk_taps(browser)
+
+
+# A phone's taps over the open disk (checkpoint 2.2): on the SVG page each tap's click target (Blink's touch adjustment
+# included; the page's handlers kept from acting: TAP_HOOK, as record_gl_touch_fixture.py), against GL's eventPick for a
+# tap (pick.js at, else adjust and at there) at the same point of the same frame.
+TAP_HOOK = """(() => { window.__clicks = []; const keep = e => { e.stopPropagation(); if (e.type === 'mousedown') e.preventDefault(); };
+  for (const t of ['touchstart','touchend','touchmove','pointerdown','pointerup','pointermove','mousedown','mouseup','mousemove','mouseover','mouseout','mouseenter','mouseleave','dblclick'])
+    window.addEventListener(t, keep, true);
+  const idOf = r => { if (!r) return null; if (r.matches && r.matches('g.tau-label')) return 'name:' + r.getAttribute('data-label-for'); const d = r.__data__;
+    if (d && d.id) return d.id; const c = r.getAttribute('class') || ''; return /tau-core/.test(c) ? 'core' : null; };
+  window.addEventListener('click', e => { const r = e.target.closest && e.target.closest('[tabindex], g.tau-label');
+    window.__clicks.push({ x: e.clientX, y: e.clientY, id: idOf(r) }); keep(e); e.preventDefault(); }, true); })();"""
+GL_TAPS = """points => { const g = TauExplorer.graph, I = g.pickInput, P = TauGLPick, b = g.chartBox(), core = g.universe.core.id;
+  const name = h => !h ? null : h.tier === 'name' ? 'name:' + h.kind + ':' + h.id : h.tier === 'core' ? 'core' : h.id;
+  return points.map(([x, y]) => { const bx = x - b.left, by = y - b.top; let h = P.at(I, bx, by); if (!h) { const a = P.adjust(I, bx, by); if (a) h = P.at(I, a.x, a.y); } return name(h); }); }"""
+
+
+def disk_taps(browser):
+    pages = []
+    for renderer in ('svg', 'gl'):
+        ctx, page = open_page(browser, renderer, init=NO_LINKS if renderer == 'svg' else None, viewport={'width': 390, 'height': 844}, device_scale_factor=1, is_mobile=True, has_touch=True, reduced_motion='reduce')
+        page.evaluate("() => { TauExplorer.graph.setLanded({}); }")
+        home(page)
+        page.evaluate("() => { const g = TauExplorer.graph; g.setDisk('open', false); const t = g.diskTransform(); g.restoreCamera({ x: t.x, y: t.y, k: t.k, width: g.width, height: g.height }); }")
+        settle(page, 500, quiet=True)
+        pages.append((ctx, page))
+    (ctx_svg, svg), (ctx_gl, gl) = pages
+    svg.evaluate(SVG_SETTLE); gl.evaluate("() => TauExplorer.graph.render()")
+    same = svg.evaluate("() => TauExplorer.graph.captureCamera()") == gl.evaluate("() => TauExplorer.graph.captureCamera()")
+    svg.evaluate(TAP_HOOK)
+    box = svg.evaluate("() => { const b = TauExplorer.graph.chartBox(); return { left: b.left, top: b.top, width: b.width, height: b.height }; }")
+    sun = svg.evaluate("() => { const g = TauExplorer.graph, b = g.chartBox(), s = g.screenOf(g.universe.core.id); return [b.left + s.x, b.top + s.y]; }")
+    # A grid of 8 px round a point a third of the way out from the sun (where the landmarks are), and 8 px round the sun.
+    pts = []
+    for cx, cy in ((sun[0] + 70, sun[1] - 40), (sun[0], sun[1])):
+        pts += [[x, y] for y in range(int(cy - 44), int(cy + 45), 8) for x in range(int(cx - 44), int(cx + 45), 8)
+                if box['left'] + 2 < x < box['left'] + box['width'] - 2 and box['top'] + 2 < y < box['top'] + box['height'] - 2]
+    got_svg = []
+    for x, y in pts:
+        n = svg.evaluate("() => window.__clicks.length")
+        svg.touchscreen.tap(x, y)
+        try:
+            svg.wait_for_function("n => window.__clicks.length > n", arg=n, timeout=600)
+        except Exception:
+            pass
+        c = svg.evaluate("n => window.__clicks[n] || null", n)
+        got_svg.append(c['id'] if c else 'NOCLICK')
+    got_gl = gl.evaluate(GL_TAPS, pts)
+    norm = lambda v: v.replace('name:', 'name:', 1) if isinstance(v, str) else v
+    agree = sum(1 for a, b in zip(got_svg, got_gl) if a == b or (isinstance(a, str) and isinstance(b, str) and a.startswith('name:') and b.startswith('name:') and a.split(':')[-1] == b.split(':')[-1]))
+    differ = [[p, a, b] for p, a, b in zip(pts, got_svg, got_gl) if not (a == b or (isinstance(a, str) and isinstance(b, str) and a.startswith('name:') and b.startswith('name:') and a.split(':')[-1] == b.split(':')[-1]))]
+    disk_hits = sum(1 for a in got_svg if isinstance(a, str) and a.startswith('mathlib:'))
+    numbers['disk taps'] = {'taps': len(pts), 'agree': agree, 'svg taps on items': disk_hits, 'differ': differ[:20]}
+    rate = agree / max(1, len(pts))
+    record('Disk taps: a phone\'s taps over the open disk land on the SVG page\'s object, at least at G2c\'s overview rate 510/529 (%d of %d; %d on items)' % (agree, len(pts), disk_hits),
+           same and rate >= 510 / 529 and disk_hits > 10, differ[:12])
+    ctx_svg.close(); ctx_gl.close()
 
 
 import urllib.parse as _urlparse

@@ -5,8 +5,9 @@
    roadmaps' marks (routes, roadmaps, figures, layers' stars, papers) in their unhighlighted looks, with the per-frame
    pass (pass.js) that decides which are drawn and which roadmaps are resolved. Everything else on the surface exists
    and keeps its state, so that the page runs. Step G2b: the names. Step G2c: picking (pick.js), hover, clicks and the
-   cursor (hover.js), the highlight looks (program-ring.js), the keyboard stops (stops.js) and the tooltip. Links and open
-   pull requests (G3) and the disk (G4) come in later steps.
+   cursor (hover.js), the highlight looks (program-ring.js), the keyboard stops (stops.js) and the tooltip. Step G3: links
+   and open pull requests. Step G4 (DESIGN-V2-G4.md): the Mathlib disk (disk.js; its base and rules, dust, items and
+   rings, names, picks and stops).
 
    The renderer never writes onto the universe's objects (D1): its own records (progress, the stars' clocks) are kept
    here, so that an SVG graph built beside it, or after it, shares the universe safely. */
