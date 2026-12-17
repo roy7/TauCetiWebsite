@@ -147,6 +147,15 @@
     return t => (1 - w) * (1 - Math.pow(1 - t, 3)) + w * (t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
   };
 
+  // A key that stops a timed travel or a ride (review S5): not a held key's repeat (the Enter that started it), not a
+  // modifier alone, not one composing text, and not typing in a field (the search box). Pure (Node-tested).
+  const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Fn', 'FnLock', 'Hyper', 'Super', 'NumLock', 'ScrollLock', 'OS']);
+  const stopsTravel = event => {
+    if (event.repeat || event.isComposing || MODIFIERS.has(event.key)) return false;
+    const t = event.target, tag = t && t.tagName ? String(t.tagName).toUpperCase() : '';
+    return !(tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable));
+  };
+
   // The camera's methods, installed on TauGraphGL.prototype (graph-gl.js). Each is graph.js's, line for line.
   const methods = {
     footprint(id) {
@@ -175,7 +184,7 @@
       return d3.zoomIdentity.translate(this.width / 2 - (rect.x + rect.w / 2) * scale, usable / 2 - (rect.y + rect.h / 2) * scale).scale(scale);
     },
     travel(transform, animate) {
-      this.settleWheel();
+      this.settleWheel(); this.travelStopped = false;
       this.zoomHost.interrupt();
       this.pointerAtTravel = this.pointer ? this.pointer.slice() : null;
       if (!this.isCoarse) this.hoveredId = null;
@@ -184,9 +193,9 @@
       // Timed travel: its time from the path's length (travelTime); any wheel, press, touch or key stops it where it is
       // (interruptTravel). Off: 240 ms, as graph.js, input held off meanwhile (busy).
       const timed = !!this.timedTravel, duration = timed ? travelTime(this.transform, transform, this.width, this.height) : TRAVEL_MS;
-      this.travelMs = duration; this.travelling = timed; this.travelStopped = false;
+      this.travelMs = duration; this.travelling = timed;
       const done = () => { this.busy = false; this.travelling = false; document.removeEventListener('keydown', this.onTravelKey, true); };
-      if (timed) document.addEventListener('keydown', this.onTravelKey || (this.onTravelKey = () => this.interruptTravel()), true);
+      if (timed) document.addEventListener('keydown', this.onTravelKey || (this.onTravelKey = event => { if (stopsTravel(event)) this.interruptTravel(); }), true);
       this.zoomHost.transition().duration(duration).ease(timed ? travelEase(duration) : d3.easeCubicOut).call(this.zoom.transform, transform)
         .on('end.travel', () => { done(); this.scheduleFocus(); }).on(timed ? 'interrupt.travel cancel.travel' : 'interrupt.travel', done);
       return this;
@@ -343,5 +352,5 @@
   };
 
   window.TauGLCamera = { bindZoom, unbindZoom, methods, DISK_PEEK, DISK_TIMES, isNotch, ease, easeAt, easeTime, wheelCamera, NOTCH_PX, WHEEL_EASE_MS, WHEEL_FAST_MS,
-    zoomPathLength, travelTime, travelEase, TRAVEL_MS, TRAVEL_MAX_MS, QUICK_FOCUS_MS };
+    zoomPathLength, travelTime, travelEase, TRAVEL_MS, TRAVEL_MAX_MS, QUICK_FOCUS_MS, stopsTravel };
 })();

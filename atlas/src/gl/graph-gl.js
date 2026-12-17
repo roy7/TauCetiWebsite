@@ -734,7 +734,7 @@
       const st = this.linkState, u = this.universe, link = st && st.links.find(l => l.id === id);
       const A = link && u.byId.get(link.source), B = link && u.byId.get(link.target);
       if (!A || !B || !Number.isFinite(A.x) || !Number.isFinite(B.x)) return false;
-      this.settleWheel();
+      this.settleWheel(); this.travelStopped = false;
       const t = this.transform, k = t.k, w = this.width, h = this.height, centre = [(w / 2 - t.x) / k, (h / 2 - t.y) / k];
       const view = { x0: -t.x / k, y0: -t.y / k, x1: (w - t.x) / k, y1: (h - t.y) / k };
       const end = TauGLLinks.rideEnd([{ id: A.id, x: A.x, y: A.y }, { id: B.id, x: B.x, y: B.y }], view, centre, this.linkOwnerId());
@@ -749,7 +749,8 @@
       if (!this.isCoarse) this.hoveredId = null;
       if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) { this.zoomHost.call(this.zoom.transform, target); arrive(); this.scheduleFocus(); return true; }
       const path = TauGLLinks.ridePath(centre, [end.x, end.y], k, Math.min(w, h)), kept = this.zoom.interpolate();
-      const onKey = () => this.zoomHost.interrupt(), done = () => { document.removeEventListener('keydown', onKey, true); this.zoom.interpolate(kept); this.busy = false; this.riding = null; };
+      // A key stops the ride; with timed travel, only a key that would stop a travel (camera.js, stopsTravel; review S5).
+      const onKey = event => { if (!this.timedTravel || TauGLCamera.stopsTravel(event)) { if (this.timedTravel) this.travelStopped = true; this.zoomHost.interrupt(); } }, done = () => { document.removeEventListener('keydown', onKey, true); this.zoom.interpolate(kept); this.busy = false; this.riding = null; };
       document.addEventListener('keydown', onKey, true);
       this.busy = true; this.riding = { id, to: end.id, k, duration: path.duration, kMid: path.kMid };
       this.zoom.interpolate(path.interpolate);

@@ -162,3 +162,13 @@ test('speck spread: the hash is spread evenly, so the specks\' mean area (their 
   assert.equal(G.speckWidth(f(12.5), f(-3.25)), G.speckWidth(f(12.5), f(-3.25)));
   for (const [x, y] of sets.random.slice(0, 1000)) { const w = G.speckWidth(x, y); assert.ok(w * w >= .35 && w * w <= 1.65 && w <= G.SPREAD_MAX); }
 });
+
+test('timed travel: a key stops a travel, but not a held key\'s repeat, a modifier alone, composing, or typing in a field (review S5)', () => {
+  const k = (key, extra = {}) => ({key, repeat: false, isComposing: false, target: {tagName: 'BODY', isContentEditable: false}, ...extra});
+  assert.ok(C.stopsTravel(k('Enter'))); assert.ok(C.stopsTravel(k('ArrowLeft'))); assert.ok(C.stopsTravel(k('Escape'))); assert.ok(C.stopsTravel(k('a', {target: null})));
+  assert.ok(!C.stopsTravel(k('Enter', {repeat: true})));
+  for (const m of ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock']) assert.ok(!C.stopsTravel(k(m)), m);
+  assert.ok(!C.stopsTravel(k('a', {isComposing: true})));
+  for (const tag of ['INPUT', 'input', 'TEXTAREA', 'SELECT']) assert.ok(!C.stopsTravel(k('a', {target: {tagName: tag}})), tag);
+  assert.ok(!C.stopsTravel(k('a', {target: {tagName: 'DIV', isContentEditable: true}})));
+});
