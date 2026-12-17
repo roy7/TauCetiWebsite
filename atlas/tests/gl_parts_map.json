@@ -7,7 +7,7 @@
   "mark pictures": ["marks-core", "marks-deep", "marks-variants", "screenshots", "clouds", "highlight", "fboidentity", "export", "fallback"],
   "name pictures": ["names-place", "names-more", "names-atlas", "namepix", "fboidentity", "export", "fallback"],
   "link pictures": ["links", "linkmeasure", "card", "stops-links", "fboidentity", "export"],
-  "pointer": ["picking", "picking-links", "picking-live", "highlight", "card", "fallback", "stops", "stops-links", "session", "hovercost", "equivalence-g3"]
+  "pointer": ["picking", "picking-links", "picking-live", "highlight", "card", "fallback", "stops", "stops-links", "session", "hovercost", "sticky", "equivalence-g3"]
  },
  "files": {
   "src/gl/program-dust.js": ["base pictures"],
@@ -35,11 +35,12 @@
   "src/gl/stops.js": ["stops", "stops-links", "fallback", "session", "equivalence-g3"],
   "tests/validate_gl_browser.py": "by_function",
   "tests/validate_equivalence_browser.py": "by_function",
+  "tests/validate_gl_sticky_browser.py": ["sticky"],
   "tests/build_equivalence_site.sh": ["equivalence-g3"],
   "tests/rebundle_equivalence_site.py": ["equivalence-g3"]
  },
  "none": ["tests/*.test.mjs", "tests/fixtures/*", "tests/test_*.py", "tests/record_gl_*.py", "tests/validate_browser.py", "tests/validate_blueprints_browser.py",
           "tests/validate_disk_browser.py", "tests/validate_items_browser.py", "tests/validate_lazy_browser.py", "tests/validate_live_snapshot_browser.py",
-          "tests/validate_query_browser.py", "tests/validate_tauceti_browser.py", "tests/check_gl_tests.py", "tests/gl_parts_map.json", "tests/gl_part_times.json",
+          "tests/validate_query_browser.py", "tests/validate_tauceti_browser.py", "tests/check_gl_tests.py", "tests/glbench.js", "tests/gl_parts_map.json", "tests/gl_part_times.json",
           "*.md", "/*.md", "/review/*", "/tracker/*", "/examples/*"]
 }

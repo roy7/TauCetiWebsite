@@ -42,6 +42,9 @@ Timing parts (TIMING_PARTS: hovercost, namestiming, livetiming) measure millisec
 run on a quiet machine: they are not in the default list; --with-timing runs them one at a time after the others
 have ended, and --parts timing runs them alone (one at a time).
 
+sticky (OTHER_PARTS) runs validate_gl_sticky_browser.py on the site (as the equivalence shards find it: --eq-site DIR or
+the page URL), on the GPU Chrome with --gpu; one check, passed when the script exits 0. In the full run.
+
 --pin (software runs): each part pinned to its own share of the cores this runner may use (its affinity, e.g.
 taskset -c 64-71): N slots of cores/N each; when no part is waiting, the cores of finished slots go to the parts still
 running. Off by default: measured on rh-b (8 cores, jobs 4) every part about twice as slow with 2 cores each.
@@ -80,6 +83,9 @@ PARTS = ['names-more', 'names-place', 'names-atlas', 'clouds', 'screenshots', 'n
          'highlight', 'fallback', 'session', 'shapes']
 # Step G3's parts (DESIGN-V2-G3.md 10.2): --parts g3.
 PARTS_G3 = ['links', 'live', 'card', 'picking-links', 'stops-links', 'fboidentity', 'picking-live', 'linkmeasure', 'liveclock']  # longest first (software, rh-b 2026-12-16)
+# Other browser checks run as parts of their own: sticky (validate_gl_sticky_browser.py SITE [--chrome GL_CHROME with
+# --gpu]: GL's sticky focus option, on and off against SVG; passes when its exit status is 0). In the full run.
+OTHER_PARTS = ['sticky']
 # Timing checks: run alone, one at a time (--with-timing, --parts timing).
 TIMING_PARTS = ['hovercost', 'namestiming', 'livetiming']
 ALIASES = {'g3': PARTS_G3, 'timing': TIMING_PARTS}
@@ -133,7 +139,10 @@ def gpu_present():
 
 
 def command(part, args, report=None):
-    """part: a GL suite part, or equivalence-g3:A,B,C (one process for those sequences; scope g2c for equivalence-gl:)."""
+    """part: a GL suite part, sticky, or equivalence-g3:A,B,C (one process for those sequences; scope g2c for equivalence-gl:)."""
+    if part == 'sticky':
+        chrome = (args[args.index('--chrome') + 1] if '--chrome' in args else os.environ.get('GL_CHROME')) if '--gpu' in args else None
+        return [sys.executable, str(HERE / 'validate_gl_sticky_browser.py'), str(site_of(args)), *(['--chrome', chrome] if chrome else [])]
     if not part.startswith('equivalence-gl:') and not part.startswith('equivalence-g3:'):
         return [sys.executable, str(HERE / 'validate_gl_browser.py'), '--only', part, *args]
     return [sys.executable, str(HERE / 'validate_equivalence_browser.py'), '--renderers', 'svg,gl', '--site', str(site_of(args)), '--scope', 'g3' if part.startswith('equivalence-g3:') else 'g2c',
@@ -194,8 +203,8 @@ def changed_parts(base, jobs, with_timing):
     import select_gl_parts
     got, _ = select_gl_parts.select(base, all_seqs=list(EQUIVALENCE_G3), out=lambda t: print(t, flush=True))
     if got == select_gl_parts.EVERYTHING:
-        got = PARTS + PARTS_G3 + ['equivalence-g3']
-        print('selected: everything (G1-G2c, G3, equivalence-g3)', flush=True)
+        got = PARTS + PARTS_G3 + OTHER_PARTS + ['equivalence-g3']
+        print('selected: everything (G1-G2c, G3, sticky, equivalence-g3)', flush=True)
     timing = [p for p in got if p in TIMING_PARTS]
     if timing and not with_timing:
         print('timing parts selected but not run (add --with-timing on a quiet machine): ' + ', '.join(timing), flush=True)
@@ -269,13 +278,13 @@ def main():
         weight = lambda s: eq_times.get(s, EQUIVALENCE_G3.get(s, 10) * 3.)
         for group in (shard(seqs, weight, shards) if len(seqs) > 1 else [seqs]):
             jobs_list.append(('%s:%s' % (scope, ','.join(group)), sum(weight(s) for s in group)))
-    order = {p: i for i, p in enumerate(PARTS + PARTS_G3)}
+    order = {p: i for i, p in enumerate(PARTS + PARTS_G3 + OTHER_PARTS)}
     jobs_list += [(p, measured.get(p, math.inf)) for p in parts]
     # Longest first; unknown parts (inf) first, in the built-in order.
     jobs_list.sort(key=lambda j: (-j[1], order.get(j[0], -1)))
 
     # --svg-refs-check N: N GL suite parts (not the timing parts, always live) check their played-back references.
-    suite = [j[0] for j in jobs_list if not j[0].startswith('equivalence-')]
+    suite = [j[0] for j in jobs_list if not j[0].startswith('equivalence-') and j[0] not in OTHER_PARTS]
     checked = set(random.sample(suite, min(refs_check, len(suite)))) if refs_check and ('--svg-refs' not in args or args[args.index('--svg-refs') + 1] != 'off') else set()
     if checked:
         print('svg-refs check in: ' + ', '.join(sorted(checked)), flush=True)
@@ -307,6 +316,11 @@ def main():
         r['log'].close()
         text = r['path'].read_text(errors='replace')
         wall = round(time.time() - r['t0'])
+        if part in OTHER_PARTS:
+            rc = r['proc'].returncode
+            done[part] = {'rc': rc, 'pass': int(rc == 0), 'fail': int(rc != 0), 'wall': wall}
+            print(part, json.dumps(done[part]), flush=True)
+            return
         if not part.startswith('equivalence-'):
             done[part] = {'rc': r['proc'].returncode, 'pass': len(re.findall(r'^PASS ', text, re.M)),
                           'fail': len(re.findall(r'^FAIL ', text, re.M)), 'wall': wall}
