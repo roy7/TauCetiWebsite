@@ -19,6 +19,7 @@ uniform vec2 u_theta;    // its angle, radians, two parts
 uniform vec2 u_er;       // the unit vector from Mathlib towards the camera
 uniform vec2 u_twoPi;    // 2π in two parts
 uniform vec2 u_ruleInner;// where the sector rules start now (the open disk's rim moves it), two parts
+uniform vec4 u_disk;     // the Mathlib disk's scale and opacity this frame, and the checks' factors on its base's and rules' alpha
 uniform float u_one;     // 1: keeps the compiler from simplifying the two-sums (twoSum)
 const float PI = 3.141592653589793;
 `;
@@ -30,6 +31,7 @@ ${POLAR_GLSL}
 uniform highp sampler2D u_galaxies;
 uniform vec3 u_accent;
 uniform vec3 u_tint;
+uniform vec3 u_diskFill;
 in vec4 a_pos;
 in vec4 a_off;
 in vec4 a_radii;
@@ -73,7 +75,10 @@ void main() {
   int kind = int(a_info.x + .5), piece = int(a_info.y + .5), galaxy = int(a_info.z + .5);
   float alpha = a_info.w;
   vec3 rgb = u_accent;
-  if (kind >= 2) {
+  // The disk's base (4) and rules (5): at the disk's opacity (graph.js, the group's), scaled about Mathlib.
+  float scale = kind >= 4 ? u_disk.x : 1.;
+  if (kind >= 4) { alpha *= u_disk.y * (kind == 4 ? u_disk.z : u_disk.w); if (kind == 4) rgb = u_diskFill; }
+  else if (kind >= 2) {
     vec4 row = texelFetch(u_galaxies, ivec2(galaxy, 1), 0);
     alpha = kind == 2 ? row.x : row.y;
     if (kind == 2) rgb = u_tint;
@@ -83,11 +88,13 @@ void main() {
   if (alpha <= 0.) { gl_Position = vec4(2., 2., 2., 1.); return; }  // not seen: nothing to rasterise
   float Nk = (u_N.x + u_N.y) * u_k;
   if (kind == 0) v_a = vec4(radial(a_radii.xy), 0., 0., 0.);
-  else if (kind == 1) {
+  else if (kind == 1 || kind == 5) {
     vec2 sv = sinVersine(turn(a_angles.xy));
     // How far past the rule's inner end and its outer end the camera's foot on the rule lies, in px.
-    v_a = vec4(sv.x, 1. - sv.y, radial(u_ruleInner) - Nk * sv.y, radial(a_radii.zw) - Nk * sv.y);
-  } else {
+    vec2 inner = kind == 1 ? u_ruleInner : a_radii.xy * scale;
+    v_a = vec4(sv.x, 1. - sv.y, radial(inner) - Nk * sv.y, radial(a_radii.zw * scale) - Nk * sv.y);
+  } else if (kind == 4) v_a = vec4(0., radial(a_radii.zw * scale), 0., 0.);
+  else {
     vec2 s0 = sinVersine(turn(a_angles.xy)), s1 = sinVersine(turn(a_angles.zw));
     float span = (a_angles.z - a_angles.x) + (a_angles.w - a_angles.y);
     v_a = vec4(radial(a_radii.xy), radial(a_radii.zw), span > PI ? 1. : 0., 0.);
@@ -95,9 +102,9 @@ void main() {
   }
   // The bounding triangles: the base point pushed along the radius and across it by a margin (and, outwards from an
   // arc, by its chords' sagitta at this scale), so that every pixel the mark covers is inside them.
-  vec2 base = toScreen(a_pos), dir = length(a_pos.xy) > 0. ? normalize(a_pos.xy) : vec2(1., 0.), across = vec2(-dir.y, dir.x);
-  float margin = kind == 1 || piece >= 2 ? 3.5 : 2.5;
-  gl_Position = toClip(base + dir * a_off.x * (margin + a_off.z * u_k) + across * a_off.y * margin);
+  vec2 base = toScreen(a_pos * scale), dir = length(a_pos.xy) > 0. ? normalize(a_pos.xy) : vec2(1., 0.), across = vec2(-dir.y, dir.x);
+  float margin = kind == 1 || kind == 5 || piece >= 2 ? 3.5 : 2.5;
+  gl_Position = toClip(base + dir * a_off.x * (margin + a_off.z * scale * u_k) + across * a_off.y * margin);
 }`;
 
   const FRAGMENT = `#version 300 es
@@ -121,7 +128,8 @@ void main() {
   float out_ = a > 0. ? qr + b * b / (rho + a) : rho - Nk;
   float cover;
   if (v_kind.x == 0) cover = strokeCover((v_a.x + out_) * s, s);
-  else if (v_kind.x == 1) {
+  else if (v_kind.x == 4) cover = edgeCover(-(v_a.y + out_) * s);
+  else if (v_kind.x == 1 || v_kind.x == 5) {
     float across = a * v_a.x + b * v_a.y, along = qr * v_a.y - b * v_a.x;
     cover = strokeCover(across * s, s) * edgeCover((v_a.z + along) * s) * edgeCover(-(v_a.w + along) * s);
   } else {
@@ -146,9 +154,9 @@ void main() {
 }`;
 
   function create(gl) {
-    const uniforms = [...CAMERA_UNIFORMS, 'u_N', 'u_theta', 'u_er', 'u_twoPi', 'u_ruleInner', 'u_one', 'u_galaxies', 'u_accent', 'u_tint'];
+    const uniforms = [...CAMERA_UNIFORMS, 'u_N', 'u_theta', 'u_er', 'u_twoPi', 'u_ruleInner', 'u_one', 'u_galaxies', 'u_accent', 'u_tint', 'u_disk', 'u_diskFill'];
     const prog = TauGL.program(gl, 'polar', VERTEX, FRAGMENT, TauGLScene.POLAR_LAYOUT.map(([name]) => name), uniforms);
-    const accent = TauGLScene.rgb(TauGLScene.colours.ACCENT), tint = TauGLScene.rgb(TauGLScene.colours.TINT);
+    const accent = TauGLScene.rgb(TauGLScene.colours.ACCENT), tint = TauGLScene.rgb(TauGLScene.colours.TINT), diskFill = TauGLScene.rgb('#9fb3c8');
     let mesh = null, ranges = null;
     return {
       upload(scene) {
@@ -156,15 +164,18 @@ void main() {
         ranges = scene.polar.ranges;
         if (scene.polar.data.length) mesh = TauGL.vertexArray(gl, prog, scene.polar.data, TauGLScene.POLAR_LAYOUT, 0);
       },
-      // part: 'guides', 'tints' or 'outlines'; table: the galaxies' table texture (graph-gl.js).
+      // part: 'guides', 'tints', 'outlines' or 'disk'; table: the galaxies' table texture (graph-gl.js). The disk's
+      // look (frame.disk: s, o, and the checks' base and rules factors): nothing is drawn while its scale is 0.
       draw(frame, part, table) {
-        const range = ranges && ranges[part];
-        if (!mesh || !range || !range[1]) return 0;
+        const range = ranges && ranges[part], disk = frame.disk;
+        if (!mesh || !range || !range[1] || (part === 'disk' && !(disk && disk.s > 0 && disk.o > 0))) return 0;
         gl.useProgram(prog.program); TauGL.setCamera(gl, prog, frame);
         const u = prog.uniforms, p = frame.polar;
         gl.uniform2f(u.u_N, p.N[0], p.N[1]); gl.uniform2f(u.u_theta, p.theta[0], p.theta[1]); gl.uniform2f(u.u_er, p.er[0], p.er[1]);
         gl.uniform2f(u.u_twoPi, p.twoPi[0], p.twoPi[1]); gl.uniform2f(u.u_ruleInner, p.ruleInner[0], p.ruleInner[1]); gl.uniform1f(u.u_one, 1);
         gl.uniform3f(u.u_accent, accent[0], accent[1], accent[2]); gl.uniform3f(u.u_tint, tint[0], tint[1], tint[2]);
+        gl.uniform3f(u.u_diskFill, diskFill[0], diskFill[1], diskFill[2]);
+        gl.uniform4f(u.u_disk, disk ? disk.s : 0, disk ? disk.o : 0, disk && disk.base !== undefined ? disk.base : 1, disk && disk.rules !== undefined ? disk.rules : 1);
         gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, table); gl.uniform1i(u.u_galaxies, 0);
         gl.bindVertexArray(mesh.vao); gl.drawArrays(gl.TRIANGLES, range[0], range[1]); gl.bindVertexArray(null);
         return 1;
