@@ -156,6 +156,13 @@
   // The cursor over pick (7): every tier that takes the pointer in G2c shows the pointer cursor.
   function cursorOf(pick) { return pick ? 'pointer' : ''; }
 
+  // ----- drag, no hover (graph-gl.js, dragNoHover) -----
+  // Whether a held press has become a drag: the camera moved since the press, or the pointer went past d3-zoom's click
+  // distance (camera.js, clickDistance 6) from the press's place.
+  function pressDragged(press, x, y, cameraMoved, distance = 6) {
+    return !!cameraMoved || (!!press && (x - press[0]) * (x - press[0]) + (y - press[1]) * (y - press[1]) > distance * distance);
+  }
+
   // ----- sticky focus (graph-gl.js, stickyFocus) -----
   // s (the graph itself): { stickyFocus, focusHover, isCoarse, hoveredId, selectedId, selectedLinkId, linkPin }. The
   // object whose links are drawn: without sticky focus, or while the hover is a keyboard stop's focus (focusHover: the
@@ -171,5 +178,5 @@
   // offering onPick, and not the object already selected) or 'select' (open it: graph.js's onSelect).
   function chooseAction(sticky, id, selectedId, canPick) { return sticky && canPick && id !== selectedId ? 'pick' : 'select'; }
 
-  window.TauGLHover = { chooseAction, linkOwner, create, move, out, frame, reset, press, release, cancel, click, boxClick, clickAction, pressFocus, cursorOf, key, owner, keepsHover, NODE, STOP };
+  window.TauGLHover = { pressDragged, chooseAction, linkOwner, create, move, out, frame, reset, press, release, cancel, click, boxClick, clickAction, pressFocus, cursorOf, key, owner, keepsHover, NODE, STOP };
 })();

@@ -335,3 +335,13 @@ test('a pan drag keeps the hover: its moves (picked on the last drawn frame) mak
   ({g} = run(drag, {g: {hoveredId: 'r1'}, under: R1}));
   assert.equal(g.hoveredId, null);
 });
+
+test('drag, no hover: a held press becomes a drag when the camera moves or past the click distance', () => {
+  const at = [100, 100];
+  assert.equal(H.pressDragged(at, 100, 100, false), false);
+  assert.equal(H.pressDragged(at, 104, 104, false), false); // 5.7 px: still a press
+  assert.equal(H.pressDragged(at, 106, 100, false), false); // exactly 6 px: d3-zoom's click distance is not passed
+  assert.equal(H.pressDragged(at, 106, 101, false), true);
+  assert.equal(H.pressDragged(at, 100, 100, true), true);
+  assert.equal(H.pressDragged(null, 500, 500, false), false);
+});

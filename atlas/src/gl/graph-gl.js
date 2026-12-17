@@ -115,6 +115,14 @@
       // the page's details panel; a phone's lower sheet) or within 24 px of its edge is brought just above it, the camera panned (no zoom)
       // by travel (camera.js, revealShift; reveal). Keyboard, panel and catalogue selections are not. Off: as before.
       this.tapReveal = window.TauGLTapReveal !== false; this.revealJob = 0; this.revealed = null;
+      // Drag, no hover (on unless window.TauGLDragNoHover = false; the comparing checks switch it off): while the mouse's
+      // main button is held after a press on the canvas (held), its moves start no hover (no highlight, tooltip, cursor or
+      // peek) and no frame re-picks; the hover of the press stays until the press becomes a drag (hover.js, pressDragged:
+      // the camera moved, or past the click distance), then it is cleared. The release picks once at the pointer's place
+      // (hoverFrame). The moves are picked before d3-zoom moves the camera for them (onMouseMove runs first), against the
+      // frame drawn before: the place under the pointer lags the map by a move, which is what lit what the pointer passed.
+      // A tap's mouse events (from touch) are not held. Off: as before.
+      this.dragNoHover = window.TauGLDragNoHover !== false; this.held = null;
       // focusHover: the hover was set by a keyboard stop's focus (stopFocus), not the mouse: the keyboard's path keeps
       // graph.js's rule (the focused object's links, so that Tab reaches them) with or without sticky focus.
       this.focusHover = false;
@@ -524,7 +532,17 @@
       this.onMouseMove = event => {
         if (this.destroyed) return;
         this.coverMemo = null;
-        const m = this.hover;
+        const m = this.hover, held = this.held;
+        if (held) {
+          // Drag, no hover: the place kept (for the release's pick), nothing picked; the press's hover cleared once it drags.
+          m.lastMouse = [event.clientX, event.clientY]; m.hitAt = this.exactOf(event);
+          const t = this.transform;
+          if (!held.dragged && TauGLHover.pressDragged(held.at, event.clientX, event.clientY, t.x !== held.t.x || t.y !== held.t.y || t.k !== held.t.k)) {
+            held.dragged = true;
+            if (m.under) { this.applyHover(TauGLHover.out(m, this.hoverView(), false)); this.tooltip.out(); }
+          }
+          return;
+        }
         const started = performance.now(), tap = event.target === canvas ? this.eventPick(event) : null;
         m.lastMouse = [event.clientX, event.clientY]; m.hitAt = tap ? tap.at : this.exactOf(event);
         if (tap) {
@@ -545,6 +563,8 @@
         clearTimeout(this.pressTimer);
         this.tooltip.press();
         this.freshFrame(); this.pressPoint = [event.clientX, event.clientY];
+        const caps = event.sourceCapabilities;
+        if (this.dragNoHover && !(caps && caps.firesTouchEvents)) { const t = this.transform; this.held = { at: [event.clientX, event.clientY], t: { x: t.x, y: t.y, k: t.k }, dragged: false }; }
         const pick = this.eventPick(event).hit;
         TauGLHover.press(this.hover, pick);
         // A press focuses what it lands on if that has a stop (1.4.6, 5.4); elsewhere the browser's default focuses the body.
@@ -567,6 +587,8 @@
         TauGLHover.release(this.hover, event.target === canvas ? this.eventPick(event).hit : null, event.target === canvas);
         clearTimeout(this.pressTimer);
         this.pressTimer = setTimeout(() => TauGLHover.cancel(this.hover), 0);
+        // Drag, no hover: the hover at rest, picked once at the release's place against the camera as it is.
+        if (this.held) { this.held = null; this.hover.lastMouse = [event.clientX, event.clientY]; this.hover.hitAt = this.exactOf(event); this.freshFrame(); this.hoverFrame(); }
       };
       // A click on the canvas: the action of the press's picks (hover.js, clickAction). d3-zoom stops the click that
       // ends a drag. Within 700 ms of a pinch a mark's click is ignored, the background's is not (graph.js).
@@ -576,7 +598,7 @@
         this.freshFrame();
         this.clicked(TauGLHover.click(this.hover, this.eventPick(event).hit, Date.now() < this.suppressClicksUntil));
       };
-      this.onCancel = () => { this.pointerHit = null; clearTimeout(this.pressTimer); TauGLHover.cancel(this.hover); this.tooltip.hide(); };
+      this.onCancel = () => { this.held = null; this.pointerHit = null; clearTimeout(this.pressTimer); TauGLHover.cancel(this.hover); this.tooltip.hide(); };
       this.onTooltipHide = () => this.tooltip.hide();
       // Tab flushes a due refresh of the stops before the browser moves focus (5.2), as graph.js's tabKey settles a drag.
       // Any key may open something over the resting mouse (a dialog): the remembered cover test (covered) is dropped.
@@ -866,6 +888,7 @@
     // the names placed again, a scroll that moved the box), and Chrome's hover update would see it (1.4.2). The geometry
     // first; the page's layout (the cover test) only where the answer differs from what is under.
     hoverFrame() {
+      if (this.held) return;
       const m = this.hover, at = m && m.lastMouse && (m.hitAt || m.lastMouse), rect = this.frameRect, input = this.pickInput;
       if (!at || !rect || !input) return;
       const x = at[0] - rect.left, y = at[1] - rect.top, [bw, bh] = this.box && this.box[0] > 0 ? this.box : [this.width, this.height];

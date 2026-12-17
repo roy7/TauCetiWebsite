@@ -39,7 +39,7 @@ args = sys.argv[2:]
 CHROME = args[args.index('--chrome') + 1] if '--chrome' in args else os.environ.get('GL_CHROME')
 VP = tuple(map(int, (args[args.index('--vp') + 1] if '--vp' in args else '1280x800').split('x')))
 REPORT = args[args.index('--report') + 1] if '--report' in args else None
-ONLY = set((args[args.index('--only') + 1] if '--only' in args else 'wheel,travel,focus,specks,fade,reveal').split(','))
+ONLY = set((args[args.index('--only') + 1] if '--only' in args else 'wheel,travel,focus,specks,fade,reveal,drag').split(','))
 
 BASE = ['--hide-scrollbars', '--disable-dev-shm-usage', '--disable-background-timer-throttling', '--disable-renderer-backgrounding']
 GL_GPU = ['--use-gl=angle', '--use-angle=gl-egl', '--ignore-gpu-blocklist', '--enable-gpu']
@@ -74,7 +74,7 @@ WHEEL_EVENT = """(src) => { const o = (new Function('return ' + src))(), g = Tau
 BOX = """() => { const b = TauExplorer.graph.chartBox(); return [b.left, b.top, b.width, b.height]; }"""
 
 # The GL feel options off (graph-gl.js; validate_gl_browser.py, FEEL_OFF): the same switches.
-FEEL_OFF = 'window.TauGLEasedWheel = false; window.TauGLTimedTravel = false; window.TauGLQuickFocus = false; window.TauGLSpeckSpread = false; window.TauGLIdleNames = false; window.TauGLDiskNameFade = false; window.TauGLTapReveal = false;'
+FEEL_OFF = 'window.TauGLEasedWheel = false; window.TauGLTimedTravel = false; window.TauGLQuickFocus = false; window.TauGLSpeckSpread = false; window.TauGLIdleNames = false; window.TauGLDiskNameFade = false; window.TauGLTapReveal = false; window.TauGLDragNoHover = false;'
 
 results, failures = {}, []
 
@@ -482,6 +482,73 @@ def check_reveal(b, origin):
         record('reveal %s: no page errors' % label, not errs, errs)
 
 
+# Drag, no hover: a roadmap in the middle of the box that picks as itself, and an empty spot left of it from which a
+# straight jump of the pointer lands on it: [roadmap x, y, id, empty x, y] in client pixels, or null.
+DRAG_SPOT = """() => { const g = TauExplorer.graph, b = g.chartBox();
+  for (const c of g.universe.constellations || []) { const p = g.screenOf(c.id); if (!p || p.x < b.width * .4 || p.x > b.width * .8 || p.y < b.height * .25 || p.y > b.height * .75) continue;
+    const hit = g.pick(p.x, p.y); if (!hit || hit.id !== c.id) continue;
+    for (let d = 60; d < b.width * .35; d += 7) { const ex = p.x - d; if (g.pick(ex, p.y) == null && g.pick(ex - 4, p.y) == null && g.pick(ex + 4, p.y) == null) return [b.left + p.x, b.top + p.y, c.id, b.left + ex, b.top + p.y]; } }
+  return null; }"""
+HOVER_STATE = """() => { const g = TauExplorer.graph, u = g.hover.under, lit = window.__lit || []; window.__lit = [];
+  return { hovered: g.hoveredId, under: u ? u.id : null, cursor: g.canvas.style.cursor || '', selected: g.selectedId, lit: [...new Set(lit)] }; }"""
+# Every hover the page applies, between two reads (a flash lasts a frame, shorter than a read's round trip).
+LIT_LOG = """() => { const g = TauExplorer.graph; if (g.__litLog) return; g.__litLog = true; const own = g.applyHover;
+  g.applyHover = function (w) { own.call(this, w); const u = this.hover.under; if (this.hoveredId || u || this.canvas.style.cursor) (window.__lit = window.__lit || []).push(this.hoveredId || (u && u.id) || 'cursor'); }; }"""
+
+
+def check_drag(b, origin):
+    pages = {on: open_page(b, origin, on) for on in (True, False)}
+    record('drag: the option is on by default and off with the switch', pages[True][1].evaluate('TauExplorer.graph.dragNoHover') is True and pages[False][1].evaluate('TauExplorer.graph.dragNoHover') is False)
+    rows = {}
+    for on, (ctx, page, errs) in pages.items():
+        page.evaluate(IDLE)
+        spot = page.evaluate(DRAG_SPOT)
+        if not spot: rows[on] = None; continue
+        rx, ry, rid, ex, ey = spot; row = {'id': rid}
+        home = page.evaluate(CAM)['t']; page.evaluate(LIT_LOG)
+        # (1) Press on the empty spot, one quick jump of the pointer onto the roadmap (picked against the frame drawn
+        # before d3-zoom moves the camera for it: the roadmap is what the pointer passes), then steps on: the states seen.
+        page.mouse.move(ex, ey); page.evaluate(IDLE); page.evaluate(HOVER_STATE); page.mouse.down()
+        seen = []
+        page.mouse.move(rx, ry); seen.append(page.evaluate(HOVER_STATE))
+        for i in range(1, 6):
+            page.mouse.move(rx + 8 * i, ry); seen.append(page.evaluate(HOVER_STATE))
+            page.wait_for_timeout(20); seen.append(page.evaluate(HOVER_STATE))
+        page.mouse.up(); page.wait_for_timeout(60); page.evaluate(IDLE)
+        row['jump'] = seen; row['jump_after'] = page.evaluate(HOVER_STATE)
+        # (2) Press on the roadmap, a drag of 5 steps (the map moves with the pointer, the roadmap stays under it), release
+        # with no move after: the hover during and after.
+        page.evaluate(SET, home); page.evaluate(IDLE)
+        page.mouse.move(rx, ry); page.evaluate(IDLE); row['rest'] = page.evaluate(HOVER_STATE)
+        page.mouse.down(); row['pressed'] = page.evaluate(HOVER_STATE); page.evaluate(HOVER_STATE)
+        during = []
+        for i in range(1, 6):
+            page.mouse.move(rx + 9 * i, ry + 3 * i); page.wait_for_timeout(20); during.append(page.evaluate(HOVER_STATE))
+        page.mouse.up(); row['during'] = during; row['released'] = page.evaluate(HOVER_STATE)
+        page.wait_for_timeout(60); page.evaluate(IDLE); row['after'] = page.evaluate(HOVER_STATE)
+        # (3) Press and release on the roadmap (a click): it is selected, its hover kept.
+        page.evaluate(SET, home); page.evaluate(IDLE)
+        page.mouse.move(rx, ry); page.evaluate(IDLE); page.mouse.down(); row['click_pressed'] = page.evaluate(HOVER_STATE)
+        page.mouse.up(); page.wait_for_timeout(150); page.evaluate(IDLE); row['click'] = page.evaluate(HOVER_STATE)
+        rows[on] = row
+    print(json.dumps({'drag': rows}), flush=True); results['drag'] = rows
+    a, z = rows[True], rows[False]
+    if not (a and z):
+        record('drag: a roadmap and an empty spot found on both pages', False, rows)
+    else:
+        lit = lambda st: st['hovered'] or st['under'] or st['cursor'] or st['lit']
+        record('drag (on): a quick jump of the held pointer over a roadmap lights nothing during the drag', not any(lit(st) for st in a['jump']), a['jump'])
+        record('drag (off, as before): the same jump lights what the pointer passes (the reported flash)', any(lit(st) for st in z['jump']), z['jump'])
+        record('drag (on): a press on the roadmap keeps its hover until the drag, none during it', a['rest']['hovered'] == a['id'] and a['pressed']['hovered'] == a['id'] and not any(lit(st) for st in a['during']), a)
+        record('drag (on): the release picks at once, the roadmap under the resting pointer hovered again', a['released']['hovered'] == a['id'] and a['released']['under'] == a['id'] and a['after']['hovered'] == a['id'], a)
+        record('drag (off, as before): the roadmap hovered during and after the drag', all(st['hovered'] == z['id'] for st in z['during']) and z['after']['hovered'] == z['id'], z)
+        record('drag: press and release on the roadmap selects it, its hover kept, with the option on and off',
+               all(r['click']['selected'] == r['id'] and r['click_pressed']['hovered'] == r['id'] and r['click']['hovered'] == r['id'] for r in (a, z)), {'on': a['click'], 'off': z['click']})
+    errs = pages[True][2] + pages[False][2]
+    for ctx, page, e in pages.values(): ctx.close()
+    record('drag: no page errors', not errs, errs)
+
+
 def main():
     server, origin = serve(SITE)
     with sync_playwright() as p:
@@ -492,6 +559,7 @@ def main():
         if 'specks' in ONLY: check_specks(b, origin)
         if 'fade' in ONLY: check_fade(b, origin)
         if 'reveal' in ONLY: check_reveal(b, origin)
+        if 'drag' in ONLY: check_drag(b, origin)
         b.close()
     server.shutdown()
     if REPORT:
