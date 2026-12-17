@@ -155,7 +155,7 @@ function placeNote(box,id){const place=DATA.roadmapClassification?.roadmaps?.[id
  const box2=el('div','place-note');lines.forEach(t=>box2.append(el('p','detail-note',t)));box.append(box2);}
 function routeHash(s){const q=new URLSearchParams();q.set('view',s.view);if(s.id)q.set('id',s.id);if(s.layer)q.set('layer',s.layer);if(s.selected)q.set('selected',s.selected);if(s.tab!=='overview')q.set('tab',s.tab);if(s.outside)q.set('outside','1');if(s.origin!=='all')q.set('origin',s.origin);if(s.activity!=='all')q.set('activity',s.activity);if(s.references)q.set('references','1');if(!s.unmapped)q.set('unmapped','0');if(LAYOUT==='areas')q.set('layout','areas');if(RENDERER)q.set('renderer',RENDERER);return '#'+q.toString();}
 function readRoute(){const q=new URLSearchParams(location.hash.slice(1));const next={...routeDefaults,view:q.get('view')||'all',id:q.get('id'),layer:q.get('layer'),selected:q.get('selected'),tab:q.get('tab')||'overview',outside:q.get('outside')==='1',origin:q.get('origin')||'all',activity:q.get('activity')||'all',references:q.get('references')==='1',unmapped:q.get('unmapped')!=='0'};if(next.view==='neighbors')next.view='roadmap';if(!['subjects','all','group','roadmap','collection'].includes(next.view))next.view='all';if(!['all','tauceti','proposed','campaign'].includes(next.origin))next.origin='all';if(!['all','active','complete','planned','unknown','pinned','unmapped'].includes(next.activity))next.activity='all';if(next.id&&!maps.has(next.id)&&!groups.has(next.id))next.id=null;if(!next.id&&!['subjects','all'].includes(next.view))next.view='all';if(next.view==='group'&&!groups.has(next.id))next.view='all';if(['roadmap','collection'].includes(next.view)&&!maps.has(next.id))next.view='all';if(next.selected&&!maps.has(next.selected)&&!groups.has(next.selected)&&!stages.has(next.selected)&&!external.has(next.selected)&&!landmarks.has(next.selected)&&!declarations.has(next.selected)&&!opportunities.has(next.selected)&&!papers.has(next.selected))next.selected=null;if(next.layer&&(next.view!=='roadmap'||stages.get(next.layer)?.owner!==next.id||!isMathematicalStage(next.layer)||stages.get(next.layer)?.expansion))next.layer=null;if(next.view==='roadmap'&&landmarks.has(next.selected)&&landmarks.get(next.selected).roadmapId===next.id)next.layer=landmarks.get(next.selected).stageId;if(next.view==='roadmap'&&stages.get(next.selected)?.expansion&&stages.get(next.selected).owner===next.id)next.layer=stages.get(next.selected).parentStageId;if(next.view==='roadmap'&&declarations.get(next.selected)?.roadmapId===next.id)next.layer=declarations.get(next.selected).layer;return next;}
-function navigate(change,replace=false){document.body.classList.remove('catalogue-open');$('catalogue-button').setAttribute('aria-expanded','false');state={...state,...change};if(state.view==='neighbors')state.view='roadmap';
+function navigate(change,replace=false){writeAddress();document.body.classList.remove('catalogue-open');$('catalogue-button').setAttribute('aria-expanded','false');state={...state,...change};if(state.view==='neighbors')state.view='roadmap';
  // A place that no longer exists (for example a retired roadmap) opens the whole atlas.
  if((['roadmap','collection'].includes(state.view)&&!maps.has(state.id))||(state.view==='group'&&!groups.has(state.id)))state={...state,view:'all',id:null,layer:null,selected:null};if(state.view!=='roadmap'||state.layer&&(stages.get(state.layer)?.owner!==state.id||!isMathematicalStage(state.layer)))state.layer=null;const hash=routeHash(state);if(location.hash!==hash){try{history[replace?'replaceState':'pushState'](null,'',hash);}catch{location.hash=hash;}}render();}
 function select(id){state.selected=id;state.tab='overview';try{history.replaceState(null,'',routeHash(state));}catch{}renderInspector();graph.select(id);renderCatalogue();}
@@ -246,8 +246,8 @@ const graphOptions={
   if(next.view===state.view&&next.id===state.id&&next.layer===state.layer)return;
   // A hand-moved camera that is not at the full view has no target yet, so
   // returning to the whole atlas still travels there.
-  state=next;lastCameraTarget=focus.level==='all'&&!graph.atOverview()?'free':JSON.stringify(viewTarget());try{history.replaceState(null,'',routeHash(state));}catch{}
-  document.body.classList.toggle('is-system-view',!!state.layer);renderBreadcrumbs();renderContext();if(!refreshCatalogueOpen())renderCatalogue();if($('stats-dialog').open)renderStats();
+  state=next;lastCameraTarget=focus.level==='all'&&!graph.atOverview()?'free':JSON.stringify(viewTarget());addressLater();
+  document.body.classList.toggle('is-system-view',!!state.layer);renderBreadcrumbs();renderContext(true);if(!refreshCatalogueOpen())renderCatalogue();if($('stats-dialog').open)renderStats();
  },
  // Only the areas layout is laid out for the chart's shape (universe.js); the others are the same at any size and are not rebuilt.
  // Inside the open Mathlib disk the reader keeps their place when a panel opens beside the chart.
@@ -266,6 +266,8 @@ function makeGraph(){
  return new TauGraph($('graph'),graphOptions);
 }
 let graph=makeGraph();
+// An address waiting for the camera to rest (addressLater) waits for the end of every move, not only of a focus change.
+const addressWaits=g=>g.zoom.on('zoom.address',()=>{if(addressTimer)addressLater();});addressWaits(graph);
 // The SVG renderer in the same box, handed the GL one's state (camera, selection, references, disk, landed counts, open
 // pull requests and their clocks) and the progress it was given, with no reload. A swap that can wait (forced colours;
 // a choice in the page, later) waits for the end of a gesture under way (DESIGN-V2.md D1); a lost context cannot.
@@ -275,7 +277,7 @@ function fallBack(reason){
  if(reason!=='context lost'&&old.gesturing()){old.zoom.on('end.swap',()=>{old.zoom.on('end.swap',null);setTimeout(()=>{if(graph===old)fallBack(reason);});});return;}
  const state=old.captureState(),focus=old.lastFocus,progressValues=old.progressValues,widths=(()=>{try{return old.nameWidths&&!old.lost?old.nameWidths():null;}catch(e){return null;}})();
  rendererNote=reason;old.destroy();
- graph=new TauGraph($('graph'),graphOptions);graph.lastFocus=focus;
+ graph=new TauGraph($('graph'),graphOptions);graph.lastFocus=focus;addressWaits(graph);
  // The GL renderer's widths of its names (DESIGN-V2-G2B.md 3.3): the SVG renderer then places the names it showed.
  if(widths)widths.forEach(([key,width])=>{if(!graph.widthCache.has(key))graph.widthCache.set(key,width);});
  // Before the first universe only the landed counts and open pull requests given so far are kept: the universe brings the rest.
@@ -296,6 +298,12 @@ function syncGraph(animate){
  graph.select(state.selected);graph.setReferences(state.references);
  renderContext();
 }
+// A camera moved by hand writes the address and the tab's title only after it has rested half a second, so
+// that a zoom does not rewrite them at each level it crosses (some browser extensions react to each rewrite). Whatever
+// reads the address or makes a history entry first writes the one waiting.
+let addressTimer=0;
+function addressLater(){clearTimeout(addressTimer);addressTimer=setTimeout(writeAddress,500);}
+function writeAddress(){if(!addressTimer)return;clearTimeout(addressTimer);addressTimer=0;const hash=routeHash(state),title=pageTitle();if(location.hash!==hash){try{history.replaceState(null,'',hash);}catch{}}if(document.title!==title)document.title=title;}
 // The view's actions (back, the full roadmap, the links toggle) are made once and then only put in or taken out, and the
 // context's texts are written only when they change: a camera moved by hand (onFocus) changes them at every level it
 // crosses, and each change to the page is work for the browser and its extensions. A focused action, which a rebuild
@@ -307,9 +315,9 @@ function makeContextNodes(){const nav=el('nav','cosmic-navigation');nav.setAttri
 function setText(node,text){if(node.textContent!==text)node.textContent=text;}
 function viewName(){return state.layer?stageTitle(state.layer):state.view==='group'?groups.get(state.id)?.label:['roadmap','collection'].includes(state.view)&&maps.has(state.id)?shortTitle(maps.get(state.id).title):state.view==='subjects'?'Subjects':'All roadmaps';}
 function pageTitle(name=viewName()){return (name&&name!=='All roadmaps'?name+' · ':'')+'Tau Ceti Atlas';}
-function renderContext(){
+function renderContext(titleLater=false){
  const actions=$('view-actions'),name=viewName();
- setText($('view-title'),name||'Tau Ceti Atlas');const title=pageTitle(name);if(document.title!==title)document.title=title;
+ setText($('view-title'),name||'Tau Ceti Atlas');const title=pageTitle(name);if(!titleLater&&document.title!==title)document.title=title;
  if(!contextNodes||actions.contains(document.activeElement))contextNodes=makeContextNodes();const {nav,back,full,label,input}=contextNodes;
  const shown=[];if(!['all','subjects'].includes(state.view)){setText(back,state.layer?'← Roadmap':state.view==='group'?'← Atlas':'← Area');shown.push(nav);}
  if(['roadmap','collection'].includes(state.view)&&maps.has(state.id)&&!state.layer)shown.push(full);
@@ -639,7 +647,7 @@ $('download-offline').addEventListener('click',downloadOffline);
 $('close-inspector').addEventListener('click',()=>{state.selected=null;try{history.replaceState(null,'',routeHash(state));}catch{}renderInspector();renderCatalogue();graph.select(null);});
 $('zoom-in').addEventListener('click',()=>graph.zoomIn());$('zoom-out').addEventListener('click',()=>graph.zoomOut());$('fit-graph').addEventListener('click',()=>graph.zoomToView(viewTarget(),true));
 $('export-graph').addEventListener('click',()=>download('TauCeti-'+state.view+'.svg',graph.exportSVG(),'image/svg+xml'));
-$('copy-link').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(location.href);toast('View link copied');}catch{toast('Bookmark this page to save the current view');}});
+$('copy-link').addEventListener('click',async()=>{writeAddress();try{await navigator.clipboard.writeText(location.href);toast('View link copied');}catch{toast('Bookmark this page to save the current view');}});
 $('help-button').addEventListener('click',()=>$('help').showModal());$('close-help').addEventListener('click',()=>$('help').close());$('start-exploring').addEventListener('click',()=>$('help').close());$('close-reader').addEventListener('click',()=>$('reader').close());
 $('download-readme').addEventListener('click',()=>{if(currentDoc)download(currentDoc.id.replace(/[^a-z0-9_-]/gi,'_')+'.md',currentDoc.text,'text/markdown');});
 $('progress-button').addEventListener('click',()=>{$('storage-status').textContent=progress.persistent?'Changes save in this browser. Export a backup before moving or replacing the HTML file.':'Browser storage is unavailable. Export your progress before closing this page.';$('progress-dialog').showModal();});
@@ -647,7 +655,9 @@ $('close-progress').addEventListener('click',()=>$('progress-dialog').close());
 $('export-progress').addEventListener('click',()=>download('TauCeti-progress-'+new Date().toISOString().slice(0,10)+'.json',JSON.stringify(progress.export(),null,2)));
 $('import-progress').addEventListener('click',()=>$('progress-file').click());
 $('progress-file').addEventListener('change',async e=>{const file=e.target.files[0];if(!file)return;try{if(file.size>5000000)throw new Error('Progress file is too large.');const count=progress.import(JSON.parse(await file.text()));toast('Imported progress'+(typeof count==='number'?` for ${count} layers`:''));$('progress-dialog').close();}catch(error){toast('Could not import: '+error.message);}e.target.value='';});
-window.addEventListener('popstate',()=>{state=readRoute();render();});window.addEventListener('hashchange',()=>{state=readRoute();render();});
+window.addEventListener('pagehide',writeAddress);document.addEventListener('visibilitychange',()=>{if(document.hidden)writeAddress();});
+// An address the reader went to (back, forward, or typed) is not overwritten by one a hand-moved camera left waiting.
+window.addEventListener('popstate',()=>{clearTimeout(addressTimer);addressTimer=0;state=readRoute();render();});window.addEventListener('hashchange',()=>{clearTimeout(addressTimer);addressTimer=0;state=readRoute();render();});
 document.addEventListener('keydown',event=>{if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='k'){event.preventDefault();if(matchMedia('(max-width:600px)').matches){document.body.classList.add('catalogue-open');$('catalogue-button').setAttribute('aria-expanded','true');}$('search').focus();}if(event.key==='Escape'&&!document.querySelector('dialog[open]')&&state.selected){state.selected=null;renderInspector();graph.select(null);}});
 progress.subscribe(()=>{renderInspector();renderCatalogue();renderStats();if(state.activity!=='all'){buildUniverse(true);graph.zoomToView(viewTarget(),false);return;}const update={};for(const g of universe.galaxies){const p=summarize(DATA.roadmaps.filter(r=>r.group===g.id&&permitted(r)));update[g.id]={progress:aggregateProgress(p),progressLabel:aggregateProgressLabel(p,'layers complete')};}for(const c of universe.constellations)if(maps.has(c.id)){const p=progress.roadmap(c.id);update[c.id]={progress:aggregateProgress(p),progressLabel:aggregateProgressLabel(p)};}for(const s of universe.stars){const p=progress.stage(s.id);update[s.id]={progress:stageProgress(p),progressLabel:labels[p.status]||''};}for(const a of universe.artefacts||[])update[a.id]=paperProgress(papers.get(a.id));graph.setProgress(update);});
 $('roadmap-total').textContent=DATA.roadmaps.length.toLocaleString();$('stage-total').textContent=DATA.stages.length.toLocaleString();document.querySelector('[data-view="subjects"] small').textContent=allGroups.length;document.querySelector('[data-view="all"] small').textContent=DATA.roadmaps.length;
