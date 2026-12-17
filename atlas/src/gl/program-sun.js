@@ -4,7 +4,11 @@
    SVG gradients blend their stops' colours and opacities apart (not premultiplied), as here; the layers are then laid
    over one another premultiplied. Edges are covered by area (context.js, discCover); while the sun is small on screen
    each pixel is sampled 4 by 4, so that its granules and spots, then under a pixel or two, give their share of light.
-   Nothing about the sun changes with the disk's state or with time: it is drawn as part of each frame and asks for none. */
+   Nothing about the sun changes with the disk's state or with time: it is drawn as part of each frame and asks for none.
+   The granules are looked up in a grid (bin): a pixel tries only the few whose antialiased edge can reach its cell, not
+   all 90, unless its (sub)pixel is wider than the grid's margin allows (the sun a few pixels across), when it tries
+   them all. The granules are one colour, so the order they are laid in does not change the sum: the grid's picture is
+   the full loop's to rounding. */
 (function () {
   'use strict';
   const { CAMERA_GLSL, CAMERA_UNIFORMS, COVERAGE_GLSL } = window.TauGL;
@@ -23,6 +27,27 @@
   };
   // Granules #fff4cc; spots: an outer disc of 1.8 times the size, #b8621f at .35, then the size, #7a3510 at .6.
   const SPOTS = [[-.36, .22, .075], [.3, -.32, .05]];
+  // The granules' grid: GRID by GRID cells over [-1, 1]² (radius units); a granule is in each cell that its disc grown
+  // by MARGIN reaches. A granule's antialiased edge (context.js, discCover) reaches at most its radius and 1.2 (sub)pixel
+  // widths w past its centre (sqrt(r² - w²/12) + w/2 for r >= .75 w, 1.192 w below), so a (sub)pixel with 1.2 w <=
+  // MARGIN finds in its cell every granule that covers any of it.
+  const GRID = 16, MARGIN = .03;
+  // The cells as a table: row c (cell x + GRID y) holds the cell's granules (x, y, radius, opacity), radius 0 after the
+  // last; slots: the longest row's length.
+  function bin(granules) {
+    const cells = Array.from({ length: GRID * GRID }, () => []), size = 2 / GRID;
+    for (let i = 0; i < granules.length / 4; i++) {
+      const x = granules[i * 4], y = granules[i * 4 + 1], reach = granules[i * 4 + 2] + MARGIN;
+      for (let cy = 0; cy < GRID; cy++) for (let cx = 0; cx < GRID; cx++) {
+        const left = -1 + cx * size, top = -1 + cy * size;
+        const dx = Math.max(left - x, 0, x - left - size), dy = Math.max(top - y, 0, y - top - size);
+        if (dx * dx + dy * dy <= reach * reach * 1.0001) cells[cy * GRID + cx].push(i);
+      }
+    }
+    const slots = Math.max(1, ...cells.map(c => c.length)), data = new Float32Array(slots * GRID * GRID * 4);
+    cells.forEach((list, c) => list.forEach((i, s) => data.set(granules.subarray(i * 4, i * 4 + 4), (c * slots + s) * 4)));
+    return { slots, data, cells };
+  }
 
   const VERTEX = `#version 300 es
 precision highp float;
@@ -46,6 +71,8 @@ ${CAMERA_GLSL}
 ${COVERAGE_GLSL}
 uniform float u_r;
 uniform vec4 u_granules[90];
+uniform highp sampler2D u_cells;
+uniform int u_slots;
 uniform int u_samples;
 in vec2 v_local;
 out vec4 colour;
@@ -63,10 +90,22 @@ vec4 sunAt(vec2 q, float w) {
   c = lay(c, disc(d).rgb, discCover(d / w, 1. / w));
   // Granules reach .96 radii (.9 out, .06 wide), and their antialiasing a pixel and a half past that; the spots lie inside.
   if (d < .96 + 1.5 * w) {
-    for (int i = 0; i < 90; i++) {
-      vec4 n = u_granules[i];
-      float cover = discCover(length(q - n.xy) / w, n.z / w);
-      if (cover > 0.) c = lay(c, ${hex('#fff4cc')}, n.w * cover);
+    if (1.2 * w <= ${MARGIN.toFixed(3)}) {
+      ivec2 cell = ivec2(clamp(floor((q + 1.) * ${(GRID / 2).toFixed(1)}), 0., ${(GRID - 1).toFixed(1)}));
+      int row = cell.x + ${GRID} * cell.y;
+      for (int i = 0; i < 90; i++) {
+        if (i >= u_slots) break;
+        vec4 n = texelFetch(u_cells, ivec2(i, row), 0);
+        if (n.z <= 0.) break;
+        float cover = discCover(length(q - n.xy) / w, n.z / w);
+        if (cover > 0.) c = lay(c, ${hex('#fff4cc')}, n.w * cover);
+      }
+    } else {
+      for (int i = 0; i < 90; i++) {
+        vec4 n = u_granules[i];
+        float cover = discCover(length(q - n.xy) / w, n.z / w);
+        if (cover > 0.) c = lay(c, ${hex('#fff4cc')}, n.w * cover);
+      }
     }
 ${SPOTS.map(([x, y, size]) => `    c = lay(c, ${hex('#b8621f')}, .35 * discCover(length(q - vec2(${x}, ${y})) / w, ${(size * 1.8).toFixed(4)} / w));
     c = lay(c, ${hex('#7a3510')}, .6 * discCover(length(q - vec2(${x}, ${y})) / w, ${size.toFixed(4)} / w));`).join('\n')}
@@ -87,12 +126,16 @@ void main() {
 }`;
 
   function create(gl) {
-    const prog = TauGL.program(gl, 'sun', VERTEX, FRAGMENT, ['a_corner'], [...CAMERA_UNIFORMS, 'u_sunHi', 'u_sunLo', 'u_r', 'u_granules', 'u_samples']);
+    const prog = TauGL.program(gl, 'sun', VERTEX, FRAGMENT, ['a_corner'], [...CAMERA_UNIFORMS, 'u_sunHi', 'u_sunLo', 'u_r', 'u_granules', 'u_cells', 'u_slots', 'u_samples']);
     const quad = gl.createVertexArray(), buffers = [];
     gl.bindVertexArray(quad); TauGL.addQuad(gl, prog, 'a_corner', buffers); gl.bindVertexArray(null);
-    let sun = null;
+    let sun = null, cells = null, slots = 0;
+    const drop = () => { if (cells) gl.deleteTexture(cells); cells = null; };
     return {
-      upload(scene) { sun = scene.sun || null; },
+      upload(scene) {
+        sun = scene.sun || null; drop();
+        if (sun) { const grid = bin(sun.granules); slots = grid.slots; cells = TauGL.tableTexture(gl, slots, GRID * GRID, grid.data); }
+      },
       draw(frame) {
         if (!sun) return 0;
         // Off the chart (the corona and a pixel or two round it): nothing to draw.
@@ -104,13 +147,14 @@ void main() {
         gl.uniform2f(u.u_sunHi, TauGL.high(sun.x), TauGL.high(sun.y)); gl.uniform2f(u.u_sunLo, TauGL.low(sun.x), TauGL.low(sun.y));
         gl.uniform1f(u.u_r, sun.r); gl.uniform4fv(u.u_granules, sun.granules);
         gl.uniform1i(u.u_samples, sun.r * frame.k * devicePx < 40 ? 4 : 1);
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, cells); gl.uniform1i(u.u_cells, 0); gl.uniform1i(u.u_slots, slots);
         gl.bindVertexArray(quad); gl.drawArrays(gl.TRIANGLES, 0, 6); gl.bindVertexArray(null);
         return 1;
       },
-      release() { sun = null; },
-      destroy() { gl.deleteVertexArray(quad); buffers.forEach(b => gl.deleteBuffer(b)); gl.deleteProgram(prog.program); }
+      release() { sun = null; drop(); },
+      destroy() { drop(); gl.deleteVertexArray(quad); buffers.forEach(b => gl.deleteBuffer(b)); gl.deleteProgram(prog.program); }
     };
   }
 
-  window.TauGLSun = { create };
+  window.TauGLSun = { create, bin, GRID, MARGIN };
 })();
