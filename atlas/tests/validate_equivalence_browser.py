@@ -891,9 +891,10 @@ def neutral_diff(a, b, tip=False, focus_head=None, notes=None, drag=False):
         i = next((i for i, (x, y) in enumerate(zip(st_a, st_b)) if x != y), min(len(st_a), len(st_b)))
         out.append(f'tab stops at {i + 1} of {len(st_a)}/{len(st_b)}: base {clip(st_a[i] if i < len(st_a) else "(end)")} / head {clip(st_b[i] if i < len(st_b) else "(end)")}')
     ra, rb = a['reach'], b['reach']
-    if SCOPE in ('g2c', 'g3'):  # disk items left out on both sides: points where either page reaches one
-        keep = [i for i in range(min(len(ra), len(rb))) if ra[i][2] != 'disk' and rb[i][2] != 'disk']
-        ra, rb = [ra[i] for i in keep] + ra[len(rb):], [rb[i] for i in keep] + rb[len(ra):]
+    if SCOPE in ('g2c', 'g3', 'g4'):  # g2c, g3: disk items left out on both sides (points where either page reaches one); g4 compares them
+        if SCOPE != 'g4':
+            keep = [i for i in range(min(len(ra), len(rb))) if ra[i][2] != 'disk' and rb[i][2] != 'disk']
+            ra, rb = [ra[i] for i in keep] + ra[len(rb):], [rb[i] for i in keep] + rb[len(ra):]
         # Points on a name's edge strip, and names at all where they are not compared (above).
         edge = [i for i in range(min(len(ra), len(rb))) if ra[i] != rb[i] and (name_edge(ra[i], boxes_a, a) or name_edge(rb[i], boxes_b, b))]
         if edge: excused.append(f'{len(edge)} grid point(s) on a name\'s edge strip left out, first base {ra[edge[0]]} / head {rb[edge[0]]}')
