@@ -642,10 +642,22 @@
     // ----- hover, clicks, cursor (DESIGN-V2-G2C.md 3, 7) ------------------------------------------------------
     // The graph's state as the hover rules read it.
     hoverView() { return { hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId, diskState: this.diskState, isCoarse: this.isCoarse, pointerAtTravel: this.pointerAtTravel, dragging: !!this.dragging, stale: this.frameStale(), overHovered: this.overHoveredFn || (this.overHoveredFn = (x, y) => this.overHovered(x, y)), sticky: !!this.stickyFocus }; }
-    // A press, release or click picks against the camera as it is, as the SVG page's DOM is at the event: when the last
-    // drawn frame lags it (a travel's step came after it, as before a double click's second press, the first click's
-    // travel begun), the frame is drawn now. A pan drag's moves and release are picked as before (hover.js, move).
-    freshFrame() { if (!this.destroyed && this.frameStale()) this.render(); }
+    // A press, release or click picks against the chart as it is, as the SVG page's hit test does at the event: when the
+    // last drawn frame lags the camera (a travel's step came after it) the frame is drawn now; when the box was laid out
+    // at another size since the last fit (a panel opened beside the chart by a double click's first click, the box's
+    // ResizeObserver not yet called), the point is taken through the map's viewBox as the SVG page shows it until then
+    // (the old size scaled into the new box and centred: relaid, until the next fit). With sticky focus the canvas as
+    // shown is the rule (the old frame unscaled where it was, until the observer's fit draws the new one): no relaid.
+    // A pan drag's moves and release are picked as before (hover.js, move).
+    freshFrame() {
+      if (this.destroyed) return;
+      if (this.frameStale()) this.render();
+      if (this.stickyFocus) return;
+      const box = this.container.getBoundingClientRect(), [w, h] = this.box || [0, 0];
+      if (!(w > 0 && h > 0 && box.width > 0 && box.height > 0) || (box.width === w && box.height === h)) return;
+      const old = this.boxFit(), s = Math.min(box.width / this.width, box.height / this.height);
+      this.relaid = { left: box.left, top: box.top, s, x: (box.width - this.width * s) / 2, y: (box.height - this.height * s) / 2, old };
+    }
     // Whether the last drawn frame (what picking reads) lags the camera: a pan's move came after it.
     frameStale() { const c = this.pickInput && this.pickInput.camera, t = this.transform; return !!c && (c.x !== t.x || c.y !== t.y || c.k !== t.k); }
     // graph.js, overHovered (2345-2352), copied as it is (no fit term): whether the client point is over the hovered
@@ -750,6 +762,14 @@
       return { at: [adj.x + rect.left, adj.y + rect.top], hit: this.pickAt(adj.x, adj.y) };
     }
     pickClient(clientX, clientY, cover = true) {
+      const r = this.relaid;
+      if (r) {
+        // The frame's point through the viewBox; the cover test at the pointer's own place.
+        const hit = this.pickAt(r.old.x + (clientX - r.left - r.x) / r.s * r.old.fit, r.old.y + (clientY - r.top - r.y) / r.s * r.old.fit, false);
+        if (!hit || !cover || (this.testPick && this.testPick.cover === false)) return hit;
+        const top = document.elementFromPoint(clientX, clientY);
+        return top && this.container.contains(top) ? hit : null;
+      }
       const rect = this.frameRect || this.container.getBoundingClientRect();
       return this.pickAt(clientX - rect.left, clientY - rect.top, cover);
     }
@@ -781,6 +801,7 @@
     // scaled down into it), the zoom's extent, the canvas's drawing buffer; then the first fit, or the aspect change.
     fitBox() {
       if (this.destroyed) return;
+      this.relaid = null;
       const box = this.container.getBoundingClientRect(), previousWidth = this.width, previousHeight = this.height;
       this.width = Math.max(160, box.width || 800); this.height = Math.max(160, box.height || 600); this.box = [box.width, box.height];
       const container = this.container, scale = this.scale, fits = box.width >= 160 && box.height >= 160;
