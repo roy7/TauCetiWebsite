@@ -4009,9 +4009,18 @@ def picking_links(browser):
     # Controls (each must fail): band 6.5 px; round ends; link tier under roadmaps; untrimmed hit curve; cut frozen at its level's scale.
     for label, test in (('band 6.5 px', {'linkBand': 6.5}), ('round ends', {'roundEnds': True}), ('link tier under roadmaps', {'order': ['roadmap', 'link']}), ('untrimmed hit curve', {'untrimmed': True})):
         record('Picking links control, %s fails' % label, bool(picking_links_compare('control ' + label, svg, gl, test, False)))
+    # The frozen cut differs only where a link's end is a disc under its least size (12 px) in view: at the roadmap's
+    # cameras the ends in view may all be larger (merge data: the selected roadmap resolved, the far ends off the
+    # chart), so the control is tried at the check's own cameras in turn, 1.8 k first, and must fail at one.
     gl.evaluate("() => { const g = TauExplorer.graph; g.testLinks = { frozenCut: true }; g.render(); }")
-    picking_at(svg, gl, {**frame, 'k': frame['k'] * 1.8, 'x': frame['x'] * 1.8 - frame['width'] / 2 * .8, 'y': frame['y'] * 1.8 - frame['height'] / 2 * .8}, roadmap)
-    record('Picking links control, cut frozen at its level\'s scale fails', bool(picking_links_compare('control frozen cut', svg, gl, None, False)))
+    frozen_at = None
+    for label, camera in (('roadmap framed, 1.8 k', {**frame, 'k': frame['k'] * 1.8, 'x': frame['x'] * 1.8 - frame['width'] / 2 * .8, 'y': frame['y'] * 1.8 - frame['height'] / 2 * .8}),
+                          ('overview', overview), ('roadmap framed', frame)):
+        picking_at(svg, gl, camera, roadmap)
+        if picking_links_compare('control frozen cut', svg, gl, None, False):
+            frozen_at = label; break
+    numbers['picking links control frozen cut fails at'] = frozen_at
+    record('Picking links control, cut frozen at its level\'s scale fails (at one of the cameras compared)', frozen_at is not None, frozen_at)
     gl.evaluate("() => { const g = TauExplorer.graph; g.testLinks = null; g.render(); }")
     ctx_svg.close(); ctx_gl.close()
 
@@ -4473,7 +4482,12 @@ def live_part(browser):
         for zitems, zcam in ((items, framed), (items, overview), (many, overview)):
             live_at(svg, gl, zitems, [1000 + 137 * i % 4000 for i in range(len(zitems))] if zitems is many else [1000, 3100, 500, 2000], zcam)
             gl.evaluate("() => { const g = TauExplorer.graph; g.testNames = undefined; g.render(); }")
-            overlap = gl.evaluate("""() => { const d = TauExplorer.graph.debugState(); for (const s of d.live) for (const b of d.labelBoxes) if (s.x + s.r > b.x && s.x - s.r < b.x + b.w && s.y + s.r > b.y && s.y - s.r < b.y + b.h) return [s.key, b.id]; return null; }""")
+            # Every star whose halo meets a name's box, the largest overlap first (a box's padding alone may be all
+            # it meets: the z-order then changes no pixel, so the order check below takes the first where it does).
+            pairs = gl.evaluate("""() => { const d = TauExplorer.graph.debugState(), out = [];
+              for (const s of d.live) for (const b of d.labelBoxes) { const w = Math.min(s.x + s.r, b.x + b.w) - Math.max(s.x - s.r, b.x), h = Math.min(s.y + s.r, b.y + b.h) - Math.max(s.y - s.r, b.y); if (w > 0 && h > 0) out.push([s.key, b.id, w * h]); }
+              return out.sort((p, q) => q[2] - p[2] || (p[0] + p[1] < q[0] + q[1] ? -1 : 1)).map(p => [p[0], p[1]]); }""")
+            overlap = pairs[0] if pairs else None
             if overlap: break
         numbers['live %s names over a star' % label] = overlap
         if label == 'ratio 1':
@@ -4487,15 +4501,24 @@ def live_part(browser):
                 record('Live control, names drawn before the stars changes the picture where they meet', float(np.abs(c - b).sum()) > 0)
                 # The order itself: round the star, GL's picture is nearer the SVG page's with the names over the stars
                 # than with the names under them (the control).
-                star = gl.evaluate("key => { const s = TauExplorer.graph.debugState().live.find(q => q.key === key); return s ? [s.x, s.y, s.r] : null; }", overlap[0])
-                if star:
-                    ratio = a.shape[1] / gl.evaluate("() => TauExplorer.graph.chartBox().width")
+                # The first star (largest overlap first) round which the control changes the picture: there the order
+                # shows. One whose box meets only a name's padding shows nothing either way (731 = 731, merge data).
+                ratio = a.shape[1] / gl.evaluate("() => TauExplorer.graph.chartBox().width")
+                found, tried = None, 0
+                for pair in pairs:
+                    star = gl.evaluate("key => { const s = TauExplorer.graph.debugState().live.find(q => q.key === key); return s ? [s.x, s.y, s.r] : null; }", pair[0])
+                    if not star: continue
+                    tried += 1
                     x0, y0, x1, y1 = (int(max(0, (star[0] - star[2] - 2) * ratio)), int(max(0, (star[1] - star[2] - 2) * ratio)), int((star[0] + star[2] + 2) * ratio) + 1, int((star[1] + star[2] + 2) * ratio) + 1)
+                    if float(np.abs(c[y0:y1, x0:x1] - b[y0:y1, x0:x1]).sum()) > 0:
+                        found = (pair, x0, y0, x1, y1); break
+                if found:
+                    pair, x0, y0, x1, y1 = found
                     near_b, near_c = float(np.abs(b[y0:y1, x0:x1] - a[y0:y1, x0:x1]).sum()), float(np.abs(c[y0:y1, x0:x1] - a[y0:y1, x0:x1]).sum())
-                    numbers['live z-order'] = {'star': overlap, 'normal vs svg': near_b, 'names first vs svg': near_c}
+                    numbers['live z-order'] = {'star': pair, 'pairs tried': tried, 'normal vs svg': near_b, 'names first vs svg': near_c}
                     record('Live z-order: names over the star as on the SVG page (nearer it than names first)', near_b < near_c, numbers['live z-order'])
                 else:
-                    record('Live z-order: the star under a name is in debugState().live', False, overlap)
+                    record('Live z-order: a star under a name where the names-first control changes the picture round it', False, {'pairs': pairs[:10], 'tried': tried})
         ctx_svg.close(); ctx_gl.close()
 
 
