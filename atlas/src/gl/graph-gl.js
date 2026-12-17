@@ -90,6 +90,11 @@
       // length of its path (camera.js, travelTime), and any wheel, press, touch or key stops it (and a link's ride) where
       // it is. Off: 240 ms, input held off meanwhile, as graph.js.
       this.timedTravel = window.TauGLTimedTravel !== false; this.travelling = false; this.travelMs = 0;
+      // Quick focus (on unless window.TauGLQuickFocus = false; the comparing checks switch it off): the address bar's
+      // place, the breadcrumbs and the context follow the camera while it moves, checked at most every 100 ms (camera.js,
+      // scheduleFocus), not 90 ms after it stops; the page holds the address back until the camera rests (onFocus's
+      // moving). The panel is not touched (the catalogue follows clicks). Off: as graph.js.
+      this.quickFocus = window.TauGLQuickFocus !== false; this.focusAt = 0; this.focusHeld = false;
       // focusHover: the hover was set by a keyboard stop's focus (stopFocus), not the mouse: the keyboard's path keeps
       // graph.js's rule (the focused object's links, so that Tab reaches them) with or without sticky focus.
       this.focusHover = false;

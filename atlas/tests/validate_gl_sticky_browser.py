@@ -74,7 +74,7 @@ PLAN = """(id) => { const g = TauExplorer.graph, b = g.chartBox(), u = g.univers
 
 
 # The GL feel options off (graph-gl.js; validate_gl_browser.py, FEEL_OFF): the same switches.
-FEEL_OFF = 'window.TauGLEasedWheel = false; window.TauGLTimedTravel = false;'
+FEEL_OFF = 'window.TauGLEasedWheel = false; window.TauGLTimedTravel = false; window.TauGLQuickFocus = false;'
 
 
 def serve(root):

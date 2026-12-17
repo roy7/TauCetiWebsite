@@ -39,6 +39,8 @@
       graph.heldUsed = false; graph.nameMemory = null; graph.scheduleRender();
     };
     graph.zoom.on('end.hold', graph.letGo);
+    // Quick focus: a gesture's end is a check at rest (followFocus), the address written.
+    graph.zoom.on('end.focus', () => { if (graph.quickFocus && !graph.destroyed) graph.scheduleFocus(); });
     // A wheel gesture is eased when its first event is a mouse wheel's notch (isNotch); a trackpad's or a pinch's stream
     // of small steps, and every gesture with reduced motion, follows the wheel directly, as before.
     graph.zoom.on('start.ease', () => {
@@ -113,6 +115,9 @@
     const k = Math.pow(2, x), left = 1 - cubicOut(s);
     return { k, x: pivot.p[0] - pivot.m[0] * k + offset[0] * left, y: pivot.p[1] - pivot.m[1] * k + offset[1] * left };
   }
+
+  // ----- quick focus (graph-gl.js, quickFocus; speed audit row 9): the place checked at most this often while moving -----
+  const QUICK_FOCUS_MS = 100;
 
   // ----- travel timed by distance (graph-gl.js, timedTravel; speed audit row 2) -----
   // The length of d3-zoom's own path between two cameras (d3.interpolateZoom, rho = sqrt 2, its S: in units of the view's
@@ -308,16 +313,30 @@
     },
     scheduleFocus() {
       clearTimeout(this.focusTimer);
-      this.focusTimer = setTimeout(() => {
-        if (this.destroyed || this.busy) return;
-        const focus = this.focus();
-        if (this.lastFocus && this.lastFocus.level === focus.level && this.lastFocus.id === focus.id) return;
-        this.lastFocus = focus;
-        if (this.options.onFocus) this.options.onFocus(focus);
-      }, 90);
+      // Quick focus (graph-gl.js, quickFocus): checked at most every QUICK_FOCUS_MS while the camera moves and as soon as
+      // that allows after it stops, not 90 ms after the last move.
+      if (this.quickFocus) {
+        const wait = Math.max(0, (this.focusAt || -Infinity) + QUICK_FOCUS_MS - performance.now());
+        this.focusTimer = setTimeout(() => { this.focusAt = performance.now(); this.followFocus(true); }, wait);
+        return;
+      }
+      this.focusTimer = setTimeout(() => this.followFocus(false), 90);
+    },
+    // The page told where the camera is (onFocus), when that changed. Quick focus: a change found while a gesture goes on
+    // is told with moving: true (the page puts in its breadcrumbs and context and holds the address back); the first check
+    // at rest then tells the page once more, changed or not, so that it writes the address.
+    followFocus(quick) {
+      if (this.destroyed || this.busy) return;
+      const focus = this.focus(), moving = quick && this.gesturing(), was = this.lastFocus;
+      if (was && was.level === focus.level && was.id === focus.id) {
+        if (!moving && this.focusHeld) { this.focusHeld = false; if (this.options.onFocus) this.options.onFocus(focus); }
+        return;
+      }
+      this.lastFocus = focus; this.focusHeld = moving;
+      if (this.options.onFocus) this.options.onFocus(moving ? Object.assign({ moving: true }, focus) : focus);
     }
   };
 
   window.TauGLCamera = { bindZoom, unbindZoom, methods, DISK_PEEK, DISK_TIMES, isNotch, ease, easeAt, easeTime, wheelCamera, NOTCH_PX, WHEEL_EASE_MS, WHEEL_FAST_MS,
-    zoomPathLength, travelTime, travelEase, TRAVEL_MS, TRAVEL_MAX_MS };
+    zoomPathLength, travelTime, travelEase, TRAVEL_MS, TRAVEL_MAX_MS, QUICK_FOCUS_MS };
 })();

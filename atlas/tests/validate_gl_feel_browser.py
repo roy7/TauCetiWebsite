@@ -14,6 +14,11 @@ travel (timedTravel): travels from the overview of growing length (a quarter vie
   longer as the path grows (240 ms for the shortest, at most about 1 s) and end on the camera asked for; with the
   option off every one takes 240 ms. A wheel notch, a key and a press during a long travel each stop it at once where
   it is (the wheel's zoom then applies); with the option off the wheel is held off as before.
+focus (quickFocus): wheel notches 100 ms apart (one gesture) into an area from the overview, then on into a roadmap,
+  and a long drag across areas: every frame's place (focus()), breadcrumbs, address and gesture recorded. With the option
+  on the breadcrumbs follow a change of place within about two checks (under 250 ms) while the gesture goes on, the
+  address is written at most once a second while it moves and once it rests; with it off they follow 90 ms after the
+  camera stops (between notches, or after the drag). Both end on the same address and breadcrumbs; no long task.
 Exit 0 when every check holds, 1 otherwise.
 """
 import functools, http.server, json, os, sys, threading
@@ -24,7 +29,7 @@ args = sys.argv[2:]
 CHROME = args[args.index('--chrome') + 1] if '--chrome' in args else os.environ.get('GL_CHROME')
 VP = tuple(map(int, (args[args.index('--vp') + 1] if '--vp' in args else '1280x800').split('x')))
 REPORT = args[args.index('--report') + 1] if '--report' in args else None
-ONLY = set((args[args.index('--only') + 1] if '--only' in args else 'wheel,travel').split(','))
+ONLY = set((args[args.index('--only') + 1] if '--only' in args else 'wheel,travel,focus').split(','))
 
 BASE = ['--hide-scrollbars', '--disable-dev-shm-usage', '--disable-background-timer-throttling', '--disable-renderer-backgrounding']
 GL_GPU = ['--use-gl=angle', '--use-angle=gl-egl', '--ignore-gpu-blocklist', '--enable-gpu']
@@ -46,15 +51,17 @@ PROBE = """() => { const g = TauExplorer.graph; window.__cams = []; window.__lon
     const tick = () => { if (window.__cams) { const t = g.transform; window.__cams.push([performance.now(), t.x, t.y, t.k, g.wheelEase ? 1 : 0, g.busy ? 1 : 0]); } requestAnimationFrame(tick); };
     requestAnimationFrame(tick);
     try { new PerformanceObserver(l => l.getEntries().forEach(e => window.__long && window.__long.push(Math.round(e.duration)))).observe({ type: 'longtask' }); } catch (e) {}
+    // The pointer as d3-zoom reads it (d3.mouse: whole client pixels in Chrome, less the box's place and border).
+    g.container.addEventListener('wheel', e => { const c = g.container, r = c.getBoundingClientRect(); window.__p = [e.clientX - r.left - c.clientLeft, e.clientY - r.top - c.clientTop]; }, true);
   }
   window.__cams = []; window.__long = []; }"""
-TAKE = """() => { const out = { cams: window.__cams, long: window.__long }; window.__cams = []; window.__long = []; return out; }"""
+TAKE = """() => { const out = { cams: window.__cams, long: window.__long, p: window.__p }; window.__cams = []; window.__long = []; return out; }"""
 CAM = """() => { const g = TauExplorer.graph, t = g.transform, z = g.container.__zoom; return { t: [t.x, t.y, t.k], zoom: [z.x, z.y, z.k] }; }"""
 SET = """([x, y, k]) => { const g = TauExplorer.graph; g.zoomHost.interrupt(); g.zoomHost.call(g.zoom.transform, d3.zoomIdentity.translate(x, y).scale(k)); }"""
 BOX = """() => { const b = TauExplorer.graph.chartBox(); return [b.left, b.top, b.width, b.height]; }"""
 
 # The GL feel options off (graph-gl.js; validate_gl_browser.py, FEEL_OFF): the same switches.
-FEEL_OFF = 'window.TauGLEasedWheel = false; window.TauGLTimedTravel = false;'
+FEEL_OFF = 'window.TauGLEasedWheel = false; window.TauGLTimedTravel = false; window.TauGLQuickFocus = false;'
 
 results, failures = {}, []
 
@@ -98,7 +105,8 @@ def notches(page, at, ticks, gap):
         page.mouse.wheel(0, dy)
         if i < len(ticks) - 1: page.wait_for_timeout(gap)
     page.evaluate(IDLE)
-    return [x - left, y - top], page.evaluate(TAKE)
+    taken = page.evaluate(TAKE)
+    return taken['p'], taken
 
 
 def check_wheel(b, origin):
@@ -182,7 +190,7 @@ def check_travel(b, origin):
     record('travel: the option is on by default and off with the switch', onp.evaluate('TauExplorer.graph.timedTravel') is True and offp.evaluate('TauExplorer.graph.timedTravel') is False)
     home = onp.evaluate("() => { const t = TauExplorer.graph.transform; return [t.x, t.y, t.k]; }")
     rows, last = [], 0
-    for name, views, zoom in [('a quarter view', .25, 1), ('one view', 1, 1), ('three views', 3, 1), ('zoom by 5', 0, 5), ('a roadmap close-up (zoom by 200, a view off)', 1, 200)]:
+    for name, views, zoom in [('a quarter view', .25, 1), ('zoom by 5', 0, 5), ('one view', 1, 1), ('three views', 3, 1), ('a roadmap close-up (zoom by 200, a view off)', 1, 200)]:
         a = onp.evaluate(TRAVEL, [home, views, zoom]); z = offp.evaluate(TRAVEL, [home, views, zoom])
         rows.append({'travel': name, 'on ms': a['ms'], 'planned': a['planned'], 'off ms': z['ms']})
         record('travel %s: ends on the camera asked for (option on and off)' % name, a['end'] and z['end'], [a, z])
@@ -198,7 +206,7 @@ def check_travel(b, origin):
             if how != 'wheel' and not opt: continue
             page.mouse.move(left + w * .4, top + h * .55)
             planned = page.evaluate(START, [home, 1, 200])
-            page.wait_for_timeout(250)
+            page.wait_for_timeout(250 if opt else 80)
             if how == 'wheel': page.mouse.wheel(0, -100)
             elif how == 'key': page.keyboard.press('Shift')
             else: page.mouse.down()
@@ -214,12 +222,99 @@ def check_travel(b, origin):
     record('travel: no page errors', not (onerr or offerr), onerr + offerr)
 
 
+# Every frame: the place, the breadcrumbs' text, the address, a gesture under way; history writes counted.
+FOCUS_PROBE = """() => { const g = TauExplorer.graph; window.__fr = []; window.__writes = 0;
+  if (!window.__fprobe) {
+    window.__fprobe = true;
+    const replace = history.replaceState.bind(history), push = history.pushState.bind(history);
+    history.replaceState = function () { window.__writes++; return replace.apply(null, arguments); };
+    history.pushState = function () { window.__writes++; return push.apply(null, arguments); };
+    const tick = () => { if (window.__fr) { const f = g.focus(); window.__fr.push([performance.now(), f.level + ':' + f.id, document.getElementById('breadcrumbs').textContent, location.hash, g.gesturing() ? 1 : 0, window.__writes]); } requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  }
+  window.__fr = []; window.__writes = 0; }"""
+AREA = """() => { const g = TauExplorer.graph, t = g.transform, b = g.chartBox();
+  const gs = g.universe.galaxies.map(a => ({ a, x: t.x + a.x * t.k, y: t.y + a.y * t.k })).filter(p => p.x > b.width * .25 && p.x < b.width * .75 && p.y > b.height * .25 && p.y < b.height * .75);
+  gs.sort((p, q) => Math.hypot(p.x - b.width / 2, p.y - b.height / 2) - Math.hypot(q.x - b.width / 2, q.y - b.height / 2));
+  const best = gs.find(p => (p.a.constellationIds || []).length) || gs[0], c = best && g.universe.byId.get((best.a.constellationIds || [])[0]);
+  const at = c ? { x: t.x + c.x * t.k, y: t.y + c.y * t.k } : best;
+  return [b.left + at.x, b.top + at.y, best.a.id]; }"""
+
+
+def focus_run(page, how):
+    """One gesture from the overview: 'wheel' (14 notches 100 ms apart into an area and on into a roadmap) or 'drag' (zoomed
+    in 4 times about the chart's centre, a drag of 900 px across the map in 60 moves 16 ms apart); every frame recorded."""
+    page.evaluate(FOCUS_PROBE)
+    if how == 'wheel':
+        x, y, area = page.evaluate(AREA)
+        page.mouse.move(x, y)
+        page.evaluate(PROBE); page.evaluate(FOCUS_PROBE)
+        for i in range(14):
+            page.mouse.wheel(0, -100); page.wait_for_timeout(100)
+    else:
+        page.evaluate("() => { const g = TauExplorer.graph, t = g.overviewTransform(), cx = g.width / 2, cy = g.height / 2; g.zoomHost.call(g.zoom.transform, d3.zoomIdentity.translate(cx - (cx - t.x) * 3, cy - (cy - t.y) * 3).scale(t.k * 3)); }")
+        page.evaluate(IDLE)
+        left, top, w, h = page.evaluate(BOX)
+        page.mouse.move(left + w * .9, top + h * .8)
+        page.evaluate(PROBE); page.evaluate(FOCUS_PROBE)
+        page.mouse.down()
+        for i in range(80):
+            page.mouse.move(left + w * .9 - 13 * (i + 1), top + h * .8 - 6 * (i + 1)); page.wait_for_timeout(16)
+        page.mouse.up()
+    page.evaluate(IDLE); page.wait_for_timeout(1200); page.evaluate(IDLE)
+    fr = page.evaluate("() => { const out = window.__fr; window.__fr = null; return out; }")
+    return fr, page.evaluate(TAKE)['long']
+
+
+def focus_report(fr, long):
+    changes, last = [], None
+    for row in fr:
+        if row[1] != last: changes.append(row); last = row[1]
+    # For each change of place: how long until the breadcrumbs showed what they show at the end of that place's stretch.
+    lags, during = [], 0
+    for i, row in enumerate(changes[1:], 1):
+        t0 = row[0]; t1 = changes[i + 1][0] if i + 1 < len(changes) else fr[-1][0] + 1
+        span = [r for r in fr if t0 <= r[0] < t1]
+        crumbs = span[-1][2]
+        first = next((r for r in span if r[2] == crumbs), None)
+        if first is not None and crumbs != changes[i - 1][2]:
+            lags.append(round(first[0] - t0)); during += first[4]
+    moving_writes, prev = 0, fr[0][3]
+    for r in fr:
+        if r[3] != prev and r[4]: moving_writes += 1
+        prev = r[3]
+    gesture = [r[0] for r in fr if r[4]]
+    return {'places': [c[1] for c in changes], 'crumb lags ms': lags, 'crumbs changed while moving': during, 'address changes while moving': moving_writes, 'writes': fr[-1][5],
+            'end': {'hash': fr[-1][3], 'crumbs': fr[-1][2]}, 'gesture ms': round(gesture[-1] - gesture[0]) if gesture else 0, 'long': long}
+
+
+def check_focus(b, origin):
+    pages = {on: open_page(b, origin, on) for on in (True, False)}
+    for how in ('wheel', 'drag'):
+        report = {}
+        for on, (ctx, page, errs) in pages.items():
+            report[on] = focus_report(*focus_run(page, how))
+        results['focus ' + how] = report
+        print(how, json.dumps(report), flush=True)
+        on, off = report[True], report[False]
+        record('focus %s: the camera crossed at least one place' % how, len(on['places']) >= 2, on['places'])
+        record('focus %s: the same address and breadcrumbs at the end with the option on and off' % how, on['places'][-1] == off['places'][-1] and on['end'] == off['end'], [on['end'], off['end'], on['places'], off['places']])
+        record('focus %s (on): the breadcrumbs follow each change of place within 250 ms' % how, on['crumb lags ms'] and max(on['crumb lags ms']) <= 250, on['crumb lags ms'])
+        record('focus %s (on): the breadcrumbs change while the camera moves' % how, on['crumbs changed while moving'] >= 1, on)
+        record('focus %s (on): the address is written at most once a second while the camera moves' % how, on['address changes while moving'] <= on['gesture ms'] / 1000, on)
+        record('focus %s: no long task' % how, not on['long'] and not off['long'], [on['long'], off['long']])
+    errs = pages[True][2] + pages[False][2]
+    for ctx, page, e in pages.values(): ctx.close()
+    record('focus: no page errors', not errs, errs)
+
+
 def main():
     server, origin = serve(SITE)
     with sync_playwright() as p:
         b = p.chromium.launch(args=BASE + (GL_GPU if CHROME else GL_SW), **({'executable_path': CHROME} if CHROME else {}))
         if 'wheel' in ONLY: check_wheel(b, origin)
         if 'travel' in ONLY: check_travel(b, origin)
+        if 'focus' in ONLY: check_focus(b, origin)
         b.close()
     server.shutdown()
     if REPORT:
