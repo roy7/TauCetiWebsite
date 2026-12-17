@@ -2332,8 +2332,12 @@ def gl_picks_paper(paper):
 FLAGS_BACK_MOST = 8
 
 
-def flags_back(*keys):
-    """A matcher: the head's name flags (debugState()'s keys given) that differ from the base's put back; None if none differ."""
+STALE_FLAGS = {}  # (key, index) excused at a drag's release (flags_back), so excused again later only while still stale
+
+
+def flags_back(*keys, carried=False):
+    """A matcher: the head's name flags (debugState()'s keys given) that differ from the base's put back; None if none differ.
+    carried: only those a drag's release excused before (STALE_FLAGS), still with the same values."""
     def match(a, b):
         b2, put = json.loads(json.dumps(b)), []
         for k in keys:
@@ -2345,7 +2349,11 @@ def flags_back(*keys):
             diff = [i for i, (p, q) in enumerate(zip(x, y)) if p != q]
             if len(diff) > FLAGS_BACK_MOST:  # a few objects at the cull's edge, never a wholesale difference
                 return None
-            b2['query'][k] = x; put.append(f'debugState().{k} at {diff}')
+            if carried and any(STALE_FLAGS.get((k, i)) != (x[i], y[i]) for i in diff):
+                return None
+            if not carried:
+                STALE_FLAGS.update({(k, i): (x[i], y[i]) for i in diff})
+            b2['query'][k] = x; put.append(f'debugState().{k} at {diff}' + (' (stale since the drag\'s release)' if carried else ''))
         return (b2, put) if put else None
     return match
 
@@ -2361,10 +2369,11 @@ KNOWN_PREFIXES = {
     ('disk-active-items', 'pan by dragging until '): (
         'the released drag\'s wide scene (SVG overscan) writes the flags (headingVisible, resolved) of objects just beyond the GL page\'s cull: flags only (G2b, sliding pan)',
         flags_back('headingVisible', 'labelVisible', 'resolved', 'nameVisible')),
-    # The flags so left stale stay so at the drag back (the next step), until either page's cull reaches them again.
-    ('disk-active-items', 'pan back: '): (
-        'the stale flags of the drag before (as at its release): flags only (G2b, sliding pan)',
-        flags_back('headingVisible', 'labelVisible', 'resolved', 'nameVisible')),
+    # The flags so left stale stay so at the later steps, until either page's cull reaches them again: excused only for
+    # the objects excused at the release, with the same values there.
+    ('disk-active-items', ''): (
+        'flags left stale by the drag\'s release (the same objects, the same values): flags only (G2b, sliding pan)',
+        flags_back('headingVisible', 'labelVisible', 'resolved', 'nameVisible', carried=True)),
 }
 
 KNOWN_DIFFERENCES = {
