@@ -60,8 +60,9 @@
   // Open pull requests' stars come after the dots (a dot under the pointer wins over a star twinkling beside it) and
   // before links and areas.
   // The Mathlib disk's items are dots too (DESIGN-V2-G4.md 4, 10.7): diskDot after the open pull requests' stars and
-  // before the links only (stars' and roadmaps' hits stay above them, as the SVG's layers are), never inside the sun's
-  // hit (so the sun lies over the disk in peek); the last 'disk' tier is then the same test and is left out.
+  // before the links only; stars' and roadmaps' hits stay above them, as the SVG's layers are (diskDot gives way where
+  // one of them is hit: their tiers come after the links here), never inside the sun's hit (so the sun lies over the
+  // disk in peek); the last 'disk' tier is then the same test and is left out.
   const TIERS_STICKY = ['card', 'name', 'artefact', 'planet', 'starDot', 'roadmapDot', 'live', 'diskDot', 'link', 'star', 'roadmap', 'core'];
   // A dot's least hit radius for sticky focus, CSS px (fine, coarse pointer).
   const DOT = 10, DOT_COARSE = 14;
@@ -204,7 +205,13 @@
       return null;
     },
     disk(input, mx, my, x, y, test) { return diskHit(input, x, y, test, false); },
-    diskDot(input, mx, my, x, y, test) { return diskHit(input, x, y, test, true); },
+    // Sticky focus's disk tier (DESIGN-V2-G4.md 10.7): ahead of the links only. Where a layer's or a roadmap's hit lies
+    // over the item (near the disk's rim), the item gives way: those lie above the disk's layer in the SVG's order, and
+    // their tiers come after the links in sticky focus (review D1).
+    diskDot(input, mx, my, x, y, test) {
+      const hit = diskHit(input, x, y, test, true);
+      return hit && (TESTS.star(input, mx, my, x, y, test) || TESTS.roadmap(input, mx, my, x, y, test)) ? null : hit;
+    },
     core(input, mx, my, x, y, test) {
       const sun = input.sun;
       if (!sun || !input.disk) return null;
