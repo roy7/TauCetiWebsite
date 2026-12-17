@@ -366,7 +366,8 @@ EMPTY = """() => { const svg = TauExplorer.graph.svg.node(), r = svg.getBounding
 
 SUN = """() => { const el = document.querySelector('#graph .tau-core-hit'); if (!el) return null; const b = el.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; }"""
 # The probes that read the page's DOM: in GL mode they run on the base page only (Run.ev).
-PROBES = {PICK, POINT, NAMES, BARE, EMPTY, SUN}
+# G4: the disk's probes read the SVG page's DOM too (its items' groups): the base's only, the head's pick() checked there.
+PROBES = {PICK, POINT, NAMES, BARE, EMPTY, SUN, DISK_PICK, DISK_POINT}
 FOCUS_ID = """(id) => { const el = document.querySelector('#graph [data-node-id="' + CSS.escape(id) + '"][tabindex]'); if (el) el.focus(); return !!el; }"""
 BLUR = "() => document.activeElement && document.activeElement.blur()"
 # The roadmap with the most links among those with at least four layers (ties by id).

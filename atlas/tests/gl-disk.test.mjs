@@ -233,3 +233,13 @@ test('touch adjustment: an item near a tap draws it', () => {
   assert.ok(adj && adj.hit.id === 'a' && adj.hit.tier === 'disk', JSON.stringify(adj));
   assert.equal(PK.adjust({ ...f, test: { touchNoDisk: true } }, 712, 500), null);
 });
+
+test('stops: the disk\'s items first, in its list\'s order, then the sun and the marks', () => {
+  const S = load(['atlas/src/gl/stops.js']).TauGLStops;
+  const out = S.order({ disk: [{ id: 'm1', label: 'A. Mathlib theorem', box: { x: 1, y: 2, r: 1 } }, { id: 'm2', label: 'B. Mathlib definition', box: null }],
+    sun: { id: 'core', label: 'Close the Mathlib disk', title: 't', expanded: 'true' }, ids: { roadmaps: ['r0'], stars: [], artefacts: [] }, lists: { roadmaps: [0], stars: [], artefacts: [] },
+    textsOf: () => ({ label: 'R. Roadmap', title: 'R' }), boxOf: () => null });
+  assert.deepEqual(plain(out.map(s => [s.id, s.kind, s.label])), [['m1', 'mathlib', 'A. Mathlib theorem'], ['m2', 'mathlib', 'B. Mathlib definition'], ['core', 'core', 'Close the Mathlib disk'], ['r0', 'constellation', 'R. Roadmap']]);
+  const PK2 = load(['atlas/src/gl/pass.js', 'atlas/src/gl/pick.js', 'atlas/src/gl/name-styles.js']);
+  assert.equal(PK2.TauGLPick.diskLabel({ title: 'primeFactors_prod', theorem: true }, PK2.TauGLNameStyles.normalizeText), 'prime Factors prod. Mathlib theorem');
+});
