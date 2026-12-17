@@ -261,7 +261,9 @@ const graphOptions={
 };
 // GL sticky focus: a selection made or cleared where the reader is (a map click, Escape, the panel's close) keeps the camera
 // still: the panel opening or closing beside the chart changes its shape, and the fit to the view that follows
-// (onAspectChange) is left out for the next second. The SVG renderer and GL without the option have no stickyFocus.
+// (onAspectChange) is left out for the next second, unless the camera is sent somewhere meanwhile (syncGraph: a second
+// click right after the first, as in a double click, then fits the target to the chart's new shape, as before). The SVG
+// renderer and GL without the option have no stickyFocus.
 let keepCameraUntil=0;
 function keepCamera(){if(graph&&graph.stickyFocus)keepCameraUntil=performance.now()+1000;}
 // The renderer the page draws with, and why it is not the one asked for (TauExplorer.renderer).
@@ -301,7 +303,7 @@ function viewTarget(){
 }
 function syncGraph(animate){
  const rebuilt=buildUniverse(false),target=viewTarget(),key=JSON.stringify(target);
- if(rebuilt||key!==lastCameraTarget){lastCameraTarget=key;suppressFocus=true;graph.zoomToView(target,animate&&!rebuilt);clearTimeout(syncGraph.timer);syncGraph.timer=setTimeout(()=>{suppressFocus=false;graph.lastFocus=graph.focus();},animate&&!rebuilt?340:80);}
+ if(rebuilt||key!==lastCameraTarget){lastCameraTarget=key;suppressFocus=true;keepCameraUntil=0;graph.zoomToView(target,animate&&!rebuilt);clearTimeout(syncGraph.timer);syncGraph.timer=setTimeout(()=>{suppressFocus=false;graph.lastFocus=graph.focus();},animate&&!rebuilt?340:80);}
  graph.select(state.selected);graph.setReferences(state.references);
  renderContext();
 }

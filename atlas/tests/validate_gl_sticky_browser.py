@@ -336,6 +336,8 @@ def check_two(rec):
         if '2nd' in r['label'] or r['label'] in ('Enter 2', 'parent double click'):
             layer = not r['label'].startswith('parent')
             if same or (r['view'][2] is None) == layer: bad.append(f"T {r['label']}: no travel to it (view {r['view']}, camera {r['cam']})")
+        # The double click ends where the search's travel to the same roadmap did (the panel open: the chart's new shape).
+        if r['label'] == 'parent double click' and r['cam'] != rec[0]['cam']: bad.append(f"T {r['label']}: camera {r['cam']}, not the roadmap's view {rec[0]['cam']}")
     return bad
 
 
