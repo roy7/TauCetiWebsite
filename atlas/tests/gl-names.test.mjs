@@ -197,6 +197,27 @@ if (fixture) {
       assert.equal(out.heldUsed, true);
     });
   });
+  // Live names (graph-gl.js, liveNames): every solve holds, at rest as during a drag, so a solve at rest after the
+  // release (or one a hover or the page's controls start) must place the names as the last frame of the drag did: a solve
+  // that holds is a fixed point at its camera, given its own memory. And with no memory (a camera set without a gesture,
+  // a new scale) it is the fresh choice.
+  test('live names: a solve holding its own memory at the same camera changes nothing (the release, a solve at rest)', () => {
+    // The names shown (a hidden name's box is drawn nowhere), in drawing order.
+    const view = out => out.order.filter(i => out.shown[i]).map(i => [i, out.fallback[i], ...out.box.subarray(i * 4, i * 4 + 4), out.x[i], out.y[i], out.anchor[i], out.above[i]]);
+    for (const camera of fixture.cameras) {
+      const fresh = solveAt(w, camera, null, true).out, again = solveAt(w, camera, fresh.memory, true).out;
+      assert.deepEqual(view(fresh), view(solveAt(w, camera, null, false).out), camera.name + ': no memory, the fresh choice');
+      assert.deepEqual(view(again), view(fresh), camera.name + ': again with its own memory');
+    }
+    let chained = memoryOf(fixture.drag.frames[0].before), held = 0;
+    fixture.drag.frames.forEach((frame, index) => {
+      const during = solveAt(w, frame, chained, true).out, rest = solveAt(w, frame, during.memory, true).out;
+      assert.deepEqual(view(rest), view(during), 'frame ' + index + ': the solve after it at the same camera');
+      held += during.memory.spots.size;
+      chained = during.memory;
+    });
+    assert.ok(held > 0, 'the drag holds a fallback name');
+  });
 }
 
 test('hitAt: the last box taking the pointer that holds the point', () => {
