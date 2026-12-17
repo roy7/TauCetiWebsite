@@ -220,6 +220,8 @@
         .tau-above .tau-label-constellation text { fill: #c9d2da; font-weight: 400; stroke-width: 2.5px; }
         .tau-above .tau-label-star text { fill: #dbe1e7; font-weight: 500; stroke-width: 3px; }
         .tau-above .tau-label-artefact text { fill: #aeb8c2; font-weight: 500; font-style: italic; stroke-width: 2.5px; }
+        .tau-above .tau-label-card text { fill: #8fa0b0; font-weight: 400; stroke-width: 2.5px; }
+        .tau-above .tau-label-card text tspan:first-child { fill: #dfc186; font-size: 8px; letter-spacing: .3px; text-transform: uppercase; }
         .tau-above .tau-label.is-active text { fill: #f0e4c8; }
         .tau-above .tau-label-hit { fill: transparent; pointer-events: all; cursor: pointer; }
         .tau-graph .tau-figure { fill: none; stroke: #4f5f6d; }
