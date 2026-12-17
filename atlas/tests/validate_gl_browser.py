@@ -342,7 +342,7 @@ def _open_page(browser, renderer, record_errors, init, on_error, on_request, **c
     page.evaluate('() => TauExplorer.lazy.all()')
     # GL draws names from step G2b on: the parts before it compare other layers, with the SVG's names hidden (HIDE_SVG):
     # there GL draws none either (graph-gl.js, testNames). The names' own parts set it as they need.
-    if renderer == 'gl' and PROFILE['part'] not in ('names', 'names-place', 'names-more', 'names-atlas', 'namestiming', 'namepix', 'picking', 'picking-links'):
+    if renderer == 'gl' and PROFILE['part'] not in ('names', 'names-place', 'names-more', 'names-atlas', 'namestiming', 'namepix', 'picking', 'picking-links', 'disk-pointer'):
         page.evaluate("() => { const g = TauExplorer.graph; if (g && g.render) { g.testNames = false; g.scheduleRender(); } }")
     # The parts of steps G1-G2c compare GL with SVG pages that draw no links (NO_LINKS, or the link layer hidden): GL
     # draws and picks none there either (testLinks.none), as before G3. G3's own parts (PARTS_G3) have them.
@@ -4955,7 +4955,12 @@ def disk_pick_compare(name, svg, gl, step=12):
     for p, a, b in zip(points, es, eg):
         if a != b: problems.append(['edge', *p, a, b])
     inside = sum(1 for p, a in zip(points, es) if p[3] < 0 and a and a[1] == 'disk')
-    numbers['disk picking ' + name] = {'grid compared': compared, 'skipped': skipped, 'edge points': len(points), 'edge points inside picking an item (SVG)': inside, 'problems': len(problems)}
+    # Each problem's distance to the nearest drawn item (GL's place), for a reader of the failure.
+    for pr in problems:
+        x, y = pr[1], pr[2]
+        pr.append(round(min((math.hypot(x - o[1], y - o[2]) for o in edges['all']), default=-1), 2))
+    numbers['disk picking ' + name] = {'grid compared': compared, 'skipped': skipped, 'edge points': len(points), 'edge points inside picking an item (SVG)': inside, 'problems': len(problems),
+                                        'problems by kind': {k: sum(1 for p in problems if p[0] == k) for k in ('grid', 'edge')}, 'problems listed': problems[:40]}
     record('Disk picking %s: GL pick equals SVG pick on the %d px grid and at the items\' hit edges (7 -+ .3 px) (%d grid, %d edge points)' % (name, step, compared, len(points)),
            not problems and compared > 0 and len(points) > 0, problems[:10])
     return problems
