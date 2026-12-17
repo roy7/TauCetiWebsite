@@ -84,6 +84,8 @@ def serve(root):
 
 def open_page(browser, origin, vp, renderer, sticky=True, touch=False):
     ctx = browser.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=1, reduced_motion='reduce', has_touch=touch, is_mobile=touch)
+    # Live names off on every page (graph-gl.js, liveNames): the names are compared with SVG's, held during a drag.
+    ctx.add_init_script('window.TauGLLiveNames = false;')
     if not sticky: ctx.add_init_script('window.TauGLStickyFocus = false;')
     ctx.route(lambda url: not url.startswith(origin), lambda route: route.abort())
     ctx.add_init_script(INFLIGHT)

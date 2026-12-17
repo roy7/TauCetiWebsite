@@ -197,6 +197,19 @@ if (fixture) {
       assert.equal(out.heldUsed, true);
     });
   });
+  // Live names (graph-gl.js, liveNames): a drag solves without holding, so each frame must be the settled choice at its
+  // camera whatever the frames before left in memory; then the release, a solve at rest at the same camera, changes none.
+  test('live names: a solve not holding is the settled one at its camera, whatever the memory of the frames before', () => {
+    const view = out => Array.from(out.order, i => [i, out.shown[i], out.fallback[i], ...out.box.subarray(i * 4, i * 4 + 4), out.x[i], out.y[i], out.anchor[i], out.above[i]]);
+    let chained = null;
+    fixture.drag.frames.forEach((frame, index) => {
+      const rest = solveAt(w, frame, null, false).out, during = solveAt(w, frame, chained, false).out, held = solveAt(w, frame, memoryOf(frame.before), false).out;
+      assert.deepEqual(view(during), view(rest), 'frame ' + index + ', memory of the drag so far');
+      assert.deepEqual(view(held), view(rest), 'frame ' + index + ', the recorded hold memory');
+      assert.equal(during.heldUsed, false);
+      chained = during.memory;
+    });
+  });
 }
 
 test('hitAt: the last box taking the pointer that holds the point', () => {

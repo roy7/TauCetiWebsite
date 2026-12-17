@@ -71,6 +71,10 @@
       // links take the pointer inside its own mark, a selected link stays until a click elsewhere or Escape (its list
       // pinned: linkPin), and an open pull request's star rings its roadmap while hovered. Off: as graph.js.
       this.stickyFocus = window.TauGLStickyFocus !== false; this.linkPin = null; this.liveHoverKey = null;
+      // Live names (on unless the page set window.TauGLLiveNames = false before this graph was made; the checks that
+      // compare GL with the SVG renderer do): a drag does not hold the names (camera.js), every frame places them as the
+      // settled page does at that camera, so a release changes none. Off: held during a drag as graph.js holds them.
+      this.liveNames = window.TauGLLiveNames !== false;
       // focusHover: the hover was set by a keyboard stop's focus (stopFocus), not the mouse: the keyboard's path keeps
       // graph.js's rule (the focused object's links, so that Tab reaches them) with or without sticky focus.
       this.focusHover = false;
