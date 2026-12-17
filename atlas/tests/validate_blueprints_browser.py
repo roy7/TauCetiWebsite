@@ -3,9 +3,8 @@
 Builds the explorer's own planned map (the campaign build, which draws blueprints and
 has not been published since 2026-10-21) with the small reviewed blueprint in
 tests/fixtures/blueprints, serves it the way the published site served data/blueprints/,
-and checks what a reader sees: the planets its workers chose on their layers, every
-declaration listed under its layer, a declaration's details read on demand, the
-roadmap's blueprint summary and its document in the reader.
+and checks what a reader sees: every declaration listed under its layer, a declaration's
+details read on demand, the roadmap's blueprint summary and its document in the reader.
 
   /Users/mcu22seu/miniforge3/bin/python tests/validate_blueprints_browser.py
 
@@ -73,10 +72,6 @@ def main() -> int:
 
             layer = f"{ROADMAP}:L0"
             open_at(f"view=roadmap&id={ROADMAP}&layer={layer}&selected={layer}")
-            planets = page.evaluate(f"TauExplorer.getUniverse().planets.filter(p => p.starId === '{layer}').map(p => p.label)")
-            check("a layer's planets are the ones its blueprint chose", sorted(planets) == ["Overconvergent power series", "Primitives on residue discs"])
-            later = page.evaluate(f"TauExplorer.getUniverse().planets.filter(p => p.starId === '{ROADMAP}:L1').map(p => p.label)")
-            check("each layer keeps its own planets", later == ["Coleman's principle of analytic continuation"])
             panel = page.locator("#inspector-content")
             check("the layer lists its blueprint", panel.locator("h3.section-label", has_text="Blueprint").count() == 1)
             check("definitions and theorems are listed, planets first", panel.locator(":scope > button.item-link:has(.landmark-kind)").count() == 2)

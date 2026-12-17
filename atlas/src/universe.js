@@ -1,8 +1,7 @@
 /* One continuous world for the atlas: galaxies are mathematical areas,
-   constellations are roadmaps, stars are layers and planets are the
-   definitions, theorems and constructions of a layer. Every object has a
+   constellations are roadmaps and stars are layers. Every object has a
    position and a size in the same coordinate system, so the camera can
-   travel from the whole universe to a single planet without a layout change. */
+   travel from the whole universe to a single star without a layout change. */
 (function () {
   'use strict';
   const GOLDEN = Math.PI * (3 - Math.sqrt(5));
@@ -67,7 +66,6 @@
   // neighbours. Overlaps are resolved by turning galaxies around the core,
   // so distance from the centre keeps its meaning.
   const CORE_RADIUS = 60;
-  const RESULT_SCALE = { theorem: 1.25, lemma: 1.1, comparison: 1.1, application: 1.1 };
   const REFERENCE_ASPECT = 1204 / 782;
   const GALAXY_GAP = 150;
   // Distance from the centre grows faster than the distance score, so the
@@ -411,11 +409,11 @@
       let nearest = Infinity;
       stars.forEach(other => { if (other !== star) nearest = Math.min(nearest, Math.hypot(other.x - star.x, other.y - star.y)); });
       star.nearest = Number.isFinite(nearest) ? nearest : constellation.r;
-      // A star and its planetary system never reach a neighbour: both are
-      // bounded by the distance to the nearest other star, so a crowded
-      // roadmap draws smaller systems that separate as the camera closes in.
+      // A star never reaches a neighbour: it is bounded by the distance to the
+      // nearest other star, so a crowded roadmap draws smaller stars that
+      // separate as the camera closes in.
       star.r = Math.max(.45, Math.min(3.2, constellation.r * .055, star.nearest * .15));
-      star.room = star.planetIds.length ? Math.max(star.r * 2.4, Math.min(star.nearest * .44, constellation.r * .42)) : star.r * 2.2;
+      star.room = star.r * 2.2;
     });
   }
 
@@ -455,32 +453,6 @@
       if (at >= 0) pending.splice(at, 1);
     }
     return figure;
-  }
-
-  function placePlanets(star, planets) {
-    // Rings are spaced so that neighbouring orbits never let two planets touch;
-    // a crowded star simply gets more rings, and its room grows to hold them.
-    const rings = [4, 7, 10, 13, 16, 19];
-    const needed = Math.max(1, rings.findIndex((_, ring) => rings.slice(0, ring + 1).reduce((a, b) => a + b, 0) >= planets.length) + 1);
-    if (!Number.isFinite(needed) || needed < 1) return;
-    const step = star.room / (.62 + .4 * (needed - 1) + .3);
-    let index = 0;
-    rings.forEach((capacity, ring) => {
-      const radius = step * (.62 + .4 * ring);
-      const count = Math.min(capacity, planets.length - index);
-      for (let slot = 0; slot < count; slot++, index++) {
-        const planet = planets[index], angle = (slot / count) * Math.PI * 2 + ring * .7 + (hash(star.id) % 100) / 100;
-        planet.x = star.x + Math.cos(angle) * radius; planet.y = star.y + Math.sin(angle) * radius * .82;
-        planet.orbit = { rx: radius, ry: radius * .82, ring };
-        // Results are drawn as ringed planets, a little larger than definitions.
-        const scale = RESULT_SCALE[planet.kind] || 1;
-        planet.r = Math.max(.3, Math.min(star.r * .62, step * .15, radius * Math.PI / Math.max(3, count) * .3)) * scale;
-      }
-    });
-    // The closest pair of planets bounds every hit target of this system.
-    let gap = Infinity;
-    planets.forEach((a, i) => planets.slice(i + 1).forEach(b => { gap = Math.min(gap, Math.hypot(a.x - b.x, a.y - b.y)); }));
-    star.planetGap = Number.isFinite(gap) ? gap : star.room;
   }
 
   // Seen from afar, an area is a galaxy: a field of faint stars, dense at
@@ -601,7 +573,7 @@
     else if (radial) placeGalaxiesRadial(populated, membersOf, REFERENCE_ASPECT);
     else placeGalaxies(populated, Array.from(galaxyLinks.values()), aspect);
     if (!sectored) populated.forEach(galaxy => (radial ? placeConstellationsRadial : placeConstellations)(galaxy, membersOf(galaxy)));
-    const stars = [], planets = [];
+    const stars = [];
     // Each roadmap's layer links, in input order: one pass over the links, through the roadmaps that hold each layer.
     const holders = new Map(), linksOf = constellations.map(() => []);
     constellations.forEach((constellation, index) => constellation.starIds.forEach(id => {
@@ -613,17 +585,10 @@
       if (from && to) from.forEach(index => { if (to.includes(index)) linksOf[index].push(edge); });
     });
     constellations.forEach((constellation, index) => {
-      const members = constellation.starIds.map(id => ({ ...input.stars.get(id), id, level: 'star', constellationId: constellation.id, planetIds: (input.planets.get(id) || []).map(planet => planet.id) }));
+      const members = constellation.starIds.map(id => ({ ...input.stars.get(id), id, level: 'star', constellationId: constellation.id }));
       const edges = linksOf[index];
       placeStars(constellation, members, edges);
       constellation.figure = figureOf(members, edges);
-      members.forEach(star => {
-        const orbiting = (input.planets.get(star.id) || []).map(planet => ({ ...planet, level: 'planet', starId: star.id, moons: planet.moons || [], summary: planet.summary || '' }));
-        placePlanets(star, orbiting);
-        const ids = new Set(orbiting.map(planet => planet.id));
-        star.planetEdges = (input.planetEdges || []).filter(edge => ids.has(edge.source) && ids.has(edge.target));
-        planets.push(...orbiting);
-      });
       stars.push(...members);
     });
     // Papers are artefacts on the rim of the roadmap they build on most, in an
@@ -693,7 +658,7 @@
       };
     }
     const byId = new Map();
-    [...fields, ...populated, ...constellations, ...stars, ...planets, ...artefacts].forEach(node => byId.set(node.id, node));
+    [...fields, ...populated, ...constellations, ...stars, ...artefacts].forEach(node => byId.set(node.id, node));
     const core = radial ? { id: 'core:mathlib', level: 'core', x: 0, y: 0, r: CORE_RADIUS, label: 'Mathlib' } : null;
     const disk = sectored && core && input.disk ? buildDisk(input.disk) : null;
     if (disk) disk.items.forEach(item => byId.set(item.id, item));
@@ -704,7 +669,7 @@
     const bounds = populated.length ? { x: left, y: top, w: right - left, h: bottom - top } : { x: -100, y: -100, w: 200, h: 200 };
     const starIds = new Set(stars.map(star => star.id));
     return {
-      fields, galaxies: populated, constellations, stars, planets, artefacts, byId, bounds, aspect, core, disk, layout: sectored ? 'sectors' : radial ? 'radial' : 'areas',
+      fields, galaxies: populated, constellations, stars, artefacts, byId, bounds, aspect, core, disk, layout: sectored ? 'sectors' : radial ? 'radial' : 'areas',
       // The sector map opens on Mathlib with the roadmaps up to this distance from it in view.
       overviewRadius: sectored ? sectorRadius(4.6) : null, guides,
       // The sectors no roadmap is in yet (those of the Mathlib disk's areas): named faintly along their middle.

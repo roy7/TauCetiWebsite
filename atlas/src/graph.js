@@ -1,6 +1,5 @@
 /* Tau Ceti universe renderer. One continuous scene drawn with level of detail:
-   galaxies (areas) → constellations (roadmaps) → stars (layers) → planets
-   (definitions, theorems, constructions). Only what the camera can see and
+   galaxies (areas) → constellations (roadmaps) → stars (layers). Only what the camera can see and
    resolve is in the DOM, so panning and zooming stay quick. Every mark is
    flat: solid fills, thin strokes, no gradients. Requires the bundled D3 v5. */
 (function () {
@@ -8,13 +7,6 @@
   let instanceCount = 0;
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const BACKGROUND = '#0b1016', ACCENT = '#dfc186', NO_PROGRESS = '#6f7f8c', NOT_STARTED = '#6e747b', CREAM = '#e8e4da', DUST = '#8ea1b6';
-  // Planets carry no progress. They are all round and flat, and what they
-  // look like says what they are: a definition or construction is an Earth
-  // (a blue disc with green land), and a result is a Saturn (a sand disc with
-  // a tilted ring), drawn a little larger, most of all for a named theorem.
-  // Their colours lie outside the red-to-white progress ramp.
-  const OCEAN = '#6f9fcf', LAND = '#9cc59a', SAND = '#d9c391', RING = '#ece0bf';
-  const DEFINITION_FILL = OCEAN, RESULT_FILL = SAND;
   const REFERENCE_CHART = { width: 1204, height: 782 };
   // The Mathlib disk (src/universe.js) is hidden at rest, so the map is the live one: the sun and the empty circle
   // round it. Hovering over the sun opens it to DISK_PEEK of its size; a click opens it fully, and a second closes it.
@@ -23,8 +15,6 @@
   // definition burns blue-white and a theorem pale gold; a landmark is brighter than a header's item. None twinkles:
   // on the atlas a twinkling star is an open pull request.
   const DISK_STAR = { definition: { core: '#eef4ff', glow: '#7aa3ff' }, theorem: { core: '#fff4dc', glow: '#f0c46e' } };
-  const isDefinitionKind = kind => kind === 'definition' || kind === 'construction' || !kind;
-  const planetFill = d => isDefinitionKind(d.kind) ? OCEAN : SAND;
   const nameHash = text => Array.from(String(text)).reduce((seed, character) => ((seed * 31 + character.charCodeAt(0)) >>> 0), 7);
   // An open pull request's star (drawLive): a halo of yellow-white light that reddens outwards, and a pale core. It
   // twinkles through these opacities and scales at these fractions of its own period, eased in and out between them
@@ -101,12 +91,6 @@
       if (attempt >= 8 || Math.hypot(x - node.x, y - node.y) > node.r * 1.08) return [x, y];
     }
   }
-  // Two continents on a unit disc, kept well inside its rim.
-  const LAND_PATH = 'M-.55,-.35Q-.3,-.75 .05,-.55Q.3,-.4 .1,-.15Q-.1,.05 -.35,-.05Q-.7,0 -.55,-.35Z' +
-    'M.2,.25Q.55,.1 .65,.35Q.6,.65 .3,.7Q.05,.6 .2,.25Z';
-  const RING_TILT = -18;
-  // The far half of a ring passes behind the planet and the near half in front.
-  const ringArc = (r, near) => `M${-1.75 * r},0A${1.75 * r},${.42 * r} 0 0,${near ? 0 : 1} ${1.75 * r},0`;
   // A Lean name as a map label: verbatim, its last components, as many as say what it is (the panel has the whole).
   const leanLabel = name => {
     const parts = String(name).split('.');
@@ -134,7 +118,7 @@
   const roadmapBeaconWidth = (d, k) => (d.unmapped ? 1 : 1.1) / k;
   // What is drawn as a dot is picked before the links over it, what is drawn as an area after them: a roadmap drawn as a
   // point within its hit or its beacon, where that reaches farther (roadmapPointR), a layer within its dot (starDotR),
-  // papers and planets; then the open pull requests' stars; then the links; then a layer's hit beyond its dot and an
+  // and papers; then the open pull requests' stars; then the links; then a layer's hit beyond its dot and an
   // opened roadmap's disc. A link's hit stops at a dot's rim (renderLinks). The dots' radii, at scale k: a roadmap's
   // point its hit (at least 11 px, 14 on a touch screen, less where its neighbours are closer) or its beacon; an opened
   // roadmap none above the links; a layer's dot its disc, at least 10 px, 14 on a touch screen, never past its hit.
@@ -216,7 +200,7 @@
         .tau-graph .tau-area-hit { fill: transparent; pointer-events: all; }
         .tau-graph .tau-live-hit circle { fill: transparent; pointer-events: fill; }
         .tau-graph .tau-layer-live { pointer-events: none; }
-        .tau-graph .tau-core, .tau-graph .tau-galaxy-disc, .tau-graph .tau-dust, .tau-graph .tau-constellation-disc, .tau-graph .tau-figure, .tau-graph .tau-orbit, .tau-graph .tau-field, .tau-graph .tau-link, .tau-graph .tau-route, .tau-graph .tau-ring { pointer-events: none; }
+        .tau-graph .tau-core, .tau-graph .tau-galaxy-disc, .tau-graph .tau-dust, .tau-graph .tau-constellation-disc, .tau-graph .tau-figure, .tau-graph .tau-field, .tau-graph .tau-link, .tau-graph .tau-route, .tau-graph .tau-ring { pointer-events: none; }
         .tau-graph .tau-disk-base, .tau-graph .tau-disk-rule, .tau-graph .tau-disk-dust { pointer-events: none; }
         .tau-graph .tau-disk-dust path, .tau-graph .tau-disk-item path { fill: none; stroke-linecap: round; }
         .tau-graph .tau-disk-item .tau-disk-ring { fill: none; pointer-events: none; }
@@ -235,17 +219,10 @@
         .tau-above .tau-label-galaxy.is-active text { fill: #e2e6eb; }
         .tau-above .tau-label-constellation text { fill: #c9d2da; font-weight: 400; stroke-width: 2.5px; }
         .tau-above .tau-label-star text { fill: #dbe1e7; font-weight: 500; stroke-width: 3px; }
-        .tau-above .tau-label-planet text { fill: #c9d2da; font-weight: 500; stroke-width: 2.5px; }
         .tau-above .tau-label-artefact text { fill: #aeb8c2; font-weight: 500; font-style: italic; stroke-width: 2.5px; }
-        .tau-above .tau-label-card text { fill: #8fa0b0; font-weight: 400; stroke-width: 2.5px; }
-        .tau-above .tau-label-card text tspan:first-child { fill: #dfc186; font-size: 8px; letter-spacing: .3px; text-transform: uppercase; }
-        .tau-above .tau-label-moon text { fill: #9fabb8; font-weight: 400; stroke-width: 2px; }
-        .tau-graph .tau-system-link { fill: none; stroke: #7d8a99; }
-        .tau-graph .tau-moon { pointer-events: none; }
         .tau-above .tau-label.is-active text { fill: #f0e4c8; }
         .tau-above .tau-label-hit { fill: transparent; pointer-events: all; cursor: pointer; }
         .tau-graph .tau-figure { fill: none; stroke: #4f5f6d; }
-        .tau-graph .tau-orbit { fill: none; stroke: #3a4652; }
         .tau-graph .tau-link { fill: none; stroke: ${ACCENT}; }
         .tau-graph .tau-link.is-reference { stroke: #8fa0b0; }
         .tau-graph .tau-link.is-selected { stroke: #f0e4c8; }
@@ -307,7 +284,7 @@
       // (liveHit: the stars themselves are drawn on a canvas, over everything) and the roadmaps drawn as points
       // (roadmapDot, over the links and under the layers' dots). Their shapes have no keyboard stop: a press on one
       // focuses its mark (bindProxy).
-      ['field', 'disk', 'core', 'galaxy', 'landed', 'route', 'constellation', 'figure', 'starArea', 'link', 'liveHit', 'roadmapDot', 'star', 'planet', 'artefact', 'live'].forEach(name => {
+      ['field', 'disk', 'core', 'galaxy', 'landed', 'route', 'constellation', 'figure', 'starArea', 'link', 'liveHit', 'roadmapDot', 'star', 'artefact', 'live'].forEach(name => {
         this.layers[name] = this.viewport.append('g').attr('class', 'tau-layer-' + name.replace(/[A-Z]/g, c => '-' + c.toLowerCase()));
       });
       ['starArea', 'liveHit', 'roadmapDot'].forEach(name => this.layers[name].attr('aria-hidden', 'true'));
@@ -481,7 +458,7 @@
       this.drawn = {};
       this.layers.field.selectAll('*').remove(); this.layers.core.selectAll('*').remove(); this.layers.galaxy.selectAll('*').remove(); this.layers.route.selectAll('*').remove();
       this.layers.constellation.selectAll('*').remove(); this.layers.figure.selectAll('*').remove(); this.layers.link.selectAll('*').remove();
-      this.layers.star.selectAll('*').remove(); this.layers.planet.selectAll('*').remove(); this.layers.artefact.selectAll('*').remove(); this.layers.label.selectAll('*').remove();
+      this.layers.star.selectAll('*').remove(); this.layers.artefact.selectAll('*').remove(); this.layers.label.selectAll('*').remove();
       this.layers.roadmapDot.selectAll('*').remove(); this.layers.starArea.selectAll('*').remove();
       this.drawField(); this.drawDisk(); this.drawCore(); this.drawGalaxies(); this.drawLanded();
       if (settings.camera) this.restoreCamera(settings.camera);
@@ -1310,7 +1287,7 @@
       const small = this.width < 600 || this.height < 300;
       // Fields with several areas open (their areas are named instead of them)
       // once the camera is this many times closer than the overview.
-      return { resolve: 18, constellationName: small ? 40 : 44, starName: small ? 46 : 54, system: 26, planetName: small ? 96 : 120, artefactName: small ? 150 : 180, small };
+      return { resolve: 18, constellationName: small ? 40 : 44, starName: small ? 46 : 54, artefactName: small ? 150 : 180, small };
     }
 
     render() {
@@ -1335,7 +1312,6 @@
       this.renderDiskItems(scene.disk, k, active);
       this.renderConstellations(scene.constellations, k, active);
       this.renderStars(scene.stars, k, active);
-      this.renderPlanets(scene.planets, k, active);
       this.renderArtefacts(scene.artefacts, k, active);
       this.renderLabels(scene.labels, k);
       this.renderLinks(activeNode, k);
@@ -1424,9 +1400,6 @@
         const stars = this.layers.star.selectAll('g.tau-star').filter(mine);
         stars.classed('is-hovered', d => d.id === this.hoveredId);
         this.paintStarHighlight(stars, active);
-        const planets = this.layers.planet.selectAll('g.tau-planet').filter(mine);
-        planets.classed('is-hovered', d => d.id === this.hoveredId);
-        this.paintPlanetHighlight(planets, active);
         const artefacts = this.layers.artefact.selectAll('g.tau-artefact').filter(mine);
         artefacts.classed('is-hovered', d => d.id === this.hoveredId);
         this.paintArtefactHighlight(artefacts, active);
@@ -1503,7 +1476,7 @@
       // A galaxy is considered whenever any of its roadmaps could be: the
       // roadmap test below allows its own radius plus a screen margin.
       const galaxies = universe.galaxies.filter(g => intersects(g.x, g.y, Math.max(g.rx, g.ry) * 1.2 + 64 + 40 / k));
-      const constellations = [], stars = [], planets = [], artefacts = [], labels = [];
+      const constellations = [], stars = [], artefacts = [], labels = [];
       // A very short chart leaves the centre unnamed so the nearest subjects keep theirs.
       if (universe.core && this.height >= 330 && nearby(universe.core.x, universe.core.y, universe.core.r * 3)) {
         const core = universe.core;
@@ -1602,47 +1575,18 @@
             const s = universe.byId.get(starId);
             if (!intersects(s.x, s.y, s.room + 30 / k)) return;
             const starNamed = nearby(s.x, s.y, s.room + 30 / k);
-            s.systemVisible = s.room * k >= T.system && s.planetIds.length > 0;
             // Whole layers are named before their milestones.
             if (starNamed) s.nameVisible = (s.nearest * k >= T.starName * (s.top === false ? 1 : .7) || active === s.id) && centred(s.x, s.y);
             stars.push(s);
-            const side = (s.systemVisible ? s.room : s.r * 1.6) + 5 / k;
-            if (starNamed && s.nameVisible) labels.push({ id: 'star:' + s.id, nodeId: s.id, kind: 'star', x: s.x, y: s.systemVisible ? s.y - s.room * 1.02 - 4 / k : s.y + s.r * 1.9 + 11 / k, lines: wrapText(s.label, T.small ? 18 : 24, 2), font: 11, anchor: 'middle', above: s.systemVisible, priority: 40 + (s.top === false ? 0 : 8) + (active === s.id ? 50 : 0), active: active === s.id,
-              alternatives: [{ x: s.x, y: s.systemVisible ? s.y + s.room * 1.02 + 11 / k : s.y - s.r * 1.9 - 4 / k, above: !s.systemVisible },
+            const side = s.r * 1.6 + 5 / k;
+            if (starNamed && s.nameVisible) labels.push({ id: 'star:' + s.id, nodeId: s.id, kind: 'star', x: s.x, y: s.y + s.r * 1.9 + 11 / k, lines: wrapText(s.label, T.small ? 18 : 24, 2), font: 11, anchor: 'middle', above: false, priority: 40 + (s.top === false ? 0 : 8) + (active === s.id ? 50 : 0), active: active === s.id,
+              alternatives: [{ x: s.x, y: s.y - s.r * 1.9 - 4 / k, above: true },
                 { x: s.x + side, y: s.y + 3.5 / k, above: false, anchor: 'start' }, { x: s.x - side, y: s.y + 3.5 / k, above: false, anchor: 'end' }] });
-            if (!s.systemVisible) return;
-            s.planetIds.forEach(planetId => {
-              const p = universe.byId.get(planetId), detail = p.r * k;
-              // Each planet reveals more as it grows on screen: its name, then
-              // its kind and a statement excerpt, then its own structure.
-              if (starNamed) p.nameVisible = (detail >= 8 || s.room * k >= T.planetName || active === p.id) && centred(p.x, p.y);
-              p.kindVisible = detail >= 14 && (p.refinement || p.showKind !== false);
-              p.cardVisible = detail >= 34 && !!p.summary;
-              p.moonsVisible = detail >= 60 && p.moons.length > 0;
-              p.moonNamesVisible = detail >= 120;
-              planets.push(p);
-              if (starNamed && p.nameVisible) { const left = p.x < s.x - s.r * .2, right = p.x + p.r * 1.4 + 4 / k, leftX = p.x - p.r * 1.4 - 4 / k, font = detail >= 22 ? 11 : 10, diag = p.r * 1.15 + 3 / k;
-                const nameLines = wrapText(p.label, 26, 2);
-                // Eight places, tried in order: beside the planet on the side
-                // away from its star, the other side, below, above, then the
-                // four diagonals. A name that fits nowhere waits for more zoom.
-                labels.push({ id: 'planet:' + p.id, nodeId: p.id, kind: 'planet', x: left ? leftX : right, y: p.y + 3.5 / k, lines: nameLines, font, anchor: left ? 'end' : 'start', above: false, priority: 20 + (active === p.id ? 60 : 0), active: active === p.id,
-                  alternatives: [{ x: left ? right : leftX, y: p.y + 3.5 / k, above: false, anchor: left ? 'start' : 'end' }, { x: p.x, y: p.y + p.r * 1.6 + 11 / k, above: false, anchor: 'middle' }, { x: p.x, y: p.y - p.r * 1.6 - 4 / k, above: true, anchor: 'middle' },
-                    { x: p.x + diag, y: p.y + diag + font / k, above: false, anchor: 'start' }, { x: p.x - diag, y: p.y + diag + font / k, above: false, anchor: 'end' }, { x: p.x + diag, y: p.y - diag, above: true, anchor: 'start' }, { x: p.x - diag, y: p.y - diag, above: true, anchor: 'end' }] });
-                // The card hangs directly under the name, wherever the name found room.
-                if (p.kindVisible) labels.push({ id: 'card:' + p.id, nodeId: p.id, kind: 'card', follows: 'planet:' + p.id, x: p.x, y: p.y, lines: [(p.refinement ? 'reviewed ' : '') + (p.kind || 'target'), ...(p.cardVisible ? wrapText(p.summary, 40, 3) : [])], font: 9, anchor: 'start', above: false, priority: 15 + (active === p.id ? 60 : 0), active: false });
-              }
-              if (p.moonsVisible) p.moons.forEach((moon, index) => {
-                const angle = index / p.moons.length * Math.PI * 2 - Math.PI / 2, ring = p.r * 1.55;
-                moon.x = p.x + Math.cos(angle) * ring; moon.y = p.y + Math.sin(angle) * ring; moon.r = p.r * .12; moon.planetId = p.id; moon.id = p.id + '#moon' + index;
-                if (starNamed && p.moonNamesVisible) { const outward = Math.cos(angle) >= 0; labels.push({ id: 'moon:' + moon.id, nodeId: p.id, ownerId: moon.id, kind: 'moon', x: moon.x + (outward ? 1 : -1) * (moon.r + 3 / k), y: moon.y + 3 / k, lines: [wrapText((moon.kind === 'step' ? moon.index + '. ' : moon.kind === 'check' ? 'check: ' : 'if ') + moon.text, 48, 1)[0]], font: 8.5, anchor: outward ? 'start' : 'end', above: false, priority: 10, active: false }); }
-              });
-            });
           });
         });
       });
       const diskItems = this.collectDisk(k, rect, labels, active, T);
-      return { galaxies, constellations, stars, planets, artefacts, labels, disk: diskItems };
+      return { galaxies, constellations, stars, artefacts, labels, disk: diskItems };
     }
 
     renderConstellations(items, k, active) {
@@ -1774,58 +1718,6 @@
 
     paintStarHighlight(selection, active) { selection.select('.tau-select-ring').attr('r', d => d.r * 2.2).attr('opacity', d => active === d.id ? 1 : 0); }
 
-    renderPlanets(items, k, active) {
-      const graph = this;
-      const orbits = [];
-      const seen = new Set();
-      items.forEach(p => { const key = p.starId + '#' + p.orbit.ring; if (seen.has(key)) return; seen.add(key); const star = this.universe.byId.get(p.starId); orbits.push({ id: key, x: star.x, y: star.y, rx: p.orbit.rx, ry: p.orbit.ry }); });
-      const orbitJoin = this.layers.planet.selectAll('ellipse.tau-orbit').data(orbits, d => d.id);
-      orbitJoin.exit().remove();
-      orbitJoin.enter().append('ellipse').attr('class', 'tau-orbit tau-orbit-path').attr('vector-effect', 'non-scaling-stroke').attr('stroke-width', .7).attr('opacity', .7).merge(orbitJoin)
-        .attr('cx', d => d.x).attr('cy', d => d.y).attr('rx', d => d.rx).attr('ry', d => d.ry);
-      const join = this.layers.planet.selectAll('g.tau-planet').data(items, d => d.id);
-      join.exit().remove();
-      const enter = join.enter().append('g').attr('class', 'tau-node tau-planet').attr('data-node-id', d => d.id).attr('data-level', 'planet').attr('data-kind', d => d.kind)
-        .attr('transform', d => `translate(${d.x},${d.y})`).attr('tabindex', 0).attr('role', 'button').attr('aria-label', d => normalizeText(d.label) + '. ' + (d.kind || 'target') + (d.refinement ? ', source refinement' : ''));
-      enter.append('circle').attr('class', 'tau-hit');
-      enter.append('path').attr('class', 'tau-planet-ring tau-ring-far').attr('fill', 'none').attr('stroke', RING).attr('vector-effect', 'non-scaling-stroke').attr('stroke-width', 1.1).attr('transform', `rotate(${RING_TILT})`);
-      enter.append('circle').attr('class', 'tau-planet-body').attr('stroke', BACKGROUND).attr('vector-effect', 'non-scaling-stroke').attr('stroke-width', 1);
-      enter.append('path').attr('class', 'tau-planet-land').attr('d', LAND_PATH).attr('fill', LAND);
-      enter.append('path').attr('class', 'tau-planet-ring tau-ring-near').attr('fill', 'none').attr('stroke', RING).attr('vector-effect', 'non-scaling-stroke').attr('stroke-width', 1.1).attr('transform', `rotate(${RING_TILT})`);
-      enter.append('circle').attr('class', 'tau-ring tau-select-ring').attr('fill', 'none').attr('stroke', ACCENT).attr('vector-effect', 'non-scaling-stroke').attr('stroke-width', 1.5);
-      enter.append('title').text(d => normalizeText(d.label) + '\n' + (d.kind || 'target') + (d.refinement ? ' · source refinement' : '') + '\nClick to read');
-      this.bindInteractions(enter);
-      const all = enter.merge(join);
-      all.classed('is-selected', d => d.id === this.selectedId).classed('is-hovered', d => d.id === this.hoveredId);
-      all.select('.tau-hit').attr('r', d => { const star = graph.universe.byId.get(d.starId); return Math.min(Math.max(d.r * 1.5, (graph.isCoarse ? 12 : 8) / k), (star && star.planetGap ? star.planetGap : d.r * 4) * .48); });
-      all.select('.tau-planet-body').attr('r', d => d.r).attr('fill', planetFill).attr('stroke-dasharray', d => d.refinement ? `${1.5 / k} ${1.5 / k}` : null);
-      // Land is drawn only once it is large enough to see.
-      all.select('.tau-planet-land').attr('transform', d => `rotate(${nameHash(d.id) % 360}) scale(${d.r})`)
-        .attr('display', d => isDefinitionKind(d.kind) && d.r * k >= 3 ? null : 'none');
-      all.select('.tau-ring-far').attr('d', d => ringArc(d.r, false)).attr('display', d => isDefinitionKind(d.kind) ? 'none' : null);
-      all.select('.tau-ring-near').attr('d', d => ringArc(d.r, true)).attr('display', d => isDefinitionKind(d.kind) ? 'none' : null);
-      this.paintPlanetHighlight(all, active);
-      // Deep zoom: a reviewed refinement shows its hypotheses (open), proof
-      // steps (filled) and acceptance checks (accent) as moons, and the
-      // prerequisite links among the refinements of the same layer appear.
-      const moons = [];
-      items.filter(p => p.moonsVisible).forEach(p => p.moons.forEach(moon => moons.push(moon)));
-      const moonJoin = this.layers.planet.selectAll('circle.tau-moon').data(moons, d => d.id);
-      moonJoin.exit().remove();
-      moonJoin.enter().append('circle').attr('class', 'tau-moon').attr('vector-effect', 'non-scaling-stroke').attr('stroke-width', 1).merge(moonJoin)
-        .attr('cx', d => d.x).attr('cy', d => d.y).attr('r', d => d.r).attr('data-kind', d => d.kind)
-        .attr('fill', d => d.kind === 'hypothesis' ? '#1a222c' : d.kind === 'check' ? ACCENT : '#b9c2cc').attr('stroke', d => d.kind === 'hypothesis' ? '#9aa6b2' : d.kind === 'check' ? ACCENT : '#b9c2cc');
-      const stars = new Map(); items.forEach(p => { if (p.kindVisible) stars.set(p.starId, this.universe.byId.get(p.starId)); });
-      const internal = [];
-      stars.forEach(star => (star.planetEdges || []).forEach((edge, index) => { const a = this.universe.byId.get(edge.source), b = this.universe.byId.get(edge.target); if (a && b) internal.push({ id: star.id + '#' + index, a, b }); }));
-      const linkJoin = this.layers.figure.selectAll('path.tau-system-link').data(internal, d => d.id);
-      linkJoin.exit().remove();
-      linkJoin.enter().append('path').attr('class', 'tau-system-link').attr('vector-effect', 'non-scaling-stroke').attr('stroke-width', .9).attr('opacity', .5).attr('marker-end', 'url(#' + this.id + '-arrow-quiet)').merge(linkJoin)
-        .attr('d', d => { const dx = d.b.x - d.a.x, dy = d.b.y - d.a.y, len = Math.max(.001, Math.hypot(dx, dy)), ax = d.a.x + dx / len * d.a.r * 1.3, ay = d.a.y + dy / len * d.a.r * 1.3, bx = d.b.x - dx / len * d.b.r * 1.5, by = d.b.y - dy / len * d.b.r * 1.5; return `M${ax},${ay}L${bx},${by}`; });
-    }
-
-    paintPlanetHighlight(selection, active) { selection.select('.tau-select-ring').attr('r', d => d.r * 1.9).attr('opacity', d => active === d.id ? 1 : 0); }
-
     renderArtefacts(items, k, active) {
       // A paper is a small diamond, the same size on screen at any zoom. It
       // fills from the bottom, in the progress colour, as the layers it needs
@@ -1878,12 +1770,11 @@
         while (angle < g.a0) angle += Math.PI * 2; return radius >= g.r0 && radius <= g.r1 && angle <= g.a1; };
       const onDisc = (box, own) => discs.some(g => (own instanceof Set ? !own.has(g.id) : g.id !== own)
         && (g.wedge ? inWedge(g.wedge, box.x + box.w / 2, box.y + box.h / 2) : (((box.x + box.w / 2 - g.x) / g.rx) ** 2 + ((box.y + box.h / 2 - g.y) / g.ry) ** 2) < 1));
-      // Planet discs and star cores are solid: text never runs across another
+      // Star cores are solid: text never runs across another
       // object. The zoom buttons and the hint in the chart's corners are
       // solid too, so nothing is drawn behind them.
       const solids = [];
       (this.visible ? this.visible.stars : []).forEach(s => { const r = s.r * k; if (r >= 2.5) solids.push({ owner: s.id, x: s.x * k + t.x, y: s.y * k + t.y, r }); });
-      (this.visible ? this.visible.planets : []).forEach(p => { const r = p.r * k; if (r >= 2.5) solids.push({ owner: p.id, x: p.x * k + t.x, y: p.y * k + t.y, r }); });
       // A roadmap drawn as a point, and Mathlib at the centre, are solid too.
       (this.visible ? this.visible.constellations : []).forEach(c => { if (c.resolved) return; const r = Math.max(2.4, Math.min(c.r * k * .9, 2.4 + Math.min(2.4, c.r * k * .1))); solids.push({ owner: c.id, point: true, x: c.x * k + t.x, y: c.y * k + t.y, r: r + 1.5 }); });
       if (this.universe && this.universe.core) { const c = this.universe.core; solids.push({ owner: c.id, x: c.x * k + t.x, y: c.y * k + t.y, r: c.r * k * 1.2 + 1 }); }
@@ -1971,7 +1862,7 @@
         const w = Math.max(...label.lines.map(measure)) + 8, h = label.lines.length * (label.font + 3) + 3;
         // An area heading or a constellation name may step aside rather than
         // vanish: below its object, or to either side, when the place above
-        // is taken. Star and planet names keep their single place.
+        // is taken. Star names keep their single place.
         const spots = [{ x: label.x, y: label.y, above: label.above, anchor: label.anchor, edge: label.edge }];
         if (label.alternatives) label.alternatives.forEach(spot => spots.push(spot));
         label.shown = false; label.fallback = false;
@@ -2321,7 +2212,6 @@
       if (node.level === 'galaxy') return { x: node.x - node.rx, y: node.y - node.ry, w: node.rx * 2, h: node.ry * 2 };
       if (node.level === 'constellation') { const r = Math.max(node.r * 1.45, 26); return { x: node.x - r, y: node.y - r * 1.15, w: r * 2, h: r * 2.15 }; }
       if (node.level === 'star') { const r = Math.max(node.room * 1.35, node.r * 9); return { x: node.x - r, y: node.y - r, w: r * 2, h: r * 2 }; }
-      if (node.level === 'planet') return this.footprint(node.starId);
       if (node.level === 'artefact') return this.footprint(node.constellationId);
       return null;
     }
@@ -2496,18 +2386,18 @@
 
     debugState() {
       this.settlePan(true);
-      const universe = this.universe || { galaxies: [], constellations: [], stars: [], planets: [], routes: [] }, visible = this.visible || { galaxies: [], constellations: [], stars: [], planets: [], labels: [] };
+      const universe = this.universe || { galaxies: [], constellations: [], stars: [], routes: [] }, visible = this.visible || { galaxies: [], constellations: [], stars: [], labels: [] };
       return {
         layout: 'universe', width: this.width, height: this.height, transform: { x: this.transform.x, y: this.transform.y, k: this.transform.k },
         selectedId: this.selectedId, hoveredId: this.hoveredId, focus: this.focus(), lastFocus: this.lastFocus, busy: this.busy, clicksSuppressed: Date.now() < this.suppressClicksUntil,
-        counts: { galaxies: universe.galaxies.length, constellations: universe.constellations.length, stars: universe.stars.length, planets: universe.planets.length, routes: universe.routes.length, strongRoutes: universe.routes.filter(r => r.strong).length },
-        visible: { galaxies: visible.galaxies.length, constellations: visible.constellations.length, resolved: visible.constellations.filter(c => c.resolved).length, stars: visible.stars.length, planets: visible.planets.length, artefacts: (visible.artefacts || []).length, labels: visible.labels.filter(l => l.shown).length },
+        counts: { galaxies: universe.galaxies.length, constellations: universe.constellations.length, stars: universe.stars.length, routes: universe.routes.length, strongRoutes: universe.routes.filter(r => r.strong).length },
+        visible: { galaxies: visible.galaxies.length, constellations: visible.constellations.length, resolved: visible.constellations.filter(c => c.resolved).length, stars: visible.stars.length, artefacts: (visible.artefacts || []).length, labels: visible.labels.filter(l => l.shown).length },
         artefacts: (universe.artefacts || []).map(a => ({ id: a.id, constellationId: a.constellationId, x: a.x, y: a.y, progress: progressValue(a.progress), unlocked: !!a.unlocked })),
-        rendered: this.container.querySelectorAll('.tau-layer-constellation g, .tau-layer-star g, .tau-layer-planet g, .tau-layer-label g').length,
+        rendered: this.container.querySelectorAll('.tau-layer-constellation g, .tau-layer-star g, .tau-layer-label g').length,
         fields: (universe.fields || []).map(f => ({ id: f.id, label: f.label, galaxyIds: f.galaxyIds, labelVisible: !!f.labelVisible })),
         galaxies: universe.galaxies.map(g => ({ id: g.id, label: g.label, fieldId: g.fieldId || null, x: g.x, y: g.y, rx: g.rx, ry: g.ry, count: g.count, headingVisible: !!g.headingVisible })),
         constellations: universe.constellations.map(c => ({ id: c.id, galaxyId: c.galaxyId, x: c.x, y: c.y, r: c.r, stars: c.starIds.length, resolved: !!c.resolved, nameVisible: !!c.nameVisible, progress: progressValue(c.progress), hasProgress: hasProgress(c), accent: accentOf(c), unmapped: !!c.unmapped })),
-        stars: universe.stars.map(s => ({ id: s.id, constellationId: s.constellationId, x: s.x, y: s.y, r: s.r, room: s.room, planets: s.planetIds.length, rank: s.rank, dependencyOrderValid: s.dependencyOrderValid, progress: progressValue(s.progress), accent: accentOf(s) })),
+        stars: universe.stars.map(s => ({ id: s.id, constellationId: s.constellationId, x: s.x, y: s.y, r: s.r, room: s.room, rank: s.rank, dependencyOrderValid: s.dependencyOrderValid, progress: progressValue(s.progress), accent: accentOf(s) })),
         routes: universe.routes.map(({ source, target, dependencies, witnesses, strong }) => ({ source, target, dependencies, witnesses, strong: !!strong }))
       };
     }

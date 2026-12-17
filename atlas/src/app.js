@@ -105,7 +105,6 @@ lazy.onPart(name=>{
 });
 function readEverything(){if(searchComplete())return Promise.resolve();return lazy.all().then(()=>{searchUnavailable=false;if($('search').value)renderCatalogue();},()=>{searchUnavailable=true;if($('search').value)renderCatalogue();});}
 const labels={planned:'Not started',in_progress:'In progress',complete:'Complete',unknown:''};
-const plainExcerpt=TauPresentation.plainExcerpt;
 // In place of a roadmap's README, which the atlas does not carry: a link to the roadmap's page on the website or,
 // for a roadmap with no page there, to its README on GitHub (scripts/build.py, link_roadmaps).
 function roadmapLink(r,text,className='secondary'){const page=r?.page;if(!page?.href)return [];const a=el('a',className,text+' ↗');a.href=page.href;a.target='_blank';a.rel='noopener noreferrer';a.dataset.roadmapPage=r.id;a.title=page.on==='site'?'The roadmap\'s page on taucetiproject.org':page.on==='pull'?'The pull request that proposes the roadmap, on GitHub':'The roadmap\'s README on GitHub';return [a];}
@@ -201,23 +200,12 @@ function ascend(){
  navigate({view:'all',id:null,layer:null,selected:null,tab:'overview'});
 }
 let universe=null,universeKey='',suppressFocus=false,lastCameraTarget='';
-// The published pages (Tau Ceti's roadmaps, and those proposed) stop at the stars, a roadmap's layers: a layer's
-// definitions and results are listed in its panel rather than drawn as planets round it. The campaign map keeps them.
-const PLANETS=!['atlas','tauceti'].includes(DATA.variant);
 function universeInput(){
  const roadmaps=DATA.roadmaps.filter(permitted),gaps=visibleOpportunities(),ids=new Set(roadmaps.map(r=>r.id));
- const constellations=[],starMap=new Map(),planetMap=new Map(),starEdges=[];
+ const constellations=[],starMap=new Map(),starEdges=[];
  for(const r of roadmaps){const p=progress.roadmap(r.id),starIds=mathStages(r);
   constellations.push({id:r.id,galaxyId:r.group,label:shortTitle(r.title),starIds,distance:DATA.roadmapDistances?.roadmaps?.[r.id]?.distance??DATA.roadmapClassification?.roadmaps?.[r.id]?.distance??null,origin:r.origin||'campaign',progress:aggregateProgress(p),progressLabel:aggregateProgressLabel(p),parentRoadmapId:r.parentRoadmapId||null});
-  for(const id of starIds){const sp=progress.stage(id),parent=stages.get(id)?.parentStageId;starMap.set(id,{label:stageTitle(id),progress:stageProgress(sp),progressLabel:labels[sp.status]||'',top:!parent||!starIds.includes(parent)});
-   if(!PLANETS){planetMap.set(id,[]);continue;}
-   const planets=(stageLandmarks.get(id)||[]).map(item=>({id:item.id,label:landmarkTitle(item),kind:['definition','theorem'].includes(item.kind)?item.kind:'construction',refinement:false,summary:item.excerpt,moons:[]}));
-   for(const rid of (stageRefinements.get(id)||[]).filter(isMathematicalStage)){const x=stages.get(rid).expansion,kind=x.kind;planets.push({id:rid,label:stageTitle(rid),kind:['definition','construction','theorem','lemma','comparison','application'].includes(kind)?kind:'construction',refinement:true,summary:plainExcerpt(x.statement),
-    moons:[...(x.hypotheses||[]).map(t=>({kind:'hypothesis',text:t})),...(x.proofSteps||[]).map((t,i)=>({kind:'step',text:t,index:i+1})),...(x.acceptance||[]).map(t=>({kind:'check',text:t}))]});}
-   // Extracted targets that share one source passage keep their names but not a repeated excerpt.
-   const seen=new Map();planets.forEach(x=>seen.set(x.summary,(seen.get(x.summary)||0)+1));planets.forEach(x=>{if(!x.refinement&&seen.get(x.summary)>1)x.summary='';});
-   const kinds=new Set(planets.filter(x=>!x.refinement).map(x=>x.kind));planets.forEach(x=>{x.showKind=x.refinement||kinds.size>1;});
-   planetMap.set(id,planets);}
+  for(const id of starIds){const sp=progress.stage(id),parent=stages.get(id)?.parentStageId;starMap.set(id,{label:stageTitle(id),progress:stageProgress(sp),progressLabel:labels[sp.status]||'',top:!parent||!starIds.includes(parent)});}
  }
  for(const area of gaps)constellations.push({id:area.id,galaxyId:area.group,label:area.title,starIds:[],unmapped:true,progress:null,progressLabel:'No dedicated roadmap'});
  // A blueprint links a layer to every layer its declarations use, and an accepted restructuring to every
@@ -227,7 +215,6 @@ function universeInput(){
  const drawnBlueprint=new Set(),usesByLayer=new Map();for(const e of DATA.stageEdges)if(capped(e)){if(!usesByLayer.has(e.target))usesByLayer.set(e.target,[]);usesByLayer.get(e.target).push(e);}
  for(const list of usesByLayer.values())list.sort((a,b)=>(b.uses||1)-(a.uses||1)||(a.source<b.source?-1:a.source>b.source?1:0)).slice(0,4).forEach(e=>drawnBlueprint.add(e));
  for(const e of DATA.stageEdges)if(starMap.has(e.source)&&starMap.has(e.target)&&!(capped(e)&&!drawnBlueprint.has(e)))starEdges.push({source:e.source,target:e.target});
- const planetEdges=!PLANETS?[]:DATA.stageEdges.filter(e=>stages.get(e.source)?.expansion&&stages.get(e.target)?.expansion&&stages.get(e.source).parentStageId===stages.get(e.target).parentStageId).map(e=>({source:e.source,target:e.target}));
  const constellationEdges=DATA.edges.filter(e=>ids.has(e.source)&&ids.has(e.target)).map(e=>({source:e.source,target:e.target,count:e.stageCount||1}));
  const present=id=>ids.has(id)||gaps.some(a=>a.id===id);
  const groupsWithProgress=allGroups.map(g=>{const p=summarize(roadmaps.filter(r=>r.group===g.id));return {...g,progress:aggregateProgress(p),progressLabel:aggregateProgressLabel(p,'layers complete')};});
@@ -235,7 +222,7 @@ function universeInput(){
  // A paper's lines come from the roadmaps its panel lists under "Builds on": the one it sits beside, any it needs
  // whole, and the owners of the layers it needs, each with the number of its layers the paper needs.
  const artefactEdges=[];for(const a of artefacts){const p=papers.get(a.id),count=new Map();for(const sid of p.needs||[]){const o=stages.get(sid)?.owner;if(o)count.set(o,(count.get(o)||0)+1);}for(const r of new Set([p.home,...(p.roadmaps||[]),...count.keys()]))if(ids.has(r))artefactEdges.push({source:r,target:a.id,count:count.get(r)||0,whole:(p.roadmaps||[]).includes(r)});}
- return {layout:LAYOUT,groups:groupsWithProgress,fields:DATA.fields||[],disk:DATA.mathlibDisk||null,artefacts,artefactEdges,constellations,stars:starMap,planets:planetMap,starEdges,planetEdges,constellationEdges,relatedEdges:[...relatedEdges,...contextEdges].filter(e=>present(e.source)&&present(e.target))};
+ return {layout:LAYOUT,groups:groupsWithProgress,fields:DATA.fields||[],disk:DATA.mathlibDisk||null,artefacts,artefactEdges,constellations,stars:starMap,starEdges,constellationEdges,relatedEdges:[...relatedEdges,...contextEdges].filter(e=>present(e.source)&&present(e.target))};
 }
 function buildUniverse(force){
  const key=[state.origin,state.activity,state.unmapped,[...pins].join(',')].join('|');
@@ -309,9 +296,9 @@ function renderContext(){
  // password managers look through the whole page again.
  if(label.parentNode!==actions)actions.replaceChildren(...[showNav&&nav,showFull&&full].filter(Boolean),label);
  else{if(!showNav)nav.remove();else if(nav.parentNode!==actions)actions.prepend(nav);if(!showFull)full.remove();else if(full.parentNode!==actions)actions.insertBefore(full,label);}
- const legendHTML=state.layer&&PLANETS,legend=legendHTML?'<span class="kind-legend"><span><svg class="kind-icon" viewBox="-7 -7 14 14" aria-hidden="true"><circle r="5" fill="#6f9fcf"/><path d="M-2.75,-1.75Q-1.5,-3.75 .25,-2.75Q1.5,-2 .5,-.75Q-.5,.25 -1.75,-.25Q-3.5,0 -2.75,-1.75ZM1,1.25Q2.75,.5 3.25,1.75Q3,3.25 1.5,3.5Q.25,3 1,1.25Z" fill="#9cc59a"/></svg>Definition or construction</span><span><svg class="kind-icon" viewBox="-9 -7 18 14" aria-hidden="true"><g transform="rotate(-18)"><path d="M-8.2,0A8.2,2 0 0,1 8.2,0" fill="none" stroke="#ece0bf" stroke-width="1.1"/></g><circle r="4.7" fill="#d9c391"/><g transform="rotate(-18)"><path d="M-8.2,0A8.2,2 0 0,0 8.2,0" fill="none" stroke="#ece0bf" stroke-width="1.1"/></g></svg>Theorem or result</span></span>':state.layer?(PLANETS?'':'The layer\'s definitions and results are listed in its panel'):state.view==='roadmap'?'Select a star to see its prerequisites and consumers, and a link to see what it joins':'Select an object to see its links, and a link to see what it joins';
- if(legend!==legendShown){legendShown=legend;if(legendHTML)$('edge-legend').innerHTML=legend;else $('edge-legend').textContent=legend;}
- setText($('graph-hint'),state.layer?(PLANETS?'Click a planet to read it · zoom out to return':'Zoom out to return'):'Scroll or pinch to zoom · drag to pan · click to open');
+ const legend=state.layer?'The layer\'s definitions and results are listed in its panel':state.view==='roadmap'?'Select a star to see its prerequisites and consumers, and a link to see what it joins':'Select an object to see its links, and a link to see what it joins';
+ if(legend!==legendShown){legendShown=legend;$('edge-legend').textContent=legend;}
+ setText($('graph-hint'),state.layer?'Zoom out to return':'Scroll or pinch to zoom · drag to pan · click to open');
 }
 
 // The breadcrumbs, when the place changed, put in at once; the same place's are kept, and a focused crumb loses the focus
@@ -483,7 +470,7 @@ function renderInspector(){const id=state.selected,changed=inspectedId!==id,box=
  if(state.tab==='links')renderConnections(box,r);
 
  return;}
- if(landmarks.has(id)){const landmark=landmarks.get(id),stage=stages.get(landmark.stageId),r=maps.get(landmark.roadmapId);$('selection-kind').textContent=landmark.kind.charAt(0).toUpperCase()+landmark.kind.slice(1)+(PLANETS?' · planet':'');detailHeader(box,landmarkTitle(landmark),shortTitle(r.title),'#a8c8df');box.append(el('span','landmark-kind',landmark.kind));const text=el('div','md-content landmark-description');text.append(TauMarkdown.render(TauPresentation.landmarkDescription(landmark),{basePath:landmark.sourcePath}));box.append(text);renderPlanetReferences(box,landmark,r);section(box,'In this layer');box.append(btn(stageTitle(stage.id),()=>openStage(stage.id),'item-link'),el('p','detail-note','This is a target named in the roadmap. Progress is recorded for its parent layer.'),...readRoadmap(r));return;}
+ if(landmarks.has(id)){const landmark=landmarks.get(id),stage=stages.get(landmark.stageId),r=maps.get(landmark.roadmapId);$('selection-kind').textContent=landmark.kind.charAt(0).toUpperCase()+landmark.kind.slice(1);detailHeader(box,landmarkTitle(landmark),shortTitle(r.title),'#a8c8df');box.append(el('span','landmark-kind',landmark.kind));const text=el('div','md-content landmark-description');text.append(TauMarkdown.render(TauPresentation.landmarkDescription(landmark),{basePath:landmark.sourcePath}));box.append(text);renderPlanetReferences(box,landmark,r);section(box,'In this layer');box.append(btn(stageTitle(stage.id),()=>openStage(stage.id),'item-link'),el('p','detail-note','This is a target named in the roadmap. Progress is recorded for its parent layer.'),...readRoadmap(r));return;}
  if(declarations.has(id)){renderDeclaration(box,declarations.get(id));return;}
  if(stages.has(id)&&stages.get(id).expansion){renderRefinement(box,stages.get(id));return;}
  if(stages.has(id)){

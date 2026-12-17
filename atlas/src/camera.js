@@ -26,7 +26,6 @@
   Graph.prototype.parentOf = function (id) {
     const node = this.universe && this.universe.byId.get(id);
     if (!node) return null;
-    if (node.level === 'planet') return node.starId;
     if (node.level === 'star') return node.constellationId;
     if (node.level === 'constellation') return node.galaxyId;
     return null;
