@@ -179,3 +179,57 @@ test('the items drawn and the disk\'s name candidates are the SVG renderer\'s (f
   }
   assert.ok(fixture.cameras.length >= 10 && candidates > 200, fixture.cameras.length + ' cameras, ' + candidates + ' candidates');
 });
+
+// ----- picking (DESIGN-V2-G4.md 4; checkpoint 2) --------------------------------------------------------------------------
+const PK = load(['atlas/src/gl/pass.js', 'atlas/src/gl/pick.js']).TauGLPick;
+// A frame with the disk's items drawn (no marks), the sun at the centre; camera: k, the map's origin at (C, C) in the box.
+function diskFrame({ s = 1, k = 1, sticky = false, fit = 1, links = [], items }) {
+  const C = 500, n = items.length, list = Int32Array.from(items.map((d, i) => i)), where = Int32Array.from(items.map((d, i) => i + 1));
+  return { camera: { x: C, y: C, k }, fit: { fit, x: 0, y: 0 }, box: [1000, 1000], coarse: false, lists: { roadmaps: [], stars: [], artefacts: [] }, flags: new Uint8Array(0), offsets: { roadmaps: 0, stars: 0, artefacts: 0 },
+    roadmaps: { x: [], y: [], r: [], unmapped: [], spacing: [] }, stars: { x: [], y: [], r: [], nearest: [], progress: [] }, artefacts: { x: [], y: [] }, ids: { roadmaps: [], stars: [], artefacts: [] },
+    sun: { id: 'core', x: 0, y: 0, r: 20 }, disk: true, names: [], links, live: null, sticky,
+    diskItems: { list, count: n, x: Float64Array.from(items, d => d.x), y: Float64Array.from(items, d => d.y), s, ids: items.map(d => d.id), where } };
+}
+
+test('a disk item\'s hit: within 7 px of its dot at the scale drawn, the item drawn last wins, under the sun\'s hit', () => {
+  const items = [{ id: 'a', x: 200, y: 0 }, { id: 'b', x: 205, y: 0 }, { id: 'c', x: 0, y: 30 }];
+  const f = diskFrame({ items });
+  const pick = (x, y, frame = f) => { const p = PK.at(frame, x, y); return p ? p.id + '/' + p.tier : null; };
+  assert.equal(pick(500 + 205, 500), 'b/disk');
+  assert.equal(pick(500 + 199, 500), 'b/disk', 'the later item wins where both reach');
+  assert.equal(pick(500 + 194, 500), 'a/disk');
+  assert.equal(pick(500 + 200, 507), 'a/disk', '7 px');
+  assert.equal(pick(500 + 200, 507.2), null);
+  assert.equal(pick(500, 530), 'core/core', 'the sun lies over an item in its hit');
+  // At the peek's scale the dots are drawn at .42 of their places.
+  const peek = diskFrame({ items, s: .42 });
+  assert.equal(pick(500 + 78, 500, peek), 'a/disk');
+  // The box's fit (under 160 px): the places scale, the hit's radius does not (a non-scaling stroke).
+  const small = diskFrame({ items, fit: .5 });
+  assert.equal(pick(250 + 100, 250 + 6.9, small), 'a/disk');
+  assert.equal(pick(250 + 100, 250 + 7.2, small), null);
+  // present: an item while the frame lists it.
+  const p = PK.at(f, 705, 500);
+  assert.equal(PK.present(f, p), true);
+  const gone = { ...f, diskItems: { ...f.diskItems, where: Int32Array.of(1, 0, 3) } };
+  assert.equal(PK.present(gone, p), false);
+});
+
+test('sticky: an item over a link wins; never inside the sun\'s hit; the tiers\' order', () => {
+  assert.deepEqual(plain(PK.TIERS_STICKY), ['card', 'name', 'artefact', 'planet', 'starDot', 'roadmapDot', 'live', 'diskDot', 'link', 'star', 'roadmap', 'core']);
+  const items = [{ id: 'a', x: 200, y: 0 }, { id: 'c', x: 0, y: 30 }];
+  // A straight link along y = 0 through the item a.
+  const link = { id: 'star:0', source: 's', target: 't', c: [-400, 0, 0, 0, 400, 0], poly: [-400, 0, 400, 0], ts: [0, 1], cut: [0, 1], box: [-400, 0, 400, 0] };
+  const on = diskFrame({ items, sticky: true, links: [link] }), off = diskFrame({ items, sticky: false, links: [link] });
+  assert.equal(PK.at(on, 700, 500).tier, 'disk', 'sticky: the item');
+  assert.equal(PK.at(off, 700, 500).tier, 'link', 'off: the link, as graph.js');
+  assert.equal(PK.at(on, 500, 530).tier, 'core', 'the sun over an item in its hit');
+  assert.equal(PK.at(on, 500 + 100, 500).tier, 'link');
+});
+
+test('touch adjustment: an item near a tap draws it', () => {
+  const f = diskFrame({ items: [{ id: 'a', x: 200, y: 0 }] });
+  const adj = PK.adjust(f, 700 + 12, 500);
+  assert.ok(adj && adj.hit.id === 'a' && adj.hit.tier === 'disk', JSON.stringify(adj));
+  assert.equal(PK.adjust({ ...f, test: { touchNoDisk: true } }, 712, 500), null);
+});

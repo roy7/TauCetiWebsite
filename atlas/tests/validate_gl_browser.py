@@ -232,9 +232,16 @@ LIMITS = {'Sector zoom highlighted': {'mean': .2, 'share24': .0012}, 'Deep zoom'
           # (First software run, ripper: roadmap ring at the overview light 1.02 of the SVG's, mean 17.6 over its own 103
           # pixels: a ring 1.4 px wide, antialiased differently pixel by pixel; its light is what is held.)
           'Highlight': {'light': .1, 'mean': 32},
-          # Step G4, the Mathlib disk (disk_part): PROVISIONAL until the first runs set them (about twice what is
-          # measured, each control over).
-          'Disk': {'mean': 3., 'share24': .03},
+          # Step G4, the Mathlib disk (disk_part): about twice what the first GPU run measured (rh-b, RTX 2080 Ti,
+          # 2026-12-17), each control over (measured: control/limit in disk_part's records). The rings' squares are
+          # 30-34 px: a ring 1.5 px wide antialiased differently pixel by pixel (as Highlight's).
+          'Disk peek over the overview': {'mean': 1.9, 'share24': .0016}, 'Disk peek, its square': {'mean': 4.8, 'share24': .009},
+          'Disk open framed, phone': {'mean': 3.2, 'share24': .01}, 'Disk open framed, ratio 2': {'mean': .8, 'share24': .004},
+          'Disk open framed, under 160 px': {'mean': 4.4, 'share24': .055}, 'Disk open framed': {'mean': 1.1, 'share24': .0041},
+          'Disk dust': {'mean': .4, 'share8': .005},
+          'Disk open fine, 3 times': {'mean': 1.3, 'share24': .011}, 'Disk open fine, 12 times': {'mean': .24, 'share24': .0026},
+          'Disk rule close up': {'mean': .033, 'share24': .00026}, 'Disk ring': {'mean': 12., 'share24': .16},
+          'Disk mid-animation, closed to open': {'mean': 1., 'share24': .0035}, 'Disk mid-animation, closed to peek': {'mean': 1.9, 'share24': .0016},
           }
 
 # Every layer of the SVG renderer that the GL renderer does not draw in this step, and the page's own controls over the
@@ -4664,7 +4671,12 @@ DISK_CAMERAS = """() => { const g = TauExplorer.graph, u = TauExplorer.getUniver
   const d = u.disk, best = d.sectors.slice().sort((a, b) => b.items - a.items || (a.id < b.id ? -1 : 1))[0], m = (best.a0 + best.a1) / 2;
   const at = f => [Math.cos(m) * d.outer * f, Math.sin(m) * d.outer * f];
   return { overview: { x: o.x, y: o.y, k: o.k, width: W, height: H }, framed: { x: t.x, y: t.y, k: t.k, width: W, height: H },
-    fine3: cam(...at(.62), t.k * 3), fine12: cam(...at(.55), t.k * 12) }; }"""
+    fine3: cam(...at(.62), t.k * 3), fine12: cam(...at(.55), t.k * 12),
+    // A major rule's middle close up (40 times the framing), between the areas' items.
+    rule: (() => { const r = d.sectors.slice().sort((a, b) => a.a0 - b.a0), i = Math.floor(r.length / 3), a = (r[i - 1].a1 + r[i].a0) / 2, R = (d.inner + d.outer) / 2;
+      return cam(Math.cos(a) * R, Math.sin(a) * R, t.k * 40); })(),
+    // The disk's square at the peek over the overview (box px): its centre and half side.
+    peekSquare: [o.x + u.core.x * o.k, o.y + u.core.y * o.k, Math.ceil(d.outer * .42 * o.k + 8)] }; }"""
 # The square round a ring (its radius and 4 px), from the SVG page's query.
 DISK_RING_AT = """id => { const d = TauExplorer.graph.debugState({ disk: true }).disk, item = d.items.find(i => i.id === id); return item ? [item.x, item.y, item.ring] : null; }"""
 # Two landmarks drawn near the middle of the chart, apart: [hovered, selected].
@@ -4681,6 +4693,34 @@ DISK_FREEZE_SVG = """([to, look]) => { const g = TauExplorer.graph; g.setDisk(to
   g.layers.field.selectAll('line.tau-sector-rule').attr('x1', d => Math.cos(d.angle) * look[2]).attr('y1', d => Math.sin(d.angle) * look[2]);
   g.render(); }"""
 DISK_UNFREEZE_GL = """s => { const g = TauExplorer.graph; g.testClock = null; g.setDisk(s, false); g.render(); }"""
+
+
+# The disk's centre and its radius on screen, and the sun's hit's (box px), for disk_dust.
+DISK_WHERE = """() => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), c = g.screenOf(u.core.id), k = g.transform.k, f = g.boxFit().fit;
+  return { x: c.x, y: c.y, R: u.disk.outer * k * f, sun: u.core.r * 2.1 * k * f }; }"""
+
+
+def disk_dust(name, svg, gl, where, reach=6):
+    """The comparison over the open disk's pixels that are neither within `reach` px of a bright pixel (over 110 in
+    either picture: the items' light) nor on the sun: there the dust's specks (and the faint base and rules) are what
+    is drawn."""
+    bright = np.maximum(svg, gl).max(axis=2) > 110
+    grown = bright.copy()
+    for axis in (0, 1):
+        acc = grown.copy()
+        for d in range(1, reach + 1):
+            acc[tuple(slice(d, None) if a == axis else slice(None) for a in (0, 1))] |= grown[tuple(slice(None, -d) if a == axis else slice(None) for a in (0, 1))]
+            acc[tuple(slice(None, -d) if a == axis else slice(None) for a in (0, 1))] |= grown[tuple(slice(d, None) if a == axis else slice(None) for a in (0, 1))]
+        grown = acc
+    h, w = bright.shape
+    yy, xx = np.mgrid[0:h, 0:w]
+    r = np.hypot(yy - where['y'], xx - where['x'])
+    mask = ~grown & (r < where['R'] - 2) & (r > where['sun'] + 4)
+    diff = np.abs(svg - gl)[mask]
+    result = {'mean': [round(float(diff[:, c].mean()), 4) for c in range(3)], 'share8': round(float((diff.max(axis=1) > 8).mean()), 6), 'pixels': int(mask.sum())}
+    numbers[name] = result
+    print(name, json.dumps(result), flush=True)
+    return result
 
 
 def disk_query_differences(a, b):
@@ -4771,17 +4811,36 @@ def disk_part(browser):
         record('Control %s fails the thresholds of %s' % (name, of), not passes(result, of), result)
 
     pair('Disk peek over the overview', cams['overview'], 'peek')
-    control('disk peek, GL dust off', 'Disk peek over the overview', {'dust': False})
+    # Its square (the disk is small there: the whole chart's difference is the areas' dust's).
+    cx, cy, half = (int(round(v)) for v in cams['peekSquare'])
+    square = lambda image: image[cy - half:cy + half, cx - half:cx + half]
+    result = compare('Disk peek, its square', square(taken['Disk peek over the overview']['svg']), square(taken['Disk peek over the overview']['gl']))
+    record(within('Disk peek, its square'), passes(result, 'Disk peek, its square'), result)
+    # (Its dust is a few per cent of its light where the specks crowd: the dust's control is at the open disk, disk_dust.)
+    for name, look in (('cores 1.15 times', {'core': 1.15}),):
+        gl.evaluate(DISK_TEST, look); settle(gl, 300, quiet=True)
+        result = compare('Control disk peek square, GL %s' % name, square(taken['Disk peek over the overview']['svg']), square(shot(gl)), keep=False)
+        gl.evaluate(DISK_TEST, None)
+        record('Control disk peek square, GL %s fails the thresholds of Disk peek, its square' % name, not passes(result, 'Disk peek, its square'), result)
     pair('Disk open framed', cams['framed'])
     control('disk open framed, GL base off', 'Disk open framed', {'base': False})
-    control('disk open framed, GL dust off', 'Disk open framed', {'dust': False})
+    # The dust: the disk's pixels away from its items' light and from the sun, where the dust's specks are most of
+    # what differs (disk_dust).
+    where = svg.evaluate(DISK_WHERE)
+    result = disk_dust('Disk dust, framed', taken['Disk open framed']['svg'], taken['Disk open framed']['gl'], where)
+    record(within('Disk dust, framed'), passes(result, 'Disk dust, framed'), result)
+    gl.evaluate(DISK_TEST, {'dust': False}); settle(gl, 300, quiet=True)
+    result = disk_dust('Control disk dust, framed, GL dust off', taken['Disk open framed']['svg'], shot(gl), where)
+    gl.evaluate(DISK_TEST, None)
+    record('Control disk dust, framed, GL dust off fails the thresholds of Disk dust, framed', not passes(result, 'Disk dust, framed'), result)
     if SMOKE:
         record('Disk smoke done', True)
         raise SmokeDone('Disk smoke done')
     pair('Disk open fine, 3 times the framing', cams['fine3'])
     control('disk fine, GL cores 1.15 times', 'Disk open fine, 3 times the framing', {'core': 1.15})
     pair('Disk open fine, 12 times the framing', cams['fine12'])
-    control('disk fine 12, GL rules\' opacity twice', 'Disk open fine, 12 times the framing', {'rules': 2})
+    pair('Disk rule close up', cams['rule'])
+    control('disk rule close up, GL rules\' opacity twice', 'Disk rule close up', {'rules': 2})
     # Rings: a landmark hovered and another selected, at 3 times the framing; the square round each ring.
     for page in (svg, gl):
         page.evaluate("s => { TauExplorer.graph.setDisk(s, false); }", 'open')
