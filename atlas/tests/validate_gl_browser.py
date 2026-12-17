@@ -238,7 +238,10 @@ LIMITS = {'Sector zoom highlighted': {'mean': .2, 'share24': .0012}, 'Deep zoom'
           'Disk peek over the overview': {'mean': 2.4, 'share24': .004}, 'Disk peek, its square': {'mean': 4.8, 'share24': .009},
           'Disk open framed, phone': {'mean': 3.8, 'share24': .016}, 'Disk open framed, ratio 2': {'mean': .8, 'share24': .004},
           'Disk open framed, under 160 px': {'mean': 4.4, 'share24': .055}, 'Disk open framed': {'mean': 1.3, 'share24': .0064},
-          'Disk dust': {'mean': .46, 'share8': .0055},
+          # Disk dust's share8 between the two runs' measures and their control's (software .0031, GPU control dust
+          # off .0054, rh-b 2026-12-17): .0055 let the GPU control pass. Its mean cannot part them (software .23, GPU
+          # control .21): share8 is the check.
+          'Disk dust': {'mean': .46, 'share8': .0042},
           'Disk open fine, 3 times': {'mean': 1.3, 'share24': .011}, 'Disk open fine, 12 times': {'mean': .24, 'share24': .0026},
           'Disk rule close up': {'mean': .033, 'share24': .00026}, 'Disk ring': {'mean': 12., 'share24': .16},
           'Disk mid-animation, closed to open': {'mean': 1.2, 'share24': .0056}, 'Disk mid-animation, closed to peek': {'mean': 2.4, 'share24': .004},
