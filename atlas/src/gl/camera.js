@@ -90,7 +90,10 @@
   // times their gap, at least WHEEL_FAST_MS, so that the camera stays about a third of an ease behind the wheel.
   const NOTCH_PX = 40, WHEEL_EASE_MS = 140, WHEEL_FAST_MS = 70;
   const easeTime = gap => Math.max(WHEEL_FAST_MS, Math.min(WHEEL_EASE_MS, 3 * gap));
-  const isNotch = event => event.deltaMode !== 0 || Math.abs(event.deltaY) >= NOTCH_PX;
+  // Not a notch (review N1): a pinch (ctrlKey: trackpads send pinches as ctrl+wheel), a scroll with a sideways part
+  // (deltaX, two fingers), or a fractional pixel step (mouse notches come in whole pixels; trackpads in fractions). A
+  // mouse wheel turned with ctrl held is direct too, as is a notch Chrome scales to fractions (page zoom): no ease.
+  const isNotch = event => !event.ctrlKey && !event.deltaX && (event.deltaMode !== 0 || (Math.abs(event.deltaY) >= NOTCH_PX && Number.isInteger(event.deltaY)));
   // The ease of the scale's log (log2 k): a cubic from where it is (x, with its speed v per ms) to the target, over d ms,
   // ending at rest. From rest the curve is the cubic ease-out (start slope 3 times the distance); a new notch during an
   // ease starts the next curve at the present speed (no restart from rest), capped at the ease-out's slope so that it

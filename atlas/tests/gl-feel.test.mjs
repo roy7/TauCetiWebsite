@@ -88,6 +88,17 @@ test('eased wheel: notches (Chrome 100/120 px, Firefox lines) eased; trackpad st
   assert.ok(C.isNotch({deltaMode: 0, deltaY: 100})); assert.ok(C.isNotch({deltaMode: 0, deltaY: -120})); assert.ok(C.isNotch({deltaMode: 0, deltaY: 53}));
   assert.ok(C.isNotch({deltaMode: 1, deltaY: 3})); assert.ok(C.isNotch({deltaMode: 2, deltaY: 1}));
   assert.ok(!C.isNotch({deltaMode: 0, deltaY: 4.000244140625})); assert.ok(!C.isNotch({deltaMode: 0, deltaY: -1.5})); assert.ok(!C.isNotch({deltaMode: 0, deltaY: 12, ctrlKey: true}));
+  // Review N1: an integer notch with no sideways part is a notch; a pinch (ctrl), a fractional trackpad step however
+  // large, and a scroll with a sideways part are not.
+  assert.ok(C.isNotch({deltaMode: 0, deltaX: 0, deltaY: 100, ctrlKey: false}));
+  assert.ok(!C.isNotch({deltaMode: 0, deltaX: 0, deltaY: 100, ctrlKey: true}));
+  assert.ok(!C.isNotch({deltaMode: 0, deltaX: 0, deltaY: -64, ctrlKey: true}));
+  assert.ok(!C.isNotch({deltaMode: 0, deltaX: 0, deltaY: 57.5}));
+  assert.ok(!C.isNotch({deltaMode: 0, deltaX: 0, deltaY: -143.25}));
+  assert.ok(!C.isNotch({deltaMode: 0, deltaX: 3, deltaY: 100}));
+  assert.ok(!C.isNotch({deltaMode: 0, deltaX: -48, deltaY: 0}));
+  assert.ok(!C.isNotch({deltaMode: 1, deltaX: 0, deltaY: 3, ctrlKey: true}));
+  assert.ok(C.isNotch({deltaMode: 1, deltaX: 0, deltaY: -3}));
 });
 
 // ----- 2. travel timed by distance -----
