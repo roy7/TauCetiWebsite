@@ -1867,7 +1867,8 @@
     // change, a gesture or a travel before the last slice drops the work and starts again; a refresh asked for at once
     // (flushStops: Tab, tabStops; a stop wanted that is not there yet) is done whole, as before.
     scheduleStops() {
-      this.stopsPending = true; this.stopsJob = null;
+      // A placing of boxes still under way (placeStops) is of an older refresh: dropped, so it writes no stale box.
+      this.stopsPending = true; this.stopsJob = null; this.stopsPlacing = null;
       clearTimeout(this.stopsTimer);
       if (this.stopsIdle && window.cancelIdleCallback) window.cancelIdleCallback(this.stopsIdle);
       this.stopsIdle = null;
@@ -1892,7 +1893,7 @@
     refreshStops() {
       if (!this.pickInput || !this.universe || this.destroyed) return;
       const started = performance.now(), entries = this.stopEntries(), later = entries.length > STOPS_PLACE_LATER;
-      this.stopsJob = null;
+      this.stopsJob = null; this.stopsPlacing = null;
       this.stops.refresh(entries, (this.testStops || {}).reorder === 'rebuild', later);
       this.stopsDone(entries.length, performance.now() - started);
       if (later) this.placeStops(entries);
@@ -1901,6 +1902,9 @@
       const job = this.stopsPlacing = { entries, next: 0 };
       const slice = deadline => {
         if (this.destroyed || this.stopsPlacing !== job) return;
+        // As sliceStops: nothing placed during a gesture or a travel; the slice asked for again (a camera moved by it asks
+        // for a new refresh, which drops this job).
+        if (this.gesturing() || this.busy) { if (window.requestIdleCallback) window.requestIdleCallback(slice, { timeout: 100 }); else setTimeout(slice, 50); return; }
         const from = performance.now(), budget = Math.max(3, Math.min(8, deadline && deadline.timeRemaining ? deadline.timeRemaining() : 8));
         while (job.next < entries.length && performance.now() - from < budget) for (let n = 0; n < 200 && job.next < entries.length; n++, job.next++) this.stops.place(entries[job.next].id, entries[job.next].box);
         if (job.next < entries.length) { if (window.requestIdleCallback) window.requestIdleCallback(slice, { timeout: 100 }); else setTimeout(slice, 0); }
