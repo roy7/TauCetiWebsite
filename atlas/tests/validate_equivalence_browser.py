@@ -827,9 +827,9 @@ def neutral_diff(a, b, tip=False, focus_head=None, notes=None, drag=False):
     names_out = None  # scopes g2c, g3: why the names are not compared at this step, or None
     disk_rule = False  # scopes g2c, g3, the disk open or peeking: compared without the SVG page's disk names
     room_nodes = set()  # with disk_rule: the nodes of names shown, hidden or moved where the SVG page's disk names lie
-    if SCOPE in ('g2c', 'g3'):  # declared in G2c, still so in G3
+    if SCOPE in ('g2c', 'g3', 'g4'):  # declared in G2c, still so in G3; in G4 the mid-drag rule only (the disk's names are GL's)
         disk = {sa.get('disk'), sb.get('disk')} - {None, 'closed'}
-        if disk and not drag:
+        if disk and not drag and SCOPE != 'g4':
             # The disk open or peeking: the SVG page names its items and sectors (G4); the GL page does not yet. Those
             # names are left out of the SVG side (DISK_NAME_KINDS); every other name the GL page shows must be one the
             # SVG page shows, at the same box; a name the SVG page shows and GL does not is one its disk names displaced
@@ -861,7 +861,7 @@ def neutral_diff(a, b, tip=False, focus_head=None, notes=None, drag=False):
             la, lb = [x for x in la if x['id'] in keep], [x for x in lb if x['id'] in keep]
             boxes_a, boxes_b = [ba[i] for i in ba], [bb[i] for i in bb]
             for q in (qa, qb): q['visible'] = {k: v for k, v in q['visible'].items() if k != 'labels'}
-        elif disk:
+        elif disk and drag:
             names_out = f'names not compared mid-drag with the disk {"/".join(sorted(disk))} (compared at the release)'
         elif drag:
             # Mid-drag: the checker's rest settles the SVG page's sliding pan and places its names as at a release, while
