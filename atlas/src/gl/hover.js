@@ -163,6 +163,10 @@
     return !!cameraMoved || (!!press && (x - press[0]) * (x - press[0]) + (y - press[1]) * (y - press[1]) > distance * distance);
   }
 
+  // Whether a move shows the held press over though no release came (one lost: a context menu, a dialog opened on the
+  // press, a release outside the window): the move's buttons known (a number) and the main button not among them.
+  function heldLost(buttons) { return typeof buttons === 'number' && !(buttons & 1); }
+
   // ----- sticky focus (graph-gl.js, stickyFocus) -----
   // s (the graph itself): { stickyFocus, focusHover, isCoarse, hoveredId, selectedId, selectedLinkId, linkPin }. The
   // object whose links are drawn: without sticky focus, or while the hover is a keyboard stop's focus (focusHover: the
@@ -178,5 +182,5 @@
   // offering onPick, and not the object already selected) or 'select' (open it: graph.js's onSelect).
   function chooseAction(sticky, id, selectedId, canPick) { return sticky && canPick && id !== selectedId ? 'pick' : 'select'; }
 
-  window.TauGLHover = { pressDragged, chooseAction, linkOwner, create, move, out, frame, reset, press, release, cancel, click, boxClick, clickAction, pressFocus, cursorOf, key, owner, keepsHover, NODE, STOP };
+  window.TauGLHover = { pressDragged, heldLost, chooseAction, linkOwner, create, move, out, frame, reset, press, release, cancel, click, boxClick, clickAction, pressFocus, cursorOf, key, owner, keepsHover, NODE, STOP };
 })();

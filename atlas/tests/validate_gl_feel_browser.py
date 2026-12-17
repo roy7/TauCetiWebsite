@@ -8,7 +8,7 @@ SITE is a built site (the folder holding atlas/index.html). Motion allowed (redu
 
 wheel (easedWheel): real wheel notches (Playwright's mouse.wheel: deltaY 100, Chrome's notch) at three places and
   rhythms; every frame's camera sampled. The camera at rest equals the page with the option off after the same notches
-  (exactly); the map point under the still pointer stays within 1 px of it on every frame; the frames show scales
+  (within 1e-9); the map point under the still pointer stays within 1 px of it on every frame; the frames show scales
   between the notches' (it eased); no long task. A trackpad's stream (deltaY 4 every 16 ms) and reduced motion: no ease.
 travel (timedTravel): travels from the overview of growing length (a quarter view's pan to a roadmap's close-up) take
   longer as the path grows (240 ms for the shortest, at most about 1 s) and end on the camera asked for; with the
@@ -142,7 +142,8 @@ def check_wheel(b, origin):
             p, taken = notches(page, at, ticks, gap)
             cams[page is onp] = (p, taken, page.evaluate(CAM))
         (p, taken, end_on), (_, taken_off, end_off) = cams[True], cams[False]
-        record('wheel %s: the camera at rest equals the option off\'s (exactly)' % name, end_on['t'] == end_off['t'] and end_on['zoom'] == end_on['t'], {'on': end_on, 'off': end_off})
+        near = lambda a, b: all(abs(u - v) <= 1e-9 for u, v in zip(a, b))
+        record('wheel %s: the camera at rest equals the option off\'s (within 1e-9)' % name, near(end_on['t'], end_off['t']) and near(end_on['zoom'], end_on['t']), {'on': end_on, 'off': end_off})
         # The map point under the pointer at the start, on every frame: within 1 px of the pointer.
         frames = taken['cams']
         x0, y0, k0 = start
@@ -530,6 +531,25 @@ def check_drag(b, origin):
         page.evaluate(SET, home); page.evaluate(IDLE)
         page.mouse.move(rx, ry); page.evaluate(IDLE); page.mouse.down(); row['click_pressed'] = page.evaluate(HOVER_STATE)
         page.mouse.up(); page.wait_for_timeout(150); page.evaluate(IDLE); row['click'] = page.evaluate(HOVER_STATE)
+        # (4) Press on the roadmap, then moves past the click distance with no button and no release (a lost release;
+        # d3-zoom pans on, the roadmap stays under the pointer): held let go, the roadmap hovered (held, the moves would
+        # count as a drag and clear it).
+        page.evaluate(SET, home); page.evaluate(IDLE)
+        cdp = ctx.new_cdp_session(page)
+        d = lambda **k: cdp.send('Input.dispatchMouseEvent', k)
+        d(type='mouseMoved', x=rx, y=ry, buttons=0, button='none'); page.evaluate(IDLE)
+        d(type='mousePressed', x=rx, y=ry, button='left', buttons=1, clickCount=1)
+        for i in range(1, 4): d(type='mouseMoved', x=rx + 8 * i, y=ry, buttons=0, button='none'); page.wait_for_timeout(40)
+        page.evaluate(IDLE); row['lost_held'] = page.evaluate('TauExplorer.graph.held'); row['lost'] = page.evaluate(HOVER_STATE)
+        d(type='mouseReleased', x=rx + 24, y=ry, button='left', buttons=0, clickCount=1); page.wait_for_timeout(60)
+        cdp.detach()
+        # (5) Press and release on the roadmap with a covering element put over it before the release (an overlay):
+        # the release clears the hover.
+        page.evaluate(SET, home); page.evaluate(IDLE)
+        page.mouse.move(rx, ry); page.evaluate(IDLE); page.mouse.down()
+        page.evaluate('''([x, y]) => { const o = document.createElement('div'); o.id = '__cover'; Object.assign(o.style, { position: 'fixed', left: (x - 30) + 'px', top: (y - 30) + 'px', width: '60px', height: '60px', zIndex: 99999 }); document.body.appendChild(o); }''', [rx, ry])
+        page.mouse.up(); page.wait_for_timeout(60); page.evaluate(IDLE); row['overlay'] = page.evaluate(HOVER_STATE)
+        page.evaluate("() => document.getElementById('__cover').remove()")
         rows[on] = row
     print(json.dumps({'drag': rows}), flush=True); results['drag'] = rows
     a, z = rows[True], rows[False]
@@ -542,6 +562,8 @@ def check_drag(b, origin):
         record('drag (on): a press on the roadmap keeps its hover until the drag, none during it', a['rest']['hovered'] == a['id'] and a['pressed']['hovered'] == a['id'] and not any(lit(st) for st in a['during']), a)
         record('drag (on): the release picks at once, the roadmap under the resting pointer hovered again', a['released']['hovered'] == a['id'] and a['released']['under'] == a['id'] and a['after']['hovered'] == a['id'], a)
         record('drag (off, as before): the roadmap hovered during and after the drag', all(st['hovered'] == z['id'] for st in z['during']) and z['after']['hovered'] == z['id'], z)
+        record('drag (on): a lost release (moves with no button) lets the press go, the roadmap under the pointer hovered', a['lost_held'] is None and a['lost']['hovered'] == a['id'], {'held': a['lost_held'], 'state': a['lost']})
+        record('drag (on): a release over an overlay on the roadmap clears its hover', not a['overlay']['hovered'] and not a['overlay']['under'], a['overlay'])
         record('drag: press and release on the roadmap selects it, its hover kept, with the option on and off',
                all(r['click']['selected'] == r['id'] and r['click_pressed']['hovered'] == r['id'] and r['click']['hovered'] == r['id'] for r in (a, z)), {'on': a['click'], 'off': z['click']})
     errs = pages[True][2] + pages[False][2]

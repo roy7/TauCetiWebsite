@@ -494,7 +494,7 @@
       this.onLost = event => {
         if (this.destroyed) return;
         event.preventDefault();  // asks the browser to give the context back when it can
-        this.lost = true; this.loop.stop();
+        this.lost = true; this.loop.stop(); this.held = null;
         // An eased wheel stops where it is drawn (review N2): d3-zoom's camera is put back to it.
         if (this.wheelEase) this.settleWheel();
         clearTimeout(this.lostTimer);
@@ -532,7 +532,10 @@
       this.onMouseMove = event => {
         if (this.destroyed) return;
         this.coverMemo = null;
-        const m = this.hover, held = this.held;
+        const m = this.hover;
+        // A held press whose release was lost (hover.js, heldLost): let go, and this move picks as any other.
+        if (this.held && TauGLHover.heldLost(event.buttons)) this.held = null;
+        const held = this.held;
         if (held) {
           // Drag, no hover: the place kept (for the release's pick), nothing picked; the press's hover cleared once it drags.
           m.lastMouse = [event.clientX, event.clientY]; m.hitAt = this.exactOf(event);
@@ -588,7 +591,14 @@
         clearTimeout(this.pressTimer);
         this.pressTimer = setTimeout(() => TauGLHover.cancel(this.hover), 0);
         // Drag, no hover: the hover at rest, picked once at the release's place against the camera as it is.
-        if (this.held) { this.held = null; this.hover.lastMouse = [event.clientX, event.clientY]; this.hover.hitAt = this.exactOf(event); this.freshFrame(); this.hoverFrame(); }
+        // A release off the canvas (outside its box, or over an overlay on it; the link card excepted, which hoverFrame
+        // picks): nothing on the map is under it, the hover cleared (hoverFrame would keep the press's).
+        if (this.held) {
+          this.held = null; this.hover.lastMouse = [event.clientX, event.clientY]; this.hover.hitAt = this.exactOf(event);
+          if (event.target !== canvas && !(this.card && this.card.contains(event.target))) {
+            if (this.hover.under) { this.applyHover(TauGLHover.out(this.hover, this.hoverView(), false)); this.tooltip.out(); }
+          } else { this.freshFrame(); this.hoverFrame(); }
+        }
       };
       // A click on the canvas: the action of the press's picks (hover.js, clickAction). d3-zoom stops the click that
       // ends a drag. Within 700 ms of a pinch a mark's click is ignored, the background's is not (graph.js).
@@ -600,6 +610,9 @@
       };
       this.onCancel = () => { this.held = null; this.pointerHit = null; clearTimeout(this.pressTimer); TauGLHover.cancel(this.hover); this.tooltip.hide(); };
       this.onTooltipHide = () => this.tooltip.hide();
+      // A context menu (ctrl-click on macOS gives no release): a held press is let go.
+      this.onContextMenu = () => { this.held = null; };
+      window.addEventListener('contextmenu', this.onContextMenu, true);
       // Tab flushes a due refresh of the stops before the browser moves focus (5.2), as graph.js's tabKey settles a drag.
       // Any key may open something over the resting mouse (a dialog): the remembered cover test (covered) is dropped.
       this.onTabKey = event => { this.tooltip.hide(); this.coverMemo = null; if (event.key === 'Tab') this.flushStops();
@@ -687,6 +700,7 @@
         canvas.removeEventListener('click', this.onClick); canvas.removeEventListener('mousedown', this.onMouseDown);
         document.removeEventListener('keydown', this.onTabKey, true);
         window.removeEventListener('mousemove', this.onMouseMove, true); window.removeEventListener('mouseover', this.onMouseOver, true); window.removeEventListener('mouseup', this.onMouseUp, true); window.removeEventListener('blur', this.onCancel);
+        window.removeEventListener('contextmenu', this.onContextMenu, true);
         box.removeEventListener('pointerdown', this.onBoxDown, true); box.removeEventListener('pointerup', this.onBoxUp, true);
         box.removeEventListener('pointercancel', this.onBoxCancel, true); box.removeEventListener('click', this.onBoxClick, true);
         box.removeEventListener('mouseleave', this.onMouseLeave); box.removeEventListener('pointercancel', this.onCancel); box.removeEventListener('wheel', this.onTooltipHide);
@@ -780,12 +794,14 @@
     panelRect() {
       if (this.options.panelRect) return this.options.panelRect();
       const panel = document.querySelector('.inspector');
-      if (!panel || panel.hidden) return null;
+      if (!panel || panel.hidden || getComputedStyle(panel).visibility === 'hidden') return null;
       const r = panel.getBoundingClientRect();
+      // Wholly off screen (slid out): not shown.
+      if (r.top >= window.innerHeight || r.bottom <= 0 || r.left >= window.innerWidth || r.right <= 0) return null;
       return r.width > 0 && r.height > 0 ? r : null;
     }
     reveal(r) {
-      if (this.destroyed || !this.universe || this.selectedId !== r.id || this.busy || this.moving()) return;
+      if (this.destroyed || !this.universe || this.selectedId !== r.id || this.busy || this.travelling || this.moving()) return;
       const panel = this.panelRect();
       if (!panel) return;
       const box = this.container.getBoundingClientRect(), fit = this.boxFit(), t = this.transform;

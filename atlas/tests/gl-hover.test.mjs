@@ -345,3 +345,11 @@ test('drag, no hover: a held press becomes a drag when the camera moves or past 
   assert.equal(H.pressDragged(at, 100, 100, true), true);
   assert.equal(H.pressDragged(null, 500, 500, false), false);
 });
+
+test('dragNoHover: a held press is let go when a move shows the main button up (a lost release)', () => {
+  assert.equal(H.heldLost(0), true);
+  assert.equal(H.heldLost(2), true);   // right button only
+  assert.equal(H.heldLost(1), false);
+  assert.equal(H.heldLost(3), false);
+  assert.equal(H.heldLost(undefined), false); // unknown: kept
+});
