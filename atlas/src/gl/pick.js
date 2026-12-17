@@ -59,7 +59,10 @@
   // links already); then open pull requests' stars. Areas: a resolved roadmap's disc, and a layer's hit beyond its dot.
   // Open pull requests' stars come after the dots (a dot under the pointer wins over a star twinkling beside it) and
   // before links and areas.
-  const TIERS_STICKY = ['card', 'name', 'artefact', 'planet', 'starDot', 'roadmapDot', 'live', 'link', 'star', 'roadmap', 'core', 'disk'];
+  // The Mathlib disk's items are dots too (DESIGN-V2-G4.md 4, 10.7): diskDot after the open pull requests' stars and
+  // before the links only (stars' and roadmaps' hits stay above them, as the SVG's layers are), never inside the sun's
+  // hit (so the sun lies over the disk in peek); the last 'disk' tier is then the same test and is left out.
+  const TIERS_STICKY = ['card', 'name', 'artefact', 'planet', 'starDot', 'roadmapDot', 'live', 'diskDot', 'link', 'star', 'roadmap', 'core'];
   // A dot's least hit radius for sticky focus, CSS px (fine, coarse pointer).
   const DOT = 10, DOT_COARSE = 14;
   const starDotR = (r, nearest, k, coarse) => Math.min(Math.max(r, (coarse ? DOT_COARSE : DOT) / k), starHitR(r, nearest, k, coarse));
@@ -71,6 +74,29 @@
     return -1;
   }
   const band = test => test.band === undefined ? BAND : test.band, grow = test => test.radius || 1;
+  // A disk item's hit (graph.js 1006-1008): a 14 px non-scaling round stroke on a path of no length at its dot (toFixed(2)
+  // places, times the disk's scale as drawn): within DISK_HIT px of it, no band (a stroked hit). The item drawn last wins.
+  // Inside the sun's hit nothing (sticky's diskDot only). Under 160 px the SVG page paints the disk's non-scaling strokes
+  // at their own widths, not times the box's fit (G4 checkpoint 1: its dots there as bright as GL's unscaled ones), and
+  // hit-tests the strokes it paints: the radius is not scaled either (10.6's default changed; test.diskFit: times it).
+  const DISK_HIT = 7;
+  function diskHit(input, x, y, test, notInSun) {
+    const D = input.diskItems;
+    if (!D || !D.count) return null;
+    const t = input.camera, fit = input.fit, f = fit.fit, kf = t.k * D.s * f, ax = fit.x + t.x * f, ay = fit.y + t.y * f;
+    if (notInSun && input.sun && input.disk) {
+      const sun = input.sun, mx = ((x - fit.x) / f - t.x) / t.k, my = ((y - fit.y) / f - t.y) / t.k;
+      if (Math.hypot(sun.x - mx, sun.y - my) <= sun.r * 2.1 * grow(test) + band(test)) return null;
+    }
+    const r = (test.diskRadius || DISK_HIT) * (test.diskFit ? f : 1), r2 = r * r, list = D.list, X = D.x, Y = D.y;
+    const hit = p => { const i = list[p], dx = ax + X[i] * kf - x, dy = ay + Y[i] * kf - y; return dx * dx + dy * dy <= r2; };
+    let p = -1;
+    if (test.firstWins) { for (let q = 0; q < D.count; q++) if (hit(q)) { p = q; break; } }
+    else for (let q = D.count - 1; q >= 0; q--) if (hit(q)) { p = q; break; }
+    if (p < 0) return null;
+    const i = list[p];
+    return { id: D.ids[i], kind: 'mathlib', tier: 'disk', index: i };
+  }
 
   const TESTS = {
     name(input, mx, my, x, y, test) {
@@ -171,6 +197,8 @@
       }
       return null;
     },
+    disk(input, mx, my, x, y, test) { return diskHit(input, x, y, test, false); },
+    diskDot(input, mx, my, x, y, test) { return diskHit(input, x, y, test, true); },
     core(input, mx, my, x, y, test) {
       const sun = input.sun;
       if (!sun || !input.disk) return null;
@@ -228,7 +256,14 @@
     }
     const sun = input.sun;
     if (sun && input.disk) circle('core', -1, sun.x, sun.y, sun.r * 2.1 * k * f);
+    // G4: the disk's items (their groups have click handlers), under the sun: their hit's circle (DISK_HIT px).
+    const D = input.diskItems;
+    if (D && D.count && !test.touchNoDisk) {
+      const dr = (test.diskRadius || DISK_HIT) * (test.diskFit ? f : 1);
+      for (let p = D.count - 1; p >= 0; p--) { const i = D.list[p]; circle('disk', i, D.x[i] * D.s, D.y[i] * D.s, dr); }
+    }
     if (bestTier === null) return null;
+    if (bestTier === 'disk') return { hit: { id: D.ids[bestIndex], kind: 'mathlib', tier: 'disk', index: bestIndex }, x: bestX, y: bestY };
     if (bestTier === 'live') { const st = live.stars[bestIndex]; return { hit: { id: st.key, kind: 'live', tier: 'live', index: bestIndex, url: st.url }, x: bestX, y: bestY }; }
     if (bestTier === 'link') { const link = links[bestIndex]; return { hit: { id: link.id, kind: 'link', tier: 'link', index: bestIndex, source: link.source, target: link.target }, x: bestX, y: bestY }; }
     const ids = bestTier === 'roadmap' ? input.ids.roadmaps : bestTier === 'star' ? input.ids.stars : bestTier === 'artefact' ? input.ids.artefacts : null;
@@ -244,6 +279,8 @@
     if (pick.tier === 'star') return pick.index >= 0 && !!(flags[(off.stars + pick.index) * 2] & SHOWN) && input.ids.stars[pick.index] === pick.id;
     if (pick.tier === 'artefact') return pick.index >= 0 && !!(flags[(off.artefacts + pick.index) * 2] & SHOWN) && input.ids.artefacts[pick.index] === pick.id;
     if (pick.tier === 'core') return !!(input.sun && input.disk && input.sun.id === pick.id);
+    // A disk item while the frame's list has it (its group in the DOM).
+    if (pick.tier === 'disk') { const D = input.diskItems; return !!D && pick.index >= 0 && pick.index < D.where.length && D.where[pick.index] > 0 && D.ids[pick.index] === pick.id; }
     if (pick.tier === 'name') return (input.names || []).some(h => h.takesPointer && h.id === pick.id && h.kind === pick.kind);
     if (pick.tier === 'link') return (input.links || []).some(l => l.id === pick.id);
     // A star is there while its key has a clock (its SVG group would still be in the DOM), faded or not (8.4).
@@ -278,5 +315,8 @@
   const SUN_TITLE = 'Mathlib: click to open its key definitions and theorems, each as far from the centre as the Mathlib needed to state and prove it. Click again to close.';
   const sunLabel = open => open ? 'Close the Mathlib disk' : 'Open the Mathlib disk';
 
-  window.TauGLPick = { starDotR, DOT, DOT_COARSE, TIERS_STICKY, at, adjust, TOUCH, present, TIERS, KIND, BAND, roadmapHitR, roadmapBeaconR, starHitR, progressDescription, labelOf, titleOf, SUN_TITLE, sunLabel };
+  // A disk item's name to assistive technology (graph.js 1003): its title and what it is.
+  const diskLabel = (d, normalize) => normalize(d.title) + (d.theorem ? '. Mathlib theorem' : '. Mathlib definition');
+
+  window.TauGLPick = { diskLabel, DISK_HIT, starDotR, DOT, DOT_COARSE, TIERS_STICKY, at, adjust, TOUCH, present, TIERS, KIND, BAND, roadmapHitR, roadmapBeaconR, starHitR, progressDescription, labelOf, titleOf, SUN_TITLE, sunLabel };
 })();

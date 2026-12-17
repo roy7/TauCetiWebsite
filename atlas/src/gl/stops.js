@@ -9,13 +9,15 @@
   'use strict';
   let serial = 0;
 
-  // The stops of a frame, in Tab order. input: { sun: { id, label, title, expanded } or null, ids: { roadmaps, stars,
+  // The stops of a frame, in Tab order. input: { disk (G4): the disk's items drawn, [{ id, label, box }], sun: { id, label, title, expanded } or null, ids: { roadmaps, stars,
   // artefacts } (scene ids), lists: the pass's lists (indices), textsOf(id) → { label, title }, boxOf(id) → { x, y, r }
   // or null, links (G3): the active object's links in drawn order, [{ id, label, box: { x, y, w, h } }] (the SVG's link
   // hit paths come after the roadmaps' groups and before the layers': DESIGN-V2-G3.md 7), test: { reversed,
   // linksFirst } (checks only) }. → [{ id, kind, label, title, expanded, box }]
   function order(input) {
     const out = [], test = input.test || {};
+    // G4: the disk's items drawn, in its list's order, before the sun (the disk's layer precedes the sun's).
+    (input.disk || []).forEach(d => out.push({ id: d.id, kind: 'mathlib', label: d.label, title: null, expanded: null, box: d.box }));
     if (input.sun) out.push({ id: input.sun.id, kind: 'core', label: input.sun.label, title: input.sun.title, expanded: input.sun.expanded, box: input.boxOf(input.sun.id) });
     const links = () => (input.links || []).forEach(l => out.push({ id: l.id, kind: 'link', label: l.label, title: null, expanded: null, box: l.box }));
     if (test.linksFirst) links();
