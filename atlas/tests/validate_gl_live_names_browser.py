@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
-"""GL's live names (graph-gl.js, liveNames) in the browser: a drag shows at every frame the names a settled page shows
-at that camera, and the release changes none.
+"""GL's live names (graph-gl.js, liveNames) in the browser: the release of a drag changes no name, and a drag starts
+from the names a fresh settled page shows.
 
   python3 atlas/tests/validate_gl_live_names_browser.py SITE [--chrome GPU_CHROME] [--vp 1280x800] [--report FILE]
 
-SITE is a built site (the folder holding atlas/index.html). Two GL pages: the drag page (live names on, its default) and
-the reference (window.TauGLLiveNames = false: today's renderer, never dragged; each camera set without a gesture, so
-its names are the settled choice). At three zoom levels, a real mouse drag in several steps across the map: at each
-step, the mouse still down, the drag page's names (labelBoxes: ids, lines, boxes, fallback) must equal the reference's
-at the same camera; after the release they must be unchanged and no solve may have run. Then a slow drag (2 px a frame)
-on a live page and on a held page (live names off) counts the names that blink (shown, hidden, shown again within two
-frames, or the reverse) and the fallback names that hop to another spot. Per-frame render time and long tasks during the
-drags are reported (on a shared machine: for information). Exit 0 when every step is equal, 1 otherwise.
+SITE is a built site (the folder holding atlas/index.html). Two GL pages: the live page (live names on, its default)
+and today's (window.TauGLLiveNames = false). At three zoom levels, a real mouse drag across the map in eight steps; at
+each step, the mouse still down, the names (labelBoxes: ids, kinds, lines, boxes, fallback) are read, then the mouse is
+released: on the live page the names must be unchanged and no solve may have run (then the drag goes on with a new
+press). Before the drag, at rest, the live page's names must equal a fresh page's at that camera. At each step the
+names are also compared with the other page's at rest at the same camera (a camera set without a gesture: the fresh
+choice): reported, not checked, as with live names the sectors' fallback names keep their spots from the frames before
+(at rest too), so they may differ from a fresh choice. The same drags on today's page show what its release changes.
+Then a slow drag (2 px a frame, 150 frames) per zoom on the live page, on the same page with the hold off (testNoHold:
+every frame chooses afresh) and on today's page counts the names that blink (shown, hidden, shown again within two
+frames, or the reverse) and those that take another spot. Per-frame render time and long tasks during the drags are
+reported (on a shared machine: for information). Exit 0 when the live page's checks hold, 1 otherwise.
 """
 import functools, http.server, json, sys, threading
 from playwright.sync_api import sync_playwright
@@ -47,7 +51,7 @@ ZOOM = """(f) => { const g = TauExplorer.graph, t = g.transform, cx = g.width / 
   g.zoomHost.call(g.zoom.transform, d3.zoomIdentity.translate(cx - (cx - t.x) * f, cy - (cy - t.y) * f).scale(t.k * f)); }"""
 # A point of the box with nothing under it that takes the pointer (the same map point stays under the mouse in a pan).
 EMPTY = """([fx, fy]) => { const g = TauExplorer.graph, b = g.chartBox();
-  for (let r = 0; r < 300; r += 9) for (let a = 0; a < 16; a++) { const x = b.width * fx + Math.cos(a * Math.PI / 8) * r, y = b.height * fy + Math.sin(a * Math.PI / 8) * r;
+  for (let r = 0; r < Math.max(b.width, b.height); r += 7) for (let a = 0; a < 16; a++) { const x = b.width * fx + Math.cos(a * Math.PI / 8) * r, y = b.height * fy + Math.sin(a * Math.PI / 8) * r;
     if (x > 30 && y > 30 && x < b.width - 30 && y < b.height - 30 && !g.pick(x, y)) return [b.left + x, b.top + y]; }
   return null; }"""
 # Per solve (names.js place): the ids shown and the fallbacks' spots (map units); per frame: render's time.
@@ -56,7 +60,7 @@ PROBE = """() => { const g = TauExplorer.graph; window.__solves = []; window.__f
     window.__probe = true;
     const solve = g.solveNames;
     g.solveNames = function () { const did = solve.call(this); if (did && window.__solves) { const st = this.nameState, p = this.namePlacement, shown = {};
-      for (let i = 0; i < st.count; i++) if (p.shown[i]) shown[st.records[i].id] = p.fallback[i] ? [Math.round(p.x[i] * 1e3) / 1e3, Math.round(p.y[i] * 1e3) / 1e3] : 1;
+      for (let i = 0; i < st.count; i++) if (p.shown[i]) { const m = p.memory && p.memory.spots.get(st.records[i].id); shown[st.records[i].id] = p.fallback[i] ? 'F ' + (m ? m.key : '?') : m ? 'C ' + m.key : 'N'; }
       window.__solves.push(shown); } return did; };
     const render = g.render;
     g.render = function () { const t0 = performance.now(); const out = render.apply(this, arguments); const s = this.nameStats || {};
@@ -96,9 +100,9 @@ def stats(xs):
 
 def blinks(solves):
     """Names shown, hidden, shown again within two solves (or hidden, shown, hidden), and fallback names whose map spot
-    changed between two solves while shown in both."""
+    took another spot (or went between its own spots and a fallback spot) between two solves while shown in both."""
     ids = set().union(*[set(s) for s in solves]) if solves else set()
-    blink, hop, who = 0, 0, {}
+    blink, hop, who, hops = 0, 0, {}, {}
     for i in ids:
         seq = [i in s for s in solves]
         for a in range(len(seq) - 2):
@@ -107,8 +111,9 @@ def blinks(solves):
                     blink += 1; who[i] = who.get(i, 0) + 1
         for a in range(len(solves) - 1):
             p, q = solves[a].get(i), solves[a + 1].get(i)
-            if isinstance(p, list) and isinstance(q, list) and p != q: hop += 1; who[i] = who.get(i, 0) + 1
-    return {'blinks': blink, 'hops': hop, 'solves': len(solves), 'names': sorted(who.items(), key=lambda kv: -kv[1])[:8]}
+            if p is not None and q is not None and p != q: hop += 1; hops[i] = hops.get(i, 0) + 1
+    return {'blinks': blink, 'hops': hop, 'solves': len(solves), 'blinking': sorted(who.items(), key=lambda kv: -kv[1])[:8], 'hopping': sorted(hops.items(), key=lambda kv: -kv[1])[:8],
+            'fallbacks seen': sorted({i for s in solves for i, v in s.items() if v.startswith('F')})}
 
 
 def main():
@@ -132,6 +137,9 @@ def main():
                 drag.evaluate(SET, home); drag.evaluate(ZOOM, factor); drag.evaluate(IDLE)
                 at = drag.evaluate(EMPTY, list(start))
                 zone = {'mode': mode, 'zoom': factor, 'k': drag.evaluate("() => TauExplorer.graph.transform.k"), 'start': at, 'steps': []}
+                first = drag.evaluate(NAMES); ref.evaluate(SET, first['t']); ref.evaluate(IDLE)
+                zone['at rest before, equal to a fresh page'] = first['names'] == ref.evaluate(NAMES)['names']
+                if not zone['at rest before, equal to a fresh page'] and mode == 'live': ok = False
                 if not at: zone['error'] = 'no empty point'; ok = ok and mode != 'live'; results['zooms'].append(zone); continue
                 drag.evaluate(TAKE)
                 x, y = at
@@ -148,13 +156,16 @@ def main():
                     if not same:
                         a, c = set(map(tuple, mine['names'])), set(map(tuple, theirs['names']))
                         step['only drag'] = sorted(a - c)[:6]; step['only reference'] = sorted(c - a)[:6]
-                        ok = ok and mode != 'live'
-                    zone['steps'].append(step); last = mine
-                drag.mouse.up(); drag.evaluate(IDLE)
-                after = drag.evaluate(NAMES)
-                gone, came = set(map(tuple, last['names'])) - set(map(tuple, after['names'])), set(map(tuple, after['names'])) - set(map(tuple, last['names']))
-                zone['release'] = {'changed': [['-'] + list(n) for n in sorted(gone)][:10] + [['+'] + list(n) for n in sorted(came)][:10], 'equal': after['names'] == last['names'], 'same camera': after['t'] == last['t'], 'solves at release': after['solve'] - last['solve'], 'hovered after': after['hovered']}
-                if not zone['release']['equal'] and mode == 'live': ok = False
+                        step['kinds differing'] = sorted({n[1] for n in (a ^ c)})
+                    # The release: nothing may change on the live page (then a new press, the drag goes on).
+                    drag.mouse.up(); drag.evaluate(IDLE)
+                    after = drag.evaluate(NAMES)
+                    gone, came = set(map(tuple, mine['names'])) - set(map(tuple, after['names'])), set(map(tuple, after['names'])) - set(map(tuple, mine['names']))
+                    step['release'] = {'equal': after['names'] == mine['names'], 'solves': after['solve'] - mine['solve'], 'same camera': after['t'] == mine['t'], 'hovered after': after['hovered']}
+                    if gone or came: step['release']['changed'] = [['-'] + list(n) for n in sorted(gone)][:8] + [['+'] + list(n) for n in sorted(came)][:8]
+                    if mode == 'live' and not (step['release']['equal'] and step['release']['solves'] == 0): ok = False
+                    if si < len(path) - 1: drag.mouse.down()
+                    zone['steps'].append(step)
                 took = drag.evaluate(TAKE)
                 zone['frames ms'] = stats([f[0] for f in took['frames']]); zone['names ms'] = stats([f[1] for f in took['frames']]); zone['raster+upload ms'] = stats([f[2] for f in took['frames']])
                 zone['long tasks'] = [round(v) for v in took['long']]
@@ -164,8 +175,9 @@ def main():
         # Slow drags (2 px a frame, 150 frames) at each zoom: live (this page) and held (the reference page, dragged).
         for factor, start in [(1, (.5, .5)), (6, (.45, .5)), (40, (.5, .45))]:
             row = {'zoom': factor}
-            for name, page in (('live', dragp), ('held', refp)):
+            for name, page in (('live', dragp), ('unheld', dragp), ('held', refp)):
                 page.evaluate(PROBE)
+                page.evaluate("(off) => { TauExplorer.graph.testNoHold = off || null; }", name == 'unheld')
                 page.evaluate(SET, home); page.evaluate(ZOOM, factor); page.evaluate(IDLE)
                 at = page.evaluate(EMPTY, list(start))
                 if not at: row[name] = 'no empty point'; continue
@@ -180,10 +192,11 @@ def main():
                 page.mouse.up(); page.evaluate(IDLE)
                 after = page.evaluate(NAMES)
                 took = page.evaluate(TAKE)
+                page.evaluate("() => { TauExplorer.graph.testNoHold = null; }")
                 gone, came = set(map(tuple, before['names'])) - set(map(tuple, after['names'])), set(map(tuple, after['names'])) - set(map(tuple, before['names']))
                 row[name] = blinks(took['solves'])
                 row[name]['release changed'] = [['-'] + list(n) for n in sorted(gone)][:10] + [['+'] + list(n) for n in sorted(came)][:10]
-                if name == 'live' and (gone or came): ok = False
+                if name != 'held' and (gone or came): ok = False
                 row[name]['frames ms'] = stats([f[0] for f in took['frames']]); row[name]['names ms'] = stats([f[1] for f in took['frames']])
                 row[name]['long tasks'] = [round(v) for v in took['long']]
             results['slow'].append(row)
@@ -195,7 +208,9 @@ def main():
     results['summary'] = {}
     for mode in ('live', 'held'):
         zs = [z for z in results['zooms'] if z['mode'] == mode]
-        results['summary'][mode] = {'steps equal': sum(s['equal'] for z in zs for s in z['steps']), 'steps': sum(len(z['steps']) for z in zs), 'releases unchanged': sum(1 for z in zs if z.get('release', {}).get('equal')), 'drags': len(zs)}
+        results['summary'][mode] = {'steps equal to a fresh page': sum(s['equal'] for z in zs for s in z['steps']), 'steps': sum(len(z['steps']) for z in zs),
+                                    'releases unchanged': sum(1 for z in zs for s in z['steps'] if s['release']['equal']), 'releases with no solve': sum(1 for z in zs for s in z['steps'] if s['release']['solves'] == 0),
+                                    'starts equal to a fresh page': sum(1 for z in zs if z.get('at rest before, equal to a fresh page')), 'drags': len(zs)}
     results['summary']['ok'] = ok
     print('summary', json.dumps(results['summary']), flush=True)
     if REPORT:

@@ -72,8 +72,10 @@
       // pinned: linkPin), and an open pull request's star rings its roadmap while hovered. Off: as graph.js.
       this.stickyFocus = window.TauGLStickyFocus !== false; this.linkPin = null; this.liveHoverKey = null;
       // Live names (on unless the page set window.TauGLLiveNames = false before this graph was made; the checks that
-      // compare GL with the SVG renderer do): a drag does not hold the names (camera.js), every frame places them as the
-      // settled page does at that camera, so a release changes none. Off: held during a drag as graph.js holds them.
+      // compare GL with the SVG renderer do): the sectors' fallback names are held by every solve at the scale and size
+      // of the one before, at rest as during a drag (solveNames), so a release changes no name; a camera set without a
+      // gesture, a new scale or size lets them choose afresh. Off: held only during a drag and let go at its end, as
+      // graph.js holds them (camera.js, letGo).
       this.liveNames = window.TauGLLiveNames !== false;
       // focusHover: the hover was set by a keyboard stop's focus (stopFocus), not the mouse: the keyboard's path keeps
       // graph.js's rule (the focused object's links, so that Tab reaches them) with or without sticky focus.
@@ -1130,7 +1132,8 @@
         cells: a.cells.size, pages: a.pages.length, rows: a.rows(), evicted: a.evicted, pageResets: a.pageResets, dropped: a.dropped, atlasGeneration: this.atlasGeneration + a.generation, texels: atlas.stats.texels };
     }
     // The names collected and placed again when what decides them changed (solveKey, 3.5): returns whether they were.
-    // The hold memory (camera.js, 3.4): read while holding (testNoHold: never), written by every solve.
+    // The hold memory (camera.js, 3.4): read while holding, or always with live names (testNoHold: never), written by
+    // every solve.
     solveNames() {
       const t = this.transform, looks = this.testNameLooks;
       const key = [this.scene, t.x, t.y, t.k, this.width, this.height, this.activeId(), this.diskState, this.diskAnimating, this.overlaysVersion, this.fontsVersion, !!this.holding, this.nameMemory,
@@ -1142,7 +1145,7 @@
       for (let i = 0; i < st.count; i++) { const r = st.records[i]; r.face = m.faceOf(r.row, r.font); }
       const out = this.namePlacement || (this.namePlacement = TauGLNames.placer());
       if (this.testNames === false || this.testNames === 'rings') st.count = 0;
-      const holding = !!this.holding && !this.testNoHold;
+      const holding = (!!this.holding || !!this.liveNames) && !this.testNoHold;
       TauGLNames.place(st, { k: t.k, x: t.x, y: t.y, width: this.width, height: this.height, names: this.scene.names, pass: this.scene.marks.pass, overlays: this.testNoOverlays ? [] : this.overlayBoxes(),
         widthOf: r => { let w = 0; for (let i = 0; i < r.lines.length; i++) w = Math.max(w, m.width(r.face, r.lines[i])); return w; }, holding, rooms: this.testNameRooms, reversed: !!this.testNameOrder }, holding ? this.nameMemory : null, out);
       if (this.holding) this.heldUsed = true;
