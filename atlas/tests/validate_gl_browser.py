@@ -304,8 +304,9 @@ def settle(page, ms=400, quiet=False):
     page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
 
 
-# The page's GL graph made with sticky focus off (graph-gl.js reads window.TauGLStickyFocus in its constructor).
-NO_STICKY = 'window.TauGLStickyFocus = false;'
+# The page's GL graph made with sticky focus and live names off (graph-gl.js reads window.TauGLStickyFocus and
+# window.TauGLLiveNames in its constructor).
+NO_STICKY = 'window.TauGLStickyFocus = false; window.TauGLLiveNames = false;'
 
 
 @timed('load')

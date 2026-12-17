@@ -74,6 +74,12 @@
       // links take the pointer inside its own mark, a selected link stays until a click elsewhere or Escape (its list
       // pinned: linkPin), and an open pull request's star rings its roadmap while hovered. Off: as graph.js.
       this.stickyFocus = window.TauGLStickyFocus !== false; this.linkPin = null; this.liveHoverKey = null;
+      // Live names (on unless the page set window.TauGLLiveNames = false before this graph was made; the checks that
+      // compare GL with the SVG renderer do): the sectors' fallback names are held by every solve at the scale and size
+      // of the one before, at rest as during a drag (solveNames), so a release changes no name; a camera set without a
+      // gesture, a new scale or size lets them choose afresh. Off: held only during a drag and let go at its end, as
+      // graph.js holds them (camera.js, letGo).
+      this.liveNames = window.TauGLLiveNames !== false;
       // focusHover: the hover was set by a keyboard stop's focus (stopFocus), not the mouse: the keyboard's path keeps
       // graph.js's rule (the focused object's links, so that Tab reaches them) with or without sticky focus.
       this.focusHover = false;
@@ -501,7 +507,7 @@
         if (this.destroyed || event.button) return;
         clearTimeout(this.pressTimer);
         this.tooltip.press();
-        this.freshFrame();
+        this.freshFrame(); this.pressPoint = [event.clientX, event.clientY];
         const pick = this.eventPick(event).hit;
         TauGLHover.press(this.hover, pick);
         // A press focuses what it lands on if that has a stop (1.4.6, 5.4); elsewhere the browser's default focuses the body.
@@ -516,7 +522,11 @@
       // comes to the canvas). A release that no click uses is cleared at the next task.
       this.onMouseUp = event => {
         if (this.destroyed || event.button) return;
-        if (event.target === canvas) this.freshFrame();
+        // A release where the press was (a click follows: d3-zoom stops the click of a press that moved) picks against
+        // the camera as it is; a pan drag's release keeps its frame, as the drag's moves did (hover.js, move).
+        const still = this.pressPoint && this.pressPoint[0] === event.clientX && this.pressPoint[1] === event.clientY;
+        this.pressPoint = null;
+        if (event.target === canvas && still) this.freshFrame();
         TauGLHover.release(this.hover, event.target === canvas ? this.eventPick(event).hit : null, event.target === canvas);
         clearTimeout(this.pressTimer);
         this.pressTimer = setTimeout(() => TauGLHover.cancel(this.hover), 0);
@@ -643,10 +653,22 @@
     // ----- hover, clicks, cursor (DESIGN-V2-G2C.md 3, 7) ------------------------------------------------------
     // The graph's state as the hover rules read it.
     hoverView() { return { hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId, diskState: this.diskState, isCoarse: this.isCoarse, pointerAtTravel: this.pointerAtTravel, dragging: !!this.dragging, stale: this.frameStale(), overHovered: this.overHoveredFn || (this.overHoveredFn = (x, y) => this.overHovered(x, y)), sticky: !!this.stickyFocus }; }
-    // A press, release or click picks against the camera as it is, as the SVG page's DOM is at the event: when the last
-    // drawn frame lags it (a travel's step came after it, as before a double click's second press, the first click's
-    // travel begun), the frame is drawn now. A pan drag's moves are picked as before (hover.js, move).
-    freshFrame() { if (!this.destroyed && this.frameStale()) this.render(); }
+    // A press, release or click picks against the chart as it is, as the SVG page's hit test does at the event: when the
+    // last drawn frame lags the camera (a travel's step came after it) the frame is drawn now; when the box was laid out
+    // at another size since the last fit (a panel opened beside the chart by a double click's first click, the box's
+    // ResizeObserver not yet called), the point is taken through the map's viewBox as the SVG page shows it until then
+    // (the old size scaled into the new box and centred: relaid, until the next fit). With sticky focus the canvas as
+    // shown is the rule (the old frame unscaled where it was, until the observer's fit draws the new one): no relaid.
+    // A pan drag's moves and release are picked as before (hover.js, move).
+    freshFrame() {
+      if (this.destroyed) return;
+      if (this.frameStale()) this.render();
+      if (this.stickyFocus) return;
+      const box = this.container.getBoundingClientRect(), [w, h] = this.box || [0, 0];
+      if (!(w > 0 && h > 0 && box.width > 0 && box.height > 0) || (box.width === w && box.height === h)) return;
+      const old = this.boxFit(), s = Math.min(box.width / this.width, box.height / this.height);
+      this.relaid = { left: box.left, top: box.top, s, x: (box.width - this.width * s) / 2, y: (box.height - this.height * s) / 2, old };
+    }
     // Whether the last drawn frame (what picking reads) lags the camera: a pan's move came after it.
     frameStale() { const c = this.pickInput && this.pickInput.camera, t = this.transform; return !!c && (c.x !== t.x || c.y !== t.y || c.k !== t.k); }
     // graph.js, overHovered (2345-2352), copied as it is (no fit term): whether the client point is over the hovered
@@ -753,6 +775,14 @@
       return { at: [adj.x + rect.left, adj.y + rect.top], hit: this.pickAt(adj.x, adj.y) };
     }
     pickClient(clientX, clientY, cover = true) {
+      const r = this.relaid;
+      if (r) {
+        // The frame's point through the viewBox; the cover test at the pointer's own place.
+        const hit = this.pickAt(r.old.x + (clientX - r.left - r.x) / r.s * r.old.fit, r.old.y + (clientY - r.top - r.y) / r.s * r.old.fit, false);
+        if (!hit || !cover || (this.testPick && this.testPick.cover === false)) return hit;
+        const top = document.elementFromPoint(clientX, clientY);
+        return top && this.container.contains(top) ? hit : null;
+      }
       const rect = this.frameRect || this.container.getBoundingClientRect();
       return this.pickAt(clientX - rect.left, clientY - rect.top, cover);
     }
@@ -784,6 +814,7 @@
     // scaled down into it), the zoom's extent, the canvas's drawing buffer; then the first fit, or the aspect change.
     fitBox() {
       if (this.destroyed) return;
+      this.relaid = null;
       const box = this.container.getBoundingClientRect(), previousWidth = this.width, previousHeight = this.height;
       this.width = Math.max(160, box.width || 800); this.height = Math.max(160, box.height || 600); this.box = [box.width, box.height];
       const container = this.container, scale = this.scale, fits = box.width >= 160 && box.height >= 160;
@@ -1147,7 +1178,8 @@
         cells: a.cells.size, pages: a.pages.length, rows: a.rows(), evicted: a.evicted, pageResets: a.pageResets, dropped: a.dropped, atlasGeneration: this.atlasGeneration + a.generation, texels: atlas.stats.texels };
     }
     // The names collected and placed again when what decides them changed (solveKey, 3.5): returns whether they were.
-    // The hold memory (camera.js, 3.4): read while holding (testNoHold: never), written by every solve.
+    // The hold memory (camera.js, 3.4): read while holding, or always with live names (testNoHold: never), written by
+    // every solve.
     solveNames() {
       const t = this.transform, looks = this.testNameLooks;
       const key = [this.scene, t.x, t.y, t.k, this.width, this.height, this.activeId(), this.diskState, this.diskAnimating, this.overlaysVersion, this.fontsVersion, !!this.holding, this.nameMemory,
@@ -1161,7 +1193,7 @@
       for (let i = 0; i < st.count; i++) { const r = st.records[i]; r.face = m.faceOf(r.row, r.font); }
       const out = this.namePlacement || (this.namePlacement = TauGLNames.placer());
       if (this.testNames === false || this.testNames === 'rings') st.count = 0;
-      const holding = !!this.holding && !this.testNoHold;
+      const holding = (!!this.holding || !!this.liveNames) && !this.testNoHold;
       TauGLNames.place(st, { k: t.k, x: t.x, y: t.y, width: this.width, height: this.height, names: this.scene.names, pass: this.scene.marks.pass, overlays: this.testNoOverlays ? [] : this.overlayBoxes(), disk: this.diskSolids(),
         widthOf: r => { let w = 0; for (let i = 0; i < r.lines.length; i++) w = Math.max(w, m.width(r.face, r.lines[i])); return w; }, holding, rooms: this.testNameRooms, reversed: !!this.testNameOrder }, holding ? this.nameMemory : null, out);
       if (this.holding) this.heldUsed = true;

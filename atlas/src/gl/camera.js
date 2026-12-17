@@ -19,9 +19,11 @@
         graph.transform = d3.event.transform;
         const source = d3.event.sourceEvent;
         // A drag holds the sectors' fallback names in their spots until the gesture ends (graph.js, letGo; DESIGN-V2-G2B.md
-        // 3.4); a camera set without a gesture (a travel, zoomTo, restoreCamera) lets the names choose afresh.
+        // 3.4); a camera set without a gesture (a travel, zoomTo, restoreCamera) lets the names choose afresh. With live
+        // names (graph-gl.js, liveNames) every solve holds them, at rest too: the drag sets nothing and its end lets
+        // nothing go.
         if (!source) graph.nameMemory = null;
-        else if (source.type === 'mousemove' || source.type === 'touchmove') graph.holding = true;
+        else if ((source.type === 'mousemove' || source.type === 'touchmove') && !graph.liveNames) graph.holding = true;
         graph.mirrorZoom();
         graph.scheduleRender();
         graph.scheduleFocus();
