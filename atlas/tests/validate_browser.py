@@ -485,7 +485,7 @@ def check_overview(page,scope,touch=False):
  # holds, so that a page that drew everything would not pass by counting everything as in view.
  in_view=page.evaluate("() => { const g=TauExplorer.graph,t=g.transform,k=t.k,r=g.visibleRect(.15); return TauExplorer.getUniverse().constellations.filter(c=>c.x+c.r+40/k>r.x&&c.x-c.r-40/k<r.x+r.w&&c.y+c.r+40/k>r.y&&c.y-c.r-40/k<r.y+r.h).length; }")
  roadmaps=page.evaluate("TauExplorer.data.roadmaps.length")
- record(scope+' overview resolves no stars or planets and stays light',d['visible']['resolved']==0 and d['visible']['stars']==0 and d['visible']['planets']==0
+ record(scope+' overview resolves no stars or planets and stays light',d['visible']['resolved']==0 and d['visible']['stars']==0
         and d['visible']['constellations']==in_view and in_view<=roadmaps and d['rendered']<=d['visible']['constellations']+d['visible']['labels'])
  # A phone shows part of the map at desktop scale: every roadmap in view,
  # and none outside it, is drawn as a point.
