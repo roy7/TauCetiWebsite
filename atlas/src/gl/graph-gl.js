@@ -80,6 +80,11 @@
       // gesture, a new scale or size lets them choose afresh. Off: held only during a drag and let go at its end, as
       // graph.js holds them (camera.js, letGo).
       this.liveNames = window.TauGLLiveNames !== false;
+      // Eased wheel (on unless the page set window.TauGLEasedWheel = false before this graph was made; the checks that
+      // compare GL with the SVG renderer do): a mouse wheel's notch eases the camera to the scale the notch gives over
+      // about 140 ms (camera.js, easeWheel), notches in a row chasing one target; trackpads, pinches and reduced motion
+      // follow the wheel directly. Off: each notch in one step, as graph.js.
+      this.easedWheel = window.TauGLEasedWheel !== false; this.wheelEase = null; this.wheelEasing = false;
       // focusHover: the hover was set by a keyboard stop's focus (stopFocus), not the mouse: the keyboard's path keeps
       // graph.js's rule (the focused object's links, so that Tab reaches them) with or without sticky focus.
       this.focusHover = false;
@@ -708,6 +713,7 @@
       const st = this.linkState, u = this.universe, link = st && st.links.find(l => l.id === id);
       const A = link && u.byId.get(link.source), B = link && u.byId.get(link.target);
       if (!A || !B || !Number.isFinite(A.x) || !Number.isFinite(B.x)) return false;
+      this.settleWheel();
       const t = this.transform, k = t.k, w = this.width, h = this.height, centre = [(w / 2 - t.x) / k, (h / 2 - t.y) / k];
       const view = { x0: -t.x / k, y0: -t.y / k, x1: (w - t.x) / k, y1: (h - t.y) / k };
       const end = TauGLLinks.rideEnd([{ id: A.id, x: A.x, y: A.y }, { id: B.id, x: B.x, y: B.y }], view, centre, this.linkOwnerId());
@@ -807,7 +813,7 @@
     }
 
     // A camera gesture under way (d3-zoom keeps it on the box until its end event): a drag, a wheel's run, a pinch, a travel.
-    gesturing() { return !!this.container.__zooming; }
+    gesturing() { return !!this.container.__zooming || !!this.wheelEase; }
 
     // ----- size ------------------------------------------------------------------
     // The chart's size, as the SVG renderer takes it (graph.js, resize): at least 160 by 160 (a smaller box shows the map
@@ -950,6 +956,8 @@
       // The map part runs for a direct call, a map request, an M not yet drawn (made again, or after a direct draw).
       const mapPart = part !== 'top' || this.loop.map || !this.mapValid || direct;
       this.loop.drawn(mapPart);
+      // An eased wheel's camera for this frame (camera.js, stepWheel).
+      if (mapPart && this.wheelEase) this.stepWheel();
       // A frame that returns before drawing the map leaves M as it was: the next frame draws it (mapValid false), as a
       // map request it used up would have.
       if (this.destroyed || this.lost) { this.mapValid = false; return; }

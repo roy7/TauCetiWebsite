@@ -5,7 +5,8 @@
    phase, GPU ms per frame with EXT_disjoint_timer_query_webgl2). Each configuration changes one thing against the
    baseline (a draw pass off, the map cache off, half the device pixel ratio). G4: two Mathlib disk scenarios (E: zoom in
    the open disk; F: the sun clicked open and shut) with their own configurations. window.glbenchOnly = 'E,F' before
-   the import runs those alone (about 1 minute). */
+   the import runs those alone (about 1 minute). The eased wheel (graph-gl.js, easedWheel) is off while the bench runs,
+   so that a tick is one camera step as before; window.glbenchEase = true before the import keeps it on. */
 (async function () {
   'use strict';
   const RUN_MS = 5000, SETTLE_MS = 1000, TICK_MS = 33, DELTA = 100;
@@ -124,6 +125,9 @@
   await sleep(1500);
 
   let n = 0;
+  const easeWas = g.easedWheel;
+  if (easeWas !== undefined) g.easedWheel = !!window.glbenchEase;
+  result.easedWheel = !!g.easedWheel;
   try {
     // A warm-up (not reported): the first zoom through these scales rasterises names and compiles what it must.
     say('glbench: warming up (4 s)');
@@ -170,6 +174,7 @@
     result.error = String(error && error.stack || error); console.error('glbench', error);
   } finally {
     g.timing(false); window.__glbenchRunning = false;
+    if (easeWas !== undefined) g.easedWheel = easeWas;
     if (!phaseTimers) delete g.timing;
     place(null);
   }

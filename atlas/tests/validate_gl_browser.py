@@ -307,9 +307,10 @@ def settle(page, ms=400, quiet=False):
     page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
 
 
-# The page's GL graph made with sticky focus and live names off (graph-gl.js reads window.TauGLStickyFocus and
-# window.TauGLLiveNames in its constructor).
-NO_STICKY = 'window.TauGLStickyFocus = false; window.TauGLLiveNames = false;'
+# The page's GL graph made with sticky focus, live names and the feel options off (graph-gl.js reads window.TauGLStickyFocus,
+# window.TauGLLiveNames and FEEL_OFF's switches in its constructor): GL follows the SVG renderer's rules.
+FEEL_OFF = 'window.TauGLEasedWheel = false;'
+NO_STICKY = 'window.TauGLStickyFocus = false; window.TauGLLiveNames = false; ' + FEEL_OFF
 
 
 @timed('load')

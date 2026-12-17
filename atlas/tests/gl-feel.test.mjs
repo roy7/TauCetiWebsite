@@ -1,0 +1,91 @@
+// The GL renderer's feel options (DESIGN-GL-LOOK-IDEAS.md, "Roy's picks from the speed audit") in plain Node, with no GL:
+//   node --test atlas/tests/gl-feel.test.mjs
+// The pure parts: the eased wheel's maths (camera.js: ease, easeAt, wheelCamera, isNotch).
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {dirname, join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import vm from 'node:vm';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const load = (...files) => { const c = vm.createContext({Math, Float32Array, Float64Array, Uint32Array, Int32Array, Map, Set, Array, Number, Object, String, JSON}); c.window = c; for (const f of files) vm.runInContext(readFileSync(join(ROOT, f), 'utf8'), c); return c; };
+const C = load('atlas/src/gl/camera.js').TauGLCamera;
+
+// ----- 1. eased wheel -----
+test('eased wheel: from rest the ease is the cubic ease-out and ends exactly at the target, at rest', () => {
+  const st = C.ease(-2, 0, -1.36, 1000, 140);
+  for (let t = 0; t <= 140; t += 7) {
+    const at = C.easeAt(st, 1000 + t), s = t / 140, want = -2 + .64 * (1 - Math.pow(1 - s, 3));
+    assert.ok(Math.abs(at.x - want) < 1e-12, `t ${t}: ${at.x} vs ${want}`);
+  }
+  const end = C.easeAt(st, 1140);
+  assert.equal(end.x, -1.36); assert.equal(end.v, 0); assert.ok(end.done);
+  assert.equal(C.easeAt(st, 5000).x, -1.36);
+});
+
+test('eased wheel: a notch during an ease keeps the speed (no restart from rest) and never passes the target', () => {
+  const step = .64;
+  for (const gap of [10, 20, 33, 50, 80, 120]) {
+    for (const dir of [1, -1]) {
+      let st = C.ease(0, 0, dir * step, 0, 140), target = dir * step;
+      const before = C.easeAt(st, gap);
+      target += dir * step;
+      st = C.ease(before.x, before.v, target, gap, 140);
+      const after = C.easeAt(st, gap);
+      assert.ok(Math.abs(after.x - before.x) < 1e-12, 'continuous place');
+      // The speed carries over (capped at the ease-out's slope, which is never below the present speed here).
+      assert.ok(Math.abs(after.v) >= Math.abs(before.v) - 1e-12, `gap ${gap}: speed ${after.v} < ${before.v}`);
+      let last = after.x;
+      for (let t = gap; t <= gap + 140; t += 1) {
+        const x = C.easeAt(st, t).x;
+        assert.ok(dir * (x - last) >= -1e-12, 'monotone'); assert.ok(dir * (target - x) >= -1e-12, 'never past the target'); last = x;
+      }
+      assert.equal(C.easeAt(st, gap + 140).x, target);
+    }
+  }
+});
+
+test('eased wheel: runs of notches end on the product of the notches and keep up (under 50 ms behind the wheel)', () => {
+  // Notches every gap ms (16: a free-spinning wheel); the target is the un-eased camera's scale at every notch.
+  for (const gap of [16, 33, 60, 100]) {
+    let st = null, target = 0, x = 0, v = 0, t = 0;
+    for (let i = 0; i < 30; i++, t += gap) {
+      if (st) { const at = C.easeAt(st, t); x = at.x; v = at.v; }
+      // Behind the wheel, in its time: the notches not yet shown times their gap.
+      assert.ok((target - x) / .64 * gap < 50, `gap ${gap}, notch ${i}: ${((target - x) / .64 * gap).toFixed(1)} ms behind`);
+      target += .64; st = C.ease(x, v, target, t, C.easeTime(i ? gap : Infinity));
+    }
+    assert.equal(C.easeAt(st, t - gap + C.easeTime(gap)).x, target);
+    assert.ok(Math.abs(target - 30 * .64) < 1e-9);
+  }
+  assert.equal(C.easeTime(Infinity), 140); assert.equal(C.easeTime(33), 99); assert.equal(C.easeTime(10), 70);
+});
+
+test('eased wheel: the direction reversed mid-ease turns smoothly and ends on the new target', () => {
+  let st = C.ease(0, 0, .64, 0, 140);
+  const at = C.easeAt(st, 30);
+  st = C.ease(at.x, at.v, 0, 30, 140);
+  const now = C.easeAt(st, 30);
+  assert.ok(Math.abs(now.v - at.v) < 1e-12, 'speed continuous');
+  assert.equal(C.easeAt(st, 170).x, 0);
+});
+
+test('eased wheel: the point under a still pointer stays under it at every scale of the ease', () => {
+  const p = [412.5, 233.25], m = [-1834.2, 977.13];
+  for (const x of [-6, -3.3, 0, 2.5, 9.8]) {
+    const c = C.wheelCamera(x, {p, m}, [0, 0], .4);
+    assert.ok(Math.abs(c.x + m[0] * c.k - p[0]) < 1e-6 && Math.abs(c.y + m[1] * c.k - p[1]) < 1e-6);
+  }
+  // A pointer moved between notches leaves an offset that the ease takes out: none left at its end.
+  const c = C.wheelCamera(1, {p, m}, [30, -12], 1);
+  assert.ok(Math.abs(c.x + m[0] * c.k - p[0]) < 1e-9 && Math.abs(c.y + m[1] * c.k - p[1]) < 1e-9);
+  const half = C.wheelCamera(1, {p, m}, [30, -12], 0);
+  assert.ok(Math.abs(half.x + m[0] * half.k - p[0] - 30) < 1e-9);
+});
+
+test('eased wheel: notches (Chrome 100/120 px, Firefox lines) eased; trackpad steps and pinches direct', () => {
+  assert.ok(C.isNotch({deltaMode: 0, deltaY: 100})); assert.ok(C.isNotch({deltaMode: 0, deltaY: -120})); assert.ok(C.isNotch({deltaMode: 0, deltaY: 53}));
+  assert.ok(C.isNotch({deltaMode: 1, deltaY: 3})); assert.ok(C.isNotch({deltaMode: 2, deltaY: 1}));
+  assert.ok(!C.isNotch({deltaMode: 0, deltaY: 4.000244140625})); assert.ok(!C.isNotch({deltaMode: 0, deltaY: -1.5})); assert.ok(!C.isNotch({deltaMode: 0, deltaY: 12, ctrlKey: true}));
+});

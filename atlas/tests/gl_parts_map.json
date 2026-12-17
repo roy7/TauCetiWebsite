@@ -42,7 +42,7 @@
   "tests/rebundle_equivalence_site.py": ["equivalence-g3"]
  },
  "none": ["tests/*.test.mjs", "tests/fixtures/*", "tests/test_*.py", "tests/record_gl_*.py", "tests/validate_browser.py", "tests/validate_blueprints_browser.py",
-          "tests/validate_disk_browser.py", "tests/validate_items_browser.py", "tests/validate_lazy_browser.py", "tests/validate_live_snapshot_browser.py",
+          "tests/validate_disk_browser.py", "tests/validate_gl_feel_browser.py", "tests/validate_items_browser.py", "tests/validate_lazy_browser.py", "tests/validate_live_snapshot_browser.py",
           "tests/validate_query_browser.py", "tests/validate_tauceti_browser.py", "tests/check_gl_tests.py", "tests/glbench.js", "tests/gl_parts_map.json", "tests/gl_part_times.json",
           "*.md", "/*.md", "/review/*", "/tracker/*", "/examples/*"]
 }

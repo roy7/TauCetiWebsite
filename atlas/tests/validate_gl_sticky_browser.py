@@ -73,6 +73,10 @@ PLAN = """(id) => { const g = TauExplorer.graph, b = g.chartBox(), u = g.univers
   return { id, level: node.level, center: [cx, cy], R, links, ring, parents, parentPts, sibling: others[0] || null, empty, box: [b.left, b.top, b.width, b.height] }; }"""
 
 
+# The GL feel options off (graph-gl.js; validate_gl_browser.py, FEEL_OFF): the same switches.
+FEEL_OFF = 'window.TauGLEasedWheel = false;'
+
+
 def serve(root):
     class Q(http.server.SimpleHTTPRequestHandler):
         def log_message(self, *a): pass
@@ -85,7 +89,7 @@ def serve(root):
 def open_page(browser, origin, vp, renderer, sticky=True, touch=False):
     ctx = browser.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=1, reduced_motion='reduce', has_touch=touch, is_mobile=touch)
     # Live names off on every page (graph-gl.js, liveNames): the names are compared with SVG's, held during a drag.
-    ctx.add_init_script('window.TauGLLiveNames = false;')
+    ctx.add_init_script('window.TauGLLiveNames = false; ' + FEEL_OFF)
     if not sticky: ctx.add_init_script('window.TauGLStickyFocus = false;')
     ctx.route(lambda url: not url.startswith(origin), lambda route: route.abort())
     ctx.add_init_script(INFLIGHT)

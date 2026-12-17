@@ -70,6 +70,10 @@ PROBE = """() => { const g = TauExplorer.graph; window.__solves = []; window.__f
 TAKE = """() => { const out = { solves: window.__solves, frames: window.__frames, long: window.__long }; window.__solves = []; window.__frames = []; window.__long = []; return out; }"""
 
 
+# The GL feel options off (graph-gl.js; validate_gl_browser.py, FEEL_OFF): the same switches.
+FEEL_OFF = 'window.TauGLEasedWheel = false;'
+
+
 def serve(root):
     class Q(http.server.SimpleHTTPRequestHandler):
         def log_message(self, *a): pass
@@ -81,7 +85,7 @@ def serve(root):
 def open_page(browser, origin, live):
     ctx = browser.new_context(viewport={'width': VP[0], 'height': VP[1]}, device_scale_factor=1, reduced_motion='reduce')
     # Sticky focus off on both (not what is checked here); live names off on the reference.
-    ctx.add_init_script('window.TauGLStickyFocus = false;' + ('' if live else ' window.TauGLLiveNames = false;'))
+    ctx.add_init_script('window.TauGLStickyFocus = false; ' + FEEL_OFF + ('' if live else ' window.TauGLLiveNames = false;'))
     ctx.route(lambda url: not url.startswith(origin), lambda route: route.abort())
     ctx.add_init_script(INFLIGHT)
     page = ctx.new_page(); errs = []

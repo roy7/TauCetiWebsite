@@ -383,6 +383,10 @@ INTO_DISK = """([f, a]) => { const g = TauExplorer.graph, d = g.universe.disk; i
   g.travel(d3.zoomIdentity.translate(g.width / 2 - px * k, g.height / 2 - py * k).scale(k), false); return true; }"""
 
 
+# The GL feel options off (graph-gl.js; validate_gl_browser.py, FEEL_OFF): the same switches.
+FEEL_OFF = 'window.TauGLEasedWheel = false;'
+
+
 def first_line_diff(a, b):
     """The first differing line of two DOM texts: (index, line A, line B, the element's ancestors)."""
     la, lb = a.split('\n'), b.split('\n')
@@ -1020,7 +1024,7 @@ class Side:
         ctx.add_init_script(INFLIGHT)
         # GL's sticky focus and live names off (graph-gl.js, stickyFocus, liveNames): GL must follow the SVG renderer's rules here. The SVG page
         # reads nothing of it.
-        ctx.add_init_script('window.TauGLStickyFocus = false; window.TauGLLiveNames = false;')
+        ctx.add_init_script('window.TauGLStickyFocus = false; window.TauGLLiveNames = false; ' + FEEL_OFF)
         if SCOPE == 'g2c' and self.renderer == 'svg':
             ctx.add_init_script(NO_LINKS)
         page = ctx.new_page()
