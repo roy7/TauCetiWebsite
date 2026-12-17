@@ -130,7 +130,9 @@
   const roadmapBeaconR = (d, k) => d.resolved ? 0 : d.unmapped ? Math.max(2.4 / k, Math.min(d.r, 3 / k)) : Math.max(2.4 / k, Math.min(d.r * .9, (2.4 + Math.min(2.4, d.r * k * .1)) / k));
   const roadmapDiscOpacity = (d, active) => d.resolved ? (active === d.id ? .12 : .07) : 0;
   const roadmapRingR = (d, k) => d.resolved ? d.r * 1.16 : Math.max(d.r * .9, 7 / k);
-  const roadmapRingOpacity = (d, active) => active === d.id ? .9 : 0;
+  // The ring shows round the roadmap highlighted, and round the one an open pull request's star under the mouse sits
+  // beside (ringed: liveRingId).
+  const roadmapRingOpacity = (d, active, ringed) => active === d.id || ringed === d.id ? .9 : 0;
   const roadmapBeaconWidth = (d, k) => (d.unmapped ? 1 : 1.1) / k;
   // What is drawn as a dot is picked before the links over it, what is drawn as an area after them: a roadmap drawn as a
   // point within its hit or its beacon, where that reaches farther (roadmapPointR), a layer within its dot (starDotR),
@@ -332,6 +334,8 @@
       // A link chosen from the list of an object only hovered keeps that list (linkPin) while it is selected. focusHover:
       // the hover was set by a keyboard stop's focus, whose own links are then drawn, so that Tab reaches them.
       this.linkPin = null; this.focusHover = false;
+      // A ride along a link under way (rideLink), and the roadmap an open pull request's star under the mouse rings.
+      this.riding = null; this.liveRingId = null;
       this.slide = null; this.slid = false; this.layer = false; this.wide = false; this.written = null; this.highlightDeferred = false;  // sliding pan (slideTo)
       this.released = false; this.cover = null; this.idleTimer = 0; this.releaseDue = false; this.settleDue = false; this.pressAt = null;  // a released drag's wide scene (releasePan)
       this.panStats = { slides: 0, rebases: 0, maxOffset: 0, wide: 0, released: 0, idle: 0 };
@@ -339,7 +343,8 @@
       // step must move the camera a long way; a pinch keeps a gentler gain.
       this.zoom = d3.zoom().scaleExtent([.015, 900]).clickDistance(6)
         .wheelDelta(() => -d3.event.deltaY * (d3.event.deltaMode === 1 ? .05 : d3.event.deltaMode ? 1 : .002) * (d3.event.ctrlKey ? 1.6 : 3.2))
-        .filter(() => !this.busy && !d3.event.button && (!d3.event.ctrlKey || d3.event.type === 'wheel'))
+        // A ride along a link (rideLink) is stopped by a wheel, a press or a touch: the gesture interrupts it.
+        .filter(() => (!this.busy || !!this.riding) && !d3.event.button && (!d3.event.ctrlKey || d3.event.type === 'wheel'))
         // A pan at an unchanged scale, by a gesture, slides the two SVGs by a CSS translate within their overscan
         // (slideTo): nothing is written into them and nothing is drawn. Anything else rebases first, in the same event.
         // A press (or a wheel) keeps a released drag's wide scene from being drawn narrow while it lasts (releasePan).
@@ -538,7 +543,7 @@
         // On the outskirts of the roadmap's cloud of landed pull requests (drawLanded).
         const h = nameHash(item.key), [x, y] = cloudStar(node, cloudShape(node, (this.landedOwners || new Map()).get(node.id) || 0), seededRandom(h), true);
         const period = 5 + ((h >>> 8) % 4000) / 1000;
-        placed.push(Object.assign({}, item, { x, y,
+        placed.push(Object.assign({}, item, { x, y, ringId: node.id,
                                                period, phase: -((h >>> 4) % 9000) / 1000,
                                                umbrella: umbrella ? normalizeText(umbrella.label) : null }));
       });
@@ -565,12 +570,16 @@
         '\nClick to open it on GitHub';
       all.select('title').text(title);
       // The stars take the pointer in their own layer (liveHit), under the dots and over the links: each its halo's circle.
+      if (this.liveRingId != null && !placed.some(d => d.ringId === this.liveRingId)) { this.liveRingId = null; this.scheduleHighlight(); }
       const hits = this.layers.liveHit.selectAll('g.tau-live-hit').data(placed, d => d.key);
       hits.exit().remove();
       const hitEnter = hits.enter().append('g').attr('class', 'tau-proxy tau-live-hit');
       hitEnter.append('circle').attr('r', LIVE_HALO);
       hitEnter.append('title');
-      hitEnter.on('click', d => { d3.event.stopPropagation(); window.open(d.url, '_blank', 'noopener'); });
+      hitEnter.on('click', d => { d3.event.stopPropagation(); window.open(d.url, '_blank', 'noopener'); })
+        // The mouse on a star rings the roadmap it sits beside.
+        .on('mouseenter', d => { if (!this.isCoarse) { this.liveRingId = d.ringId; this.scheduleHighlight(); } })
+        .on('mouseleave', () => { if (this.liveRingId != null) { this.liveRingId = null; this.scheduleHighlight(); } });
       hitEnter.merge(hits).select('title').text(title);
       this.positionLive();
       // Drawn at once, as the circles are placed: the canvas is never a frame behind them.
@@ -1403,7 +1412,7 @@
     // scene when any of that has changed since).
     paintedState(active) {
       const t = this.transform;
-      return { active, owner: this.linkOwnerId(), hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId, selectedLinkId: this.selectedLinkId,
+      return { active, owner: this.linkOwnerId(), liveRingId: this.liveRingId, hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId, selectedLinkId: this.selectedLinkId,
         scene: [this.universe, t.x, t.y, t.k, this.width, this.height, this.selectedId, this.showReferences, this.diskState, this.diskAnimating] };
     }
 
@@ -1418,7 +1427,8 @@
       if (!scene || scene.some((value, index) => value !== now[index])) { this.render(); return; }
       const active = this.activeId(), hovered = this.hoveredId, k = t.k, labels = this.labelsDue;
       const activeChanged = active !== was.active, hoverChanged = hovered !== was.hoveredId;
-      if (!activeChanged && !hoverChanged && !labels && this.hoveredLinkId === was.hoveredLinkId && this.selectedLinkId === was.selectedLinkId && this.linkOwnerId() === was.owner) return;
+      const ringChanged = this.liveRingId !== was.liveRingId;
+      if (!activeChanged && !hoverChanged && !labels && !ringChanged && this.hoveredLinkId === was.hoveredLinkId && this.selectedLinkId === was.selectedLinkId && this.linkOwnerId() === was.owner) return;
       this.labelsDue = false;
       const activeNode = this.universe.byId.get(active) || null;
       let diskDrawn = false;
@@ -1446,6 +1456,7 @@
         this.paintArtefactHighlight(artefacts, active);
         if (!diskDrawn && this.diskGroup) this.paintDiskItems(this.diskGroup.select('g.tau-disk-items').selectAll('g.tau-disk-item').filter(mine), k, active);
       }
+      if (ringChanged) this.paintConstellationHighlight(this.layers.constellation.selectAll('g.tau-constellation').filter(d => d.id === was.liveRingId || d.id === this.liveRingId), k, active, false);
       this.renderLinks(this.universe.byId.get(this.linkOwnerId()) || null, k);
       if (activeChanged) {
         const before = this.universe.byId.get(was.active) || null;
@@ -1459,7 +1470,7 @@
       }
       // What this drew is what render() would draw now, so the records of what was drawn (render) now describe this state.
       const drawn = this.drawn || {};
-      [drawn.roadmaps, drawn.stars].forEach(record => { if (record) { record.hoveredId = hovered; record.active = active; } });
+      [drawn.roadmaps, drawn.stars].forEach(record => { if (record) { record.hoveredId = hovered; record.active = active; record.liveRingId = this.liveRingId; } });
       if (drawn.disk) drawn.disk.active = active;
       if ('routes' in drawn) drawn.routes = activeNode;
       if ('galaxies' in drawn) drawn.galaxies = active;
@@ -1665,8 +1676,8 @@
       // highlight up to date): a mark already drawn is written again only for what changed since, and when the same
       // roadmaps are drawn for the same scale and highlight (a pan), nothing is written.
       const drawn = this.drawn || (this.drawn = {}), last = drawn.roadmaps;
-      const now = { items, k, coarse: this.isCoarse, selectedId: this.selectedId, hoveredId: this.hoveredId, active };
-      const scaled = !last || last.k !== k || last.coarse !== now.coarse, lit = !last || last.selectedId !== now.selectedId || last.hoveredId !== now.hoveredId || last.active !== active;
+      const now = { items, k, coarse: this.isCoarse, selectedId: this.selectedId, hoveredId: this.hoveredId, active, liveRingId: this.liveRingId };
+      const scaled = !last || last.k !== k || last.coarse !== now.coarse, lit = !last || last.selectedId !== now.selectedId || last.hoveredId !== now.hoveredId || last.active !== active || last.liveRingId !== now.liveRingId;
       drawn.roadmaps = now;
       if (!scaled && !lit && last.items.length === items.length && last.items.every((d, i) => d === items[i])) return;
       const join = this.layers.constellation.selectAll('g.tau-constellation').data(items, d => d.id);
@@ -1683,7 +1694,7 @@
       // marks only, or every mark when nothing was recorded), the scale (scaled), the highlight (lit), or both. The writes
       // keep render's order. A new mark gets every write; a mark already drawn is gone through once, child by child (hit,
       // disc, beacon, ring), and gets a write only where the value differs from what the element has (writeAttr).
-      const coarse = this.isCoarse, fresh = !last;
+      const coarse = this.isCoarse, fresh = !last, ringed = this.liveRingId;
       (lit ? enter.merge(join) : enter).classed('is-selected', d => d.id === this.selectedId).classed('is-hovered', d => d.id === this.hoveredId);
       enter.attr('data-progress', d => progressValue(d.progress)).attr('data-resolved', d => String(!!d.resolved));
       // A target never reaches past the midpoint to its nearest neighbour, so
@@ -1706,7 +1717,7 @@
         if (scaled) writeAttr(beacon, 'r', roadmapBeaconR(d, k));
         if (fresh) { writeAttr(beacon, 'fill', beaconFill(d)); writeAttr(beacon, 'stroke', beaconStroke(d)); }
         if (scaled) { writeAttr(beacon, 'stroke-width', beaconWidth(d)); writeAttr(beacon, 'stroke-dasharray', beaconDash(d)); writeAttr(beacon, 'opacity', beaconOpacity(d)); }
-        writeAttr(ring, 'r', roadmapRingR(d, k)); writeAttr(ring, 'opacity', roadmapRingOpacity(d, active));
+        writeAttr(ring, 'r', roadmapRingR(d, k)); writeAttr(ring, 'opacity', roadmapRingOpacity(d, active, ringed));
       });
       // A roadmap drawn as a point takes the pointer over the links: its hit circle, or its beacon where that reaches
       // farther, made for every roadmap drawn, in the same order as their marks, and on only while it is a point.
@@ -1735,7 +1746,7 @@
     // What of a roadmap's mark follows the highlight, in render's order: the disc's opacity (first), the ring (second).
     paintConstellationHighlight(selection, k, active, disc) {
       if (disc) selection.select('.tau-constellation-disc').attr('opacity', d => roadmapDiscOpacity(d, active));
-      else selection.select('.tau-select-ring').attr('r', d => roadmapRingR(d, k)).attr('opacity', d => roadmapRingOpacity(d, active));
+      else selection.select('.tau-select-ring').attr('r', d => roadmapRingR(d, k)).attr('opacity', d => roadmapRingOpacity(d, active, this.liveRingId));
     }
 
     renderStars(items, k, active) {
@@ -2224,8 +2235,9 @@
       const hits = this.layers.link.selectAll('path.tau-link-hit').data(links, d => d.id);
       hits.exit().remove();
       hits.enter().append('path').attr('class', 'tau-link-hit').attr('vector-effect', 'non-scaling-stroke').attr('stroke-width', 14).attr('tabindex', 0).attr('role', 'button')
-        .on('click', d => { d3.event.stopPropagation(); if (Date.now() < graph.suppressClicksUntil) return; graph.chooseLink(graph.selectedLinkId === d.id ? null : d.id); })
-        .on('keydown', d => { if (d3.event.key !== 'Enter' && d3.event.key !== ' ') return; d3.event.preventDefault(); graph.chooseLink(d.id); })
+        // A second click, or Enter, on the selected link rides it (rideLink).
+        .on('click', d => { d3.event.stopPropagation(); if (Date.now() < graph.suppressClicksUntil) return; if (graph.selectedLinkId === d.id && graph.rideLink(d.id)) return; graph.chooseLink(graph.selectedLinkId === d.id ? null : d.id); })
+        .on('keydown', d => { if (d3.event.key !== 'Enter' && d3.event.key !== ' ') return; d3.event.preventDefault(); if (graph.selectedLinkId === d.id && graph.rideLink(d.id)) return; graph.chooseLink(d.id); })
         // A link is picked out wherever the pointer is on it: the dots it passes take the pointer over it.
         .on('mousemove', d => {
           if (graph.isCoarse || graph.pointerResting(d3.event)) return;
@@ -2235,6 +2247,67 @@
         .merge(hits).attr('d', d => d.hit).attr('data-source', d => d.source).attr('data-target', d => d.target)
         .attr('aria-label', d => `${d.reference ? 'Related plans' : d.level === 'artefact' ? 'Needed by the paper' : 'Prerequisite'}: ${name(d.source)} to ${name(d.target)}`);
       this.renderLinkCard(links.find(link => link.id === chosen), name, k);
+      this.linkList = links;
+    }
+
+    // A ride along a link: the camera eases out a little, moves to the link's far end (rideEnd) and eases back in to the
+    // scale it had (ridePath, as d3-zoom's interpolator for this one travel), centred on it; there the far end is selected
+    // where the camera is (the page's onPick) and the link stays selected (it is in the far end's list too). A wheel, a
+    // press or a touch (the zoom gesture interrupts it) or any key stops it where it is, the selection unchanged; with
+    // reduced motion it is done at once. Returns false when there is no such link.
+    rideLink(id) {
+      const link = (this.linkList || []).find(l => l.id === id), u = this.universe, A = link && u.byId.get(link.source), B = link && u.byId.get(link.target);
+      if (!A || !B || !Number.isFinite(A.x) || !Number.isFinite(B.x)) return false;
+      const t = this.transform, k = t.k, w = this.width, h = this.height, centre = [(w / 2 - t.x) / k, (h / 2 - t.y) / k];
+      const view = { x0: -t.x / k, y0: -t.y / k, x1: (w - t.x) / k, y1: (h - t.y) / k };
+      const end = TauGraph.rideEnd([A, B], view, centre, this.linksFor);
+      const target = d3.zoomIdentity.translate(w / 2 - end.x * k, h / 2 - end.y * k).scale(k);
+      const arrive = () => {
+        if (this.options.onPick) this.options.onPick(end); else this.select(end.id);
+        this.selectedLinkId = id; this.linkPin = null; this.scheduleRender();
+      };
+      this.zoomHost.interrupt();
+      this.pointerAtTravel = this.pointer ? this.pointer.slice() : null;
+      if (!this.isCoarse) { this.hoveredId = null; this.focusHover = false; }
+      if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) { this.zoomHost.call(this.zoom.transform, target); arrive(); this.scheduleFocus(); return true; }
+      const path = TauGraph.ridePath(centre, [end.x, end.y], k, Math.min(w, h)), kept = this.zoom.interpolate();
+      const onKey = () => this.zoomHost.interrupt(), done = () => { document.removeEventListener('keydown', onKey, true); this.zoom.interpolate(kept); this.busy = false; this.riding = null; };
+      document.addEventListener('keydown', onKey, true);
+      this.busy = true; this.riding = { id, to: end.id, k, duration: path.duration, kMid: path.kMid };
+      // d3-zoom reads its interpolator when the transition starts (its tween's set-up); the next tween's set-up, right
+      // after, puts the usual one back.
+      this.zoom.interpolate(path.interpolate);
+      this.zoomHost.transition().duration(path.duration).ease(d3.easeLinear).call(this.zoom.transform, target)
+        .tween('ride', () => { this.zoom.interpolate(kept); return null; })
+        .on('end.travel', () => { done(); arrive(); this.scheduleFocus(); }).on('interrupt.travel', done);
+      return true;
+    }
+
+    // The end of a link to ride to: ends [{ id, x, y }] (map units), the view's rectangle in map units { x0, y0, x1, y1 },
+    // its centre [cx, cy], and the object whose links are shown (owner). Both ends in view: the one that is not the owner
+    // (the farther one when neither is); else the one farther from the view's centre.
+    static rideEnd(ends, view, centre, owner) {
+      const inView = e => e.x >= view.x0 && e.x <= view.x1 && e.y >= view.y0 && e.y <= view.y1;
+      const far = (a, b) => Math.hypot(a.x - centre[0], a.y - centre[1]) >= Math.hypot(b.x - centre[0], b.y - centre[1]) ? a : b;
+      const [a, b] = ends;
+      if (inView(a) && inView(b)) return a.id === owner ? b : b.id === owner ? a : far(a, b);
+      return far(a, b);
+    }
+    // The ride's camera, from the view (centre `from`, scale k) to the far end (`to`, the same k), on a chart whose smaller
+    // side is `side` px: the view's width dips mid-way, so that the scale falls to kMid, at most to a quarter of k and only
+    // as far as needed to show about 1.2 charts of the ride's length (a short ride hardly zooms out); the centre moves on
+    // a cubic ease. Its time: .6 s, and .4 s more for each doubling of the ride's length in charts, at most 1.8 s.
+    // interpolate is d3-zoom's (zoom.interpolate): ([cx, cy, w], [cx, cy, w]) -> t -> [cx, cy, w].
+    static ridePath(from, to, k, side) {
+      const px = Math.hypot(to[0] - from[0], to[1] - from[1]) * k, boxes = px / Math.max(1, side);
+      const kMid = k * Math.max(.25, Math.min(1, 1 / Math.max(1e-9, boxes / 1.2)));
+      const duration = Math.round(Math.max(600, Math.min(1800, 600 + 400 * Math.log2(1 + boxes))));
+      const ease = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      const interpolate = (a, b) => t => {
+        const s = ease(t), dip = Math.pow(k / kMid, Math.sin(Math.PI * t));
+        return [a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s, a[2] * Math.pow(b[2] / a[2], t) * dip];
+      };
+      return { kMid, duration, interpolate };
     }
 
     // A link selected (a click, Enter) or let go (null): its list is pinned to the object it was drawn for.
