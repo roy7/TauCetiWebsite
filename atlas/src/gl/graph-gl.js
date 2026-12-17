@@ -747,6 +747,7 @@
       // Blink adjusts every tap, but one that picks something stayed on it in all but 1 of 1370 measured taps; one on a
       // disk item is moved as often as not (pick.js, tap, adjust: G4).
       if ((hit && hit.tier !== 'disk') || !(caps && caps.firesTouchEvents) || !input || (this.testPick && this.testPick.noTouchAdjust)) return { at, hit };
+      // pick.js tap's rule (Node-tested), with this page's own pick (its cover test) at the place the tap lands.
       const rect = this.frameRect || this.container.getBoundingClientRect(), adj = TauGLPick.adjust(input, at[0] - rect.left, at[1] - rect.top);
       if (!adj) return { at, hit };
       return { at: [adj.x + rect.left, adj.y + rect.top], hit: this.pickAt(adj.x, adj.y) };
@@ -1212,7 +1213,7 @@
     namesFresh() {
       const t = this.transform, k = this.solveKey;
       return !!k && k[0] === this.scene && k[1] === t.x && k[2] === t.y && k[3] === t.k && k[4] === this.width && k[5] === this.height && k[6] === this.activeId() && k[7] === this.diskState && k[8] === this.diskAnimating
-        && k[9] === this.overlaysVersion && k[10] === this.fontsVersion && k[11] === !!this.holding && k[12] === this.nameMemory && k[20] === (this.diskState === 'open' ? this.selectedId : null);
+        && k[9] === this.overlaysVersion && k[10] === this.fontsVersion && k[11] === !!this.holding && k[12] === this.nameMemory && k[19] === this.diskVersion && k[20] === (this.diskState === 'open' ? this.selectedId : null);
     }
     // The names shown, their boxes as placed in the box's px (through boxFit), in the order collected (graph.js, debugState).
     labelBoxes() {
@@ -1468,7 +1469,7 @@
     diskPass(frame) {
       const disk = this.scene && this.scene.disk;
       frame.disk = null;
-      if (!disk) { this.diskCount = 0; return; }
+      if (!disk) { this.diskCount = 0; if (this.programs && this.programs.disk) this.programs.disk.layerRelease(); return; }
       const look = TauGLDisk.at(this.diskState || 'closed', this.diskTween, this.now(), this.diskLook || (this.diskLook = {}));
       if (look.done) { this.diskTween = null; if (this.diskAnimating) this.diskAnimating = false; }
       else if (this.testClock == null) this.loop.request();
@@ -1479,7 +1480,7 @@
       if (!this.diskKey || key.some((v, i) => v !== this.diskKey[i])) {
         this.diskKey = key;
         const items = this.diskItems && this.diskItems.length >= disk.n ? this.diskItems : (this.diskItems = new Int32Array(disk.n));
-        const before = this.diskCount || 0, kept = this.diskKept || (this.diskKept = new Int32Array(disk.n));
+        const before = this.diskCount || 0, kept = this.diskKept && this.diskKept.length >= disk.n ? this.diskKept : (this.diskKept = new Int32Array(disk.n));
         const result = TauGLDisk.list(disk, { state: this.diskState, k: t.k, rect: this.visibleRect(.15), width: this.width, height: this.height, active: ai }, items);
         let same = result.count === before;
         for (let i = 0; same && i < result.count; i++) same = items[i] === kept[i];
@@ -1501,7 +1502,7 @@
     // the group's (graph.js: the group's opacity).
     drawDisk(frame, table) {
       const d = frame.disk, p = this.programs;
-      if (!d || !(d.s > 0) || !(d.o > 0) || d.hidden) return 0;
+      if (!d || !(d.s > 0) || !(d.o > 0) || d.hidden) { p.disk.layerRelease(); return 0; }
       if (d.o >= 1) { p.disk.layerRelease(); return this.drawDiskGroup(frame, table); }
       const target = frame.target, buffer = frame.buffer;
       frame.target = p.disk.layerBegin(buffer); frame.disk = { ...d, o: 1 };
@@ -1520,6 +1521,7 @@
       for (const r of rings) {
         draws += p.disk.draw(frame, d, from, r.at + 1);
         const i = r.item, c = disk.width[i] * d.grow * (i === d.active ? 1.25 : 1) * d.core;
+        // (At the item's place as the data has it, as graph.js's ring's cx, cy; its dot is at toFixed(2): under .005 apart.)
         draws += p.rings.draw(frame, { x: disk.x[i] * d.s, y: disk.y[i] * d.s, radius: (c * 1.6 + 3) * d.s * fit, width: 1.5, rgba: ACCENT_RGBA, opacity: d.o });
         from = r.at + 1;
       }

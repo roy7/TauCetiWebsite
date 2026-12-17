@@ -124,6 +124,7 @@ void main() { vec4 c = texelFetch(u_layer, ivec2(gl_FragCoord.xy), 0) * u_opacit
       layerEnd(target, buffer, opacity) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, target || null);
         gl.viewport(0, 0, buffer[0], buffer[1]);
+        gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         gl.useProgram(layerProg.program);
         gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, layer.texture); gl.uniform1i(layerProg.uniforms.u_layer, 0); gl.uniform1f(layerProg.uniforms.u_opacity, opacity);
         gl.bindVertexArray(layerVao); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindVertexArray(null);

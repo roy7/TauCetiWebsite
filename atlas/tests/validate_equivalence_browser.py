@@ -2329,14 +2329,23 @@ def gl_picks_paper(paper):
 # Declared differences between the SVG and the GL page (svg,gl only), by (sequence, step name): (why, matcher). The
 # matcher (gl_picks_paper) takes the expected difference out of the head's record; the step passes as declared only if
 # the records are then equal, and every problem so excused is printed; any other difference still stops the sequence.
+FLAGS_BACK_MOST = 8
+
+
 def flags_back(*keys):
     """A matcher: the head's name flags (debugState()'s keys given) that differ from the base's put back; None if none differ."""
     def match(a, b):
         b2, put = json.loads(json.dumps(b)), []
         for k in keys:
-            if a['query'].get(k) != b['query'].get(k):
-                diff = [i for i, (x, y) in enumerate(zip(a['query'][k], b['query'][k])) if x != y]
-                b2['query'][k] = a['query'][k]; put.append(f'debugState().{k} at {diff[:6]}')
+            x, y = a['query'].get(k), b['query'].get(k)
+            if x == y:
+                continue
+            if not (isinstance(x, list) and isinstance(y, list) and len(x) == len(y)):
+                return None
+            diff = [i for i, (p, q) in enumerate(zip(x, y)) if p != q]
+            if len(diff) > FLAGS_BACK_MOST:  # a few objects at the cull's edge, never a wholesale difference
+                return None
+            b2['query'][k] = x; put.append(f'debugState().{k} at {diff}')
         return (b2, put) if put else None
     return match
 
@@ -2351,6 +2360,10 @@ KNOWN_PREFIXES = {
     # picked and named (labelBoxes) is compared as at every step.
     ('disk-active-items', 'pan by dragging until '): (
         'the released drag\'s wide scene (SVG overscan) writes the flags (headingVisible, resolved) of objects just beyond the GL page\'s cull: flags only (G2b, sliding pan)',
+        flags_back('headingVisible', 'labelVisible', 'resolved', 'nameVisible')),
+    # The flags so left stale stay so at the drag back (the next step), until either page's cull reaches them again.
+    ('disk-active-items', 'pan back: '): (
+        'the stale flags of the drag before (as at its release): flags only (G2b, sliding pan)',
         flags_back('headingVisible', 'labelVisible', 'resolved', 'nameVisible')),
 }
 
