@@ -83,12 +83,14 @@ PARTS = ['names-more', 'names-place', 'names-atlas', 'clouds', 'screenshots', 'n
          'highlight', 'fallback', 'session', 'shapes']
 # Step G3's parts (DESIGN-V2-G3.md 10.2): --parts g3.
 PARTS_G3 = ['links', 'live', 'card', 'picking-links', 'stops-links', 'fboidentity', 'picking-live', 'linkmeasure', 'liveclock']  # longest first (software, rh-b 2026-12-16)
+# Step G4's parts (DESIGN-V2-G4.md 7): --parts g4.
+PARTS_G4 = ['disk']
 # Other browser checks run as parts of their own: sticky (validate_gl_sticky_browser.py SITE [--chrome GL_CHROME with
 # --gpu]: GL's sticky focus option, on and off against SVG; passes when its exit status is 0). In the full run.
 OTHER_PARTS = ['sticky']
 # Timing checks: run alone, one at a time (--with-timing, --parts timing).
 TIMING_PARTS = ['hovercost', 'namestiming', 'livetiming']
-ALIASES = {'g3': PARTS_G3, 'timing': TIMING_PARTS}
+ALIASES = {'g3': PARTS_G3, 'g4': PARTS_G4, 'timing': TIMING_PARTS}
 PIECES = {'marks': ['marks-core', 'marks-deep', 'marks-variants'], 'names': ['names-place', 'names-more', 'names-atlas']}
 HERE = Path(__file__).resolve().parent
 TIMES = HERE / 'gl_part_times.json'
@@ -104,7 +106,7 @@ STAGGER = 2.5  # seconds between the first starts
 # one pick per tier (marks and names, links, live stars), the keyboard stops, one equivalence sequence. Each GL suite part
 # runs with --smoke (validate_gl_browser.py SMOKE_UNTIL: it ends after its first camera's checks).
 SMOKE_PARTS = ['screenshots', 'clouds', 'marks-core', 'highlight', 'namepix', 'names-place', 'picking', 'stops', 'links',
-               'picking-links', 'card', 'live', 'picking-live', 'equivalence-g3:overview']
+               'picking-links', 'card', 'live', 'picking-live', 'disk', 'equivalence-g3:overview']
 
 
 def expand(parts, pieces=True):
@@ -203,8 +205,8 @@ def changed_parts(base, jobs, with_timing):
     import select_gl_parts
     got, _ = select_gl_parts.select(base, all_seqs=list(EQUIVALENCE_G3), out=lambda t: print(t, flush=True))
     if got == select_gl_parts.EVERYTHING:
-        got = PARTS + PARTS_G3 + OTHER_PARTS + ['equivalence-g3']
-        print('selected: everything (G1-G2c, G3, sticky, equivalence-g3)', flush=True)
+        got = PARTS + PARTS_G3 + PARTS_G4 + OTHER_PARTS + ['equivalence-g3']
+        print('selected: everything (G1-G2c, G3, G4, sticky, equivalence-g3)', flush=True)
     timing = [p for p in got if p in TIMING_PARTS]
     if timing and not with_timing:
         print('timing parts selected but not run (add --with-timing on a quiet machine): ' + ', '.join(timing), flush=True)
@@ -278,7 +280,7 @@ def main():
         weight = lambda s: eq_times.get(s, EQUIVALENCE_G3.get(s, 10) * 3.)
         for group in (shard(seqs, weight, shards) if len(seqs) > 1 else [seqs]):
             jobs_list.append(('%s:%s' % (scope, ','.join(group)), sum(weight(s) for s in group)))
-    order = {p: i for i, p in enumerate(PARTS + PARTS_G3 + OTHER_PARTS)}
+    order = {p: i for i, p in enumerate(PARTS + PARTS_G3 + PARTS_G4 + OTHER_PARTS)}
     jobs_list += [(p, measured.get(p, math.inf)) for p in parts]
     # Longest first; unknown parts (inf) first, in the built-in order.
     jobs_list.sort(key=lambda j: (-j[1], order.get(j[0], -1)))

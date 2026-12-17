@@ -47,7 +47,7 @@ def change_map():
     for rel in sorted(listed):
         if not (HERE.parent / rel).exists():
             out.append('gl_parts_map.json: %s is listed but does not exist' % rel)
-    known = set(run_gl_parts.PARTS + run_gl_parts.PARTS_G3 + run_gl_parts.OTHER_PARTS + run_gl_parts.TIMING_PARTS) | set(run_gl_parts.PIECES) | {'equivalence-g3'} \
+    known = set(run_gl_parts.PARTS + run_gl_parts.PARTS_G3 + run_gl_parts.PARTS_G4 + run_gl_parts.OTHER_PARTS + run_gl_parts.TIMING_PARTS) | set(run_gl_parts.PIECES) | {'equivalence-g3'} \
         | {'equivalence-g3:' + q for q in run_gl_parts.EQUIVALENCE_G3} | set(the_map.get('groups', {}))
     for where, names in list(the_map.get('groups', {}).items()) + list(the_map['files'].items()):
         for n in ([] if names == 'by_function' else names):
