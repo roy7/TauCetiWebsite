@@ -5,7 +5,9 @@ pull requests' stars; the stars before the links; an opened roadmap's disc only 
 ends at it is picked inside it. A press on a point focuses its mark, and the shapes that take the pointer for the
 marks have no keyboard stop. While an object is selected, the mouse over other objects leaves its links drawn; a
 selected link stays, with its card, until a click elsewhere or Escape; a first click (tap, Enter) selects where the
-camera is and a second travels; a click on empty space, Escape and the panel's close button keep the camera.
+camera is and a second travels; a click on empty space, Escape and the panel's close button keep the camera. A second
+click (or Enter) on the selected link rides to its far end at the same scale, stopped by a key or the wheel, at once
+with reduced motion; the mouse on an open pull request's star rings its roadmap.
 Runs on the atlas (index.html) unless given another page. Prints each check, and exits 1 if any failed."""
 import json
 import sys
@@ -428,9 +430,115 @@ def check_selection(browser):
     context.close()
 
 
+# ----- a second click on a selected link rides it; an open pull request's star rings its roadmap -----
+RIDE = """() => { const g = TauExplorer.graph, t = g.transform, b = g.container.getBoundingClientRect(), at = id => { const n = g.universe.byId.get(id); return [n.x * t.k + t.x, n.y * t.k + t.y]; };
+  const link = (g.linkList || []).find(l => l.id === g.selectedLinkId);
+  return { sel: g.selectedId, selLink: g.selectedLinkId, busy: !!g.busy, riding: g.riding || null, k: t.k, cam: [t.x, t.y, t.k],
+           centre: [g.width / 2, g.height / 2], ends: link ? [[link.source, at(link.source)], [link.target, at(link.target)]] : [] }; }"""
+
+
+def check_ride(browser):
+    context, page = open_page(browser, reduced=False)
+    r = page.evaluate(ROADMAP)
+    search(page, r['label'])
+    page.mouse.move(2, 2)
+    settle(page)
+    lk = page.evaluate(LINK_HERE, None)
+    if not lk:
+        record("A point of the roadmap's links takes the pointer (the case is met)", False)
+        context.close()
+        return
+    click(page, lk[:2])
+    first = page.evaluate(RIDE)
+    record('A click on a link of the selected roadmap selects it', first['sel'] == r['id'] and first['selLink'] == lk[2], first)
+    # Again on the link, where its card (now shown) does not cover it.
+    p = page.evaluate(LINK_HERE, lk[2]) or lk
+    page.mouse.move(p[0], p[1], steps=2)
+    settle(page)
+    page.mouse.click(p[0], p[1])
+    page.wait_for_timeout(60)
+    started = page.evaluate(RIDE)
+    to = (started.get('riding') or {}).get('to')
+    record('A second click on the selected link starts a ride along it', started['busy'] and to is not None and to != r['id'], started)
+    page.wait_for_function('!TauExplorer.graph.busy', timeout=15000)
+    settle(page)
+    a = page.evaluate(RIDE)
+    place = next((p for i, p in a['ends'] if i == to), None)
+    record('The ride ends at the far end, selected, at the scale it began with, the link still selected',
+           a['sel'] == to and a['selLink'] == lk[2] and abs(a['k'] - first['k']) <= 1e-9 * first['k'] and place is not None
+           and abs(place[0] - a['centre'][0]) <= 1 and abs(place[1] - a['centre'][1]) <= 1, {'arrived': a, 'to': to})
+    record('The ride zooms out on the way, never in', bool(started.get('riding')) and started['riding']['kMid'] <= first['k'] + 1e-9, started)
+    # Back along the same link (in the far end's list too), stopped by a key, then by the wheel.
+    for how in ('key', 'wheel'):
+        p = page.evaluate(LINK_HERE, lk[2])
+        if not p:
+            record(f'The selected link takes the pointer at its far end (the case is met: {how})', False)
+            continue
+        page.mouse.move(p[0], p[1], steps=3)
+        settle(page)
+        before = page.evaluate(RIDE)
+        page.mouse.click(p[0], p[1])
+        page.wait_for_timeout(250)
+        mid = page.evaluate(RIDE)
+        if how == 'key':
+            page.keyboard.press('Shift')
+        else:
+            page.mouse.wheel(0, 40)
+        page.wait_for_timeout(100)
+        i = page.evaluate(RIDE)
+        settle(page)
+        brief = lambda s: {key: s[key] for key in ('sel', 'selLink', 'busy', 'riding', 'cam')}
+        record(f'A {"key" if how == "key" else "wheel"} stops the ride where it is, the selection unchanged', bool(mid['riding']) and not i['busy'] and i['sel'] == before['sel'] and i['cam'] != before['cam'],
+               {'before': brief(before), 'mid': brief(mid), 'after': brief(i)})
+    # Reduced motion: at once. Enter on the selected link rides it too.
+    page.emulate_media(reduced_motion='reduce')
+    page.keyboard.press('Escape')
+    search(page, r['label'])
+    page.mouse.move(2, 2)
+    lk = page.evaluate(LINK_HERE, None)
+    if lk:
+        click(page, lk[:2])
+        before = page.evaluate(RIDE)
+        click(page, (page.evaluate(LINK_HERE, lk[2]) or lk)[:2])
+        j = page.evaluate(RIDE)
+        record('With reduced motion the ride is done at once', not j['busy'] and j['sel'] != before['sel'] and j['selLink'] == lk[2] and abs(j['k'] - before['k']) <= 1e-9 * before['k'], {'before': before, 'after': j})
+        ok = page.evaluate("id => { const e = Array.from(TauExplorer.graph.layers.link.node().querySelectorAll('path.tau-link-hit')).find(h => h.__data__.id === id); if (!e) return false; e.focus(); return document.activeElement === e; }", lk[2])
+        before = page.evaluate(RIDE)
+        if ok:
+            page.keyboard.press('Enter')
+            settle(page)
+        k = page.evaluate(RIDE)
+        record('Enter on the selected link rides it', ok and k['sel'] != before['sel'] and k['selLink'] == lk[2], {'before': before, 'after': k})
+    context.close()
+
+
+def check_live_ring(browser):
+    context, page = open_page(browser)
+    busy = page.evaluate(BUSY)
+    x = busy[0]['id'] if busy else None
+    stars = page.evaluate(LIVE, [x, 6]) if x else []
+    star = next((s for s in stars if (page.evaluate(PICK, s['at']) or '').startswith('live:')), None)
+    if not star:
+        record('An open pull request\'s star takes the pointer (the case is met)', False)
+        context.close()
+        return
+    ring = "id => +document.querySelector('.tau-layer-constellation [data-node-id=\"' + CSS.escape(id) + '\"] .tau-select-ring').getAttribute('opacity')"
+    before = page.evaluate(ring, x)
+    page.mouse.move(star['at'][0], star['at'][1], steps=3)
+    settle(page)
+    on = page.evaluate(ring, x)
+    s = state(page)
+    e = page.evaluate(EMPTY)
+    page.mouse.move(e[0], e[1], steps=3)
+    settle(page)
+    off = page.evaluate(ring, x)
+    record("The mouse on an open pull request's star rings its roadmap, and only while it is there", before == 0 and on == .9 and off == 0 and s['hov'] is None, {'before': before, 'on': on, 'off': off, 'state': s})
+    context.close()
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch()
-    for check in (check_dots, check_selection,):
+    for check in (check_dots, check_selection, check_ride, check_live_ring,):
         try:
             check(browser)
         except Exception as error:
