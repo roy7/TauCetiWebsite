@@ -95,6 +95,10 @@
       // scheduleFocus), not 90 ms after it stops; the page holds the address back until the camera rests (onFocus's
       // moving). The panel is not touched (the catalogue follows clicks). Off: as graph.js.
       this.quickFocus = window.TauGLQuickFocus !== false; this.focusAt = 0; this.focusHeld = false;
+      // Speck spread (on unless window.TauGLSpeckSpread = false; the comparing checks switch it off): the dust's and the
+      // landed clouds' specks drawn at a width spread evenly in area about their class's (context.js, SPREAD_GLSL), hashed
+      // from each speck's place, the mean light unchanged; no draw and no CPU added. Off: the classes' widths, as graph.js.
+      this.speckSpread = window.TauGLSpeckSpread !== false;
       // focusHover: the hover was set by a keyboard stop's focus (stopFocus), not the mouse: the keyboard's path keeps
       // graph.js's rule (the focused object's links, so that Tab reaches them) with or without sticky focus.
       this.focusHover = false;
@@ -946,7 +950,7 @@
       const N = Math.hypot(ox, oy), split = v => [TauGL.high(v), TauGL.low(v)];
       const gl = this.gl, buffer = [gl.drawingBufferWidth, gl.drawingBufferHeight];
       return {
-        k: kk, scale: t.k, width, height, buffer, px: [buffer[0] / width, buffer[1] / height], strictPoints: !!this.testPointsOnly, looks: this.testLooks ? Float32Array.from(LOOKS, (one, i) => this.testLooks[i] === undefined ? one : this.testLooks[i]) : LOOKS,
+        k: kk, scale: t.k, width, height, buffer, px: [buffer[0] / width, buffer[1] / height], strictPoints: !!this.testPointsOnly, spread: !!this.speckSpread, looks: this.testLooks ? Float32Array.from(LOOKS, (one, i) => this.testLooks[i] === undefined ? one : this.testLooks[i]) : LOOKS,
         camHi: [TauGL.high(ox), TauGL.high(oy)], camLo: [TauGL.low(ox), TauGL.low(oy)],
         polar: { N: split(N), theta: split(Math.atan2(oy, ox)), er: N > 0 ? [ox / N, oy / N] : [1, 0], twoPi: split(Math.PI * 2), ruleInner: split(this.ruleInnerAt(now)) }
       };

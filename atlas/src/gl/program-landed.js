@@ -11,7 +11,7 @@
    earlier one's faint stars (and overlapping specks of one path add no light), a small difference where clouds meet. */
 (function () {
   'use strict';
-  const { CAMERA_GLSL, CAMERA_UNIFORMS, COVERAGE_GLSL } = window.TauGL;
+  const { CAMERA_GLSL, CAMERA_UNIFORMS, COVERAGE_GLSL, SPREAD_GLSL, SPREAD_MAX } = window.TauGL;
 
   // The scale's effects (graph.js, render): the specks grow up to four and a half times from scale .5 on, and the
   // layer is half as bright until a roadmap's size on screen (30 map units) is past 4 px, at full strength past 12.
@@ -27,6 +27,8 @@ float layerOpacity(float k) { return .5 + .5 * clamp((30. * k - 4.) / 8., 0., 1.
 precision highp float;
 ${CAMERA_GLSL}
 ${GLSL}
+${SPREAD_GLSL}
+uniform float u_spread;   // the specks' spread on (1) or off (frame.spread)
 uniform float u_scale;    // the camera's scale (the box's fit left out: frameCamera)
 uniform vec2 u_pad;       // the texture's margin round the chart, CSS px
 uniform float u_maxPoint; // the largest point size the context draws
@@ -37,7 +39,7 @@ flat out float v_size;
 flat out vec4 v_key;
 void main() {
   int c = int(a_class + .5);
-  float width = (c == 0 ? ${WIDTHS[0]} : c == 1 ? ${WIDTHS[1]} : c == 2 ? ${WIDTHS[2]} : ${WIDTHS[3]}) * growOf(u_scale);
+  float width = (c == 0 ? ${WIDTHS[0]} : c == 1 ? ${WIDTHS[1]} : c == 2 ? ${WIDTHS[2]} : ${WIDTHS[3]}) * growOf(u_scale) * speckWidth(a_pos.xy, u_spread);
   float s = devicePx(), r = width * .5 * s;
   v_radius = r; v_size = min(2. * (max(r, .75) + 1.5), u_maxPoint); gl_PointSize = v_size;
   v_key = vec4(c == 0 ? 1. : 0., c == 1 ? 1. : 0., c == 2 ? 1. : 0., c == 3 ? 1. : 0.);
@@ -86,7 +88,7 @@ void main() {
 }`;
 
   function create(gl, scratch) {
-    const specks = TauGL.program(gl, 'landed specks', SPECK_VERTEX, SPECK_FRAGMENT, ['a_pos', 'a_class'], [...CAMERA_UNIFORMS, 'u_scale', 'u_pad', 'u_maxPoint']);
+    const specks = TauGL.program(gl, 'landed specks', SPECK_VERTEX, SPECK_FRAGMENT, ['a_pos', 'a_class'], [...CAMERA_UNIFORMS, 'u_scale', 'u_pad', 'u_maxPoint', 'u_spread']);
     const compose = TauGL.program(gl, 'landed composition', COMPOSE_VERTEX, COMPOSE_FRAGMENT, ['a_corner'], ['u_specks', 'u_scale', 'u_margin']);
     const pointRange = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE), maxPoint = pointRange && pointRange[1] > 0 ? pointRange[1] : 1;
     const screen = gl.createVertexArray(), screenBuffers = [];
@@ -105,7 +107,7 @@ void main() {
       draw(frame) {
         if (!mesh || !count) return 0;
         // The margin: the glow's half width at its largest growth now, and a pixel to spare, within the largest texture.
-        const s = .5 * (frame.px[0] + frame.px[1]), wanted = g => Math.min(Math.ceil(maxPoint / 2), Math.ceil(WIDTHS[0] * g * .5 * s + 1.5)) + 1;
+        const s = .5 * (frame.px[0] + frame.px[1]), spread = frame.spread ? SPREAD_MAX : 1, wanted = g => Math.min(Math.ceil(maxPoint / 2), Math.ceil(WIDTHS[0] * g * spread * .5 * s + 1.5)) + 1;
         const margin = scratch.margin(frame.buffer, wanted(grow(frame.scale)));
         const into = scratch.get(frame.buffer, margin, wanted(4.5));
         gl.bindFramebuffer(gl.FRAMEBUFFER, into.fbo);
@@ -114,7 +116,7 @@ void main() {
         gl.blendEquation(gl.MAX); gl.blendFunc(gl.ONE, gl.ONE);
         const u = specks.uniforms;
         gl.useProgram(specks.program); TauGL.setCamera(gl, specks, frame); gl.uniform1f(u.u_scale, frame.scale);
-        gl.uniform2f(u.u_pad, margin / frame.px[0], margin / frame.px[1]); gl.uniform1f(u.u_maxPoint, maxPoint);
+        gl.uniform2f(u.u_pad, margin / frame.px[0], margin / frame.px[1]); gl.uniform1f(u.u_maxPoint, maxPoint); gl.uniform1f(u.u_spread, frame.spread ? 1 : 0);
         gl.bindVertexArray(mesh.vao); gl.drawArrays(gl.POINTS, 0, count);
         gl.bindFramebuffer(gl.FRAMEBUFFER, frame.target || null);  // the frame's target: the map texture (G3, 8.2), or the canvas
         gl.viewport(0, 0, frame.buffer[0], frame.buffer[1]);

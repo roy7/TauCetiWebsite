@@ -131,3 +131,23 @@ test('timed travel: the ease is graph.js\'s cubic ease-out for a short travel, m
   }
   for (let t = 0; t <= 1; t += .05) assert.ok(Math.abs(C.travelEase(1000)(t) - D3.easeCubicInOut(t)) < 1e-12);
 });
+
+// ----- 8. speck spread -----
+const G = load('atlas/src/gl/context.js').TauGL;
+
+test('speck spread: the hash is spread evenly, so the specks\' mean area (their light) is unchanged per class', () => {
+  // Places as the dust's are: float32 map units, clustered within areas; and a fine regular grid (no pattern may show).
+  const rnd = (s => () => (s = (s * 16807) % 2147483647) / 2147483647)(11), f = Math.fround;
+  const sets = {random: [], grid: []};
+  for (let i = 0; i < 60000; i++) { const a = rnd() * Math.PI * 2, r = 200 + rnd() * 1800; sets.random.push([f(Math.cos(a) * r), f(Math.sin(a) * r)]); }
+  for (let i = 0; i < 250; i++) for (let j = 0; j < 240; j++) sets.grid.push([f(-500 + i * .37), f(300 + j * .37)]);
+  for (const [name, pts] of Object.entries(sets)) {
+    const sums = [0, 0, 0], counts = [0, 0, 0], bins = new Array(10).fill(0);
+    pts.forEach(([x, y], i) => { const w = G.speckWidth(x, y), c = i % 3; sums[c] += w * w; counts[c]++; bins[Math.min(9, Math.floor(((w * w) - .35) / 1.3 * 10))]++; });
+    sums.forEach((s, c) => assert.ok(Math.abs(s / counts[c] - 1) < .01, `${name} class ${c}: mean area ${s / counts[c]}`));
+    bins.forEach(b => assert.ok(Math.abs(b / pts.length - .1) < .01, `${name}: bins ${bins}`));
+  }
+  // Deterministic, within .35..1.65 of the area, the same speck the same width every time.
+  assert.equal(G.speckWidth(f(12.5), f(-3.25)), G.speckWidth(f(12.5), f(-3.25)));
+  for (const [x, y] of sets.random.slice(0, 1000)) { const w = G.speckWidth(x, y); assert.ok(w * w >= .35 && w * w <= 1.65 && w <= G.SPREAD_MAX); }
+});

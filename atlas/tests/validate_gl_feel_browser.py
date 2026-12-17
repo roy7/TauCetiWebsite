@@ -19,6 +19,9 @@ focus (quickFocus): wheel notches 100 ms apart (one gesture) into an area from t
   on the breadcrumbs follow a change of place within about two checks (under 250 ms) while the gesture goes on, the
   address is written at most once a second while it moves and once it rests; with it off they follow 90 ms after the
   camera stops (between notches, or after the drag). Both end on the same address and breadcrumbs; no long task.
+specks (speckSpread): at the overview, an area, a roadmap's landed cloud and the open disk, the canvas read back after a
+  frame on both pages: the specks' light (the picture's mean, the same names and marks on both) within 3% of the option
+  off's, the pictures not the same (the spread is drawn), the same number of draws; the frame's time reported.
 Exit 0 when every check holds, 1 otherwise.
 """
 import functools, http.server, json, os, sys, threading
@@ -29,7 +32,7 @@ args = sys.argv[2:]
 CHROME = args[args.index('--chrome') + 1] if '--chrome' in args else os.environ.get('GL_CHROME')
 VP = tuple(map(int, (args[args.index('--vp') + 1] if '--vp' in args else '1280x800').split('x')))
 REPORT = args[args.index('--report') + 1] if '--report' in args else None
-ONLY = set((args[args.index('--only') + 1] if '--only' in args else 'wheel,travel,focus').split(','))
+ONLY = set((args[args.index('--only') + 1] if '--only' in args else 'wheel,travel,focus,specks').split(','))
 
 BASE = ['--hide-scrollbars', '--disable-dev-shm-usage', '--disable-background-timer-throttling', '--disable-renderer-backgrounding']
 GL_GPU = ['--use-gl=angle', '--use-angle=gl-egl', '--ignore-gpu-blocklist', '--enable-gpu']
@@ -61,7 +64,7 @@ SET = """([x, y, k]) => { const g = TauExplorer.graph; g.zoomHost.interrupt(); g
 BOX = """() => { const b = TauExplorer.graph.chartBox(); return [b.left, b.top, b.width, b.height]; }"""
 
 # The GL feel options off (graph-gl.js; validate_gl_browser.py, FEEL_OFF): the same switches.
-FEEL_OFF = 'window.TauGLEasedWheel = false; window.TauGLTimedTravel = false; window.TauGLQuickFocus = false;'
+FEEL_OFF = 'window.TauGLEasedWheel = false; window.TauGLTimedTravel = false; window.TauGLQuickFocus = false; window.TauGLSpeckSpread = false;'
 
 results, failures = {}, []
 
@@ -308,6 +311,45 @@ def check_focus(b, origin):
     record('focus: no page errors', not errs, errs)
 
 
+# The picture after one direct frame: mean of each channel over the canvas, a coarse 64 by 40 grid of means (to tell
+# the pictures apart), the frame's draws and time.
+READ = """() => { const g = TauExplorer.graph, gl = g.gl; const t0 = performance.now(); g.render(); const ms = performance.now() - t0;
+  const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, px = new Uint8Array(w * h * 4); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  const sum = [0, 0, 0], grid = new Float64Array(64 * 40);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 4, l = px[i] + px[i + 1] + px[i + 2]; sum[0] += px[i]; sum[1] += px[i + 1]; sum[2] += px[i + 2]; grid[Math.floor(y * 40 / h) * 64 + Math.floor(x * 64 / w)] += l; }
+  return { mean: sum.map(v => v / (w * h)), grid: Array.from(grid), draws: g.draws, ms }; }"""
+SPOTS = """(which) => { const g = TauExplorer.graph, o = g.overviewTransform(), cx = g.width / 2, cy = g.height / 2;
+  if (which === 'disk') { g.setDisk('open', false); g.zoomHost.call(g.zoom.transform, g.diskTransform()); return; }
+  if (g.diskState === 'open') g.setDisk('closed', false);
+  if (which === 'overview') { g.zoomHost.call(g.zoom.transform, o); return; }
+  const f = which === 'area' ? 3 : 40, roads = (g.universe.constellations || []).filter(c => (g.landedCounts.get(c.id) || 0) > 3);
+  const at = which === 'area' ? { x: (cx - o.x) / o.k, y: (cy - o.y) / o.k } : roads[0] || g.universe.constellations[0], k = o.k * f;
+  g.zoomHost.call(g.zoom.transform, d3.zoomIdentity.translate(cx - at.x * k, cy - at.y * k).scale(k)); }"""
+
+
+def check_specks(b, origin):
+    pages = {on: open_page(b, origin, on) for on in (True, False)}
+    record('specks: the option is on by default and off with the switch', pages[True][1].evaluate('TauExplorer.graph.speckSpread') is True and pages[False][1].evaluate('TauExplorer.graph.speckSpread') is False)
+    rows = []
+    for spot in ('overview', 'area', 'roadmap', 'disk'):
+        got = {}
+        for on, (ctx, page, errs) in pages.items():
+            page.evaluate(SPOTS, spot); page.evaluate(IDLE)
+            reads = [page.evaluate(READ) for _ in range(5)]
+            got[on] = dict(reads[-1], ms=sorted(r['ms'] for r in reads)[2])
+        a, z = got[True], got[False]
+        light = sum(a['mean']) / max(1e-9, sum(z['mean']))
+        diff = sum(abs(p - q) for p, q in zip(a['grid'], z['grid'])) / max(1e-9, sum(z['grid']))
+        rows.append({'spot': spot, 'light on/off': round(light, 4), 'grid difference': round(diff, 4), 'draws': [a['draws'], z['draws']], 'frame ms': [round(a['ms'], 2), round(z['ms'], 2)]})
+        record('specks %s: the light within 3%% of the option off\'s' % spot, abs(light - 1) <= .03, rows[-1])
+        record('specks %s: the spread is drawn (the pictures differ) with the same draws' % spot, diff > 0 and a['draws'] == z['draws'], rows[-1])
+    results['specks'] = rows
+    print(json.dumps(rows), flush=True)
+    errs = pages[True][2] + pages[False][2]
+    for ctx, page, e in pages.values(): ctx.close()
+    record('specks: no page errors', not errs, errs)
+
+
 def main():
     server, origin = serve(SITE)
     with sync_playwright() as p:
@@ -315,6 +357,7 @@ def main():
         if 'wheel' in ONLY: check_wheel(b, origin)
         if 'travel' in ONLY: check_travel(b, origin)
         if 'focus' in ONLY: check_focus(b, origin)
+        if 'specks' in ONLY: check_specks(b, origin)
         b.close()
     server.shutdown()
     if REPORT:

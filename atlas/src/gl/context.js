@@ -249,6 +249,27 @@ float discCover(float d, float r) { float e = max(r, .75); return clamp(sqrt(e *
   // missed. Returns the vertex's screen place; place: (along, across) the piece in CSS px from its start, for the
   // fragment's coverage; len: the piece's length in px. Shared by the routes' and figures' strokes (program-stroke.js)
   // and the links (program-link.js).
+  // The specks' spread (graph-gl.js, speckSpread; speed audit row 8): a speck of the dust or the landed clouds is drawn at
+  // its class's width times sqrt(.35 + 1.3 u), u in [0, 1) from a hash of its map place (the high floats of a_pos), so
+  // that its area, and so its light, is spread evenly over .35 to 1.65 of its class's, the mean unchanged; on 0 or 1.
+  // The same in JS (speckHash, speckWidth) for the Node tests. SPREAD_MAX: the widest, for the textures' margins.
+  const SPREAD_GLSL = `
+uint speckHash(vec2 p) {
+  uint h = floatBitsToUint(p.x) * 0x9E3779B1u ^ floatBitsToUint(p.y) * 0x85EBCA77u;
+  h ^= h >> 16u; h *= 0x7FEB352Du; h ^= h >> 15u; h *= 0x846CA68Bu; h ^= h >> 16u;
+  return h;
+}
+float speckWidth(vec2 p, float on) { return on > .5 ? sqrt(.35 + 1.3 * float(speckHash(p) >> 8u) / 16777216.) : 1.; }
+`;
+  const SPREAD_MAX = Math.sqrt(1.65), hashFloat = new Float32Array(2), hashBits = new Uint32Array(hashFloat.buffer);
+  const speckHash = (x, y) => {
+    hashFloat[0] = x; hashFloat[1] = y;
+    let h = (Math.imul(hashBits[0], 0x9E3779B1) ^ Math.imul(hashBits[1], 0x85EBCA77)) >>> 0;
+    h ^= h >>> 16; h = Math.imul(h, 0x7FEB352D) >>> 0; h ^= h >>> 15; h = Math.imul(h, 0x846CA68B) >>> 0; h ^= h >>> 16;
+    return h >>> 0;
+  };
+  const speckWidth = (x, y) => Math.sqrt(.35 + 1.3 * (speckHash(x, y) >>> 8) / 16777216);
+
   const STROKE_PIECE_GLSL = `
 vec2 strokePiece(vec2 corner, vec2 s0, vec2 s1, vec4 joins, float width, out vec2 place, out float len) {
   float s = devicePx(), halfW = width * .5 + 1. / s;
@@ -353,6 +374,6 @@ bool activeOf(uvec2 state) { return (state.g & 1u) != 0u; }
   // A clip-space position outside the view: a mark not shown has every corner there, so its triangles cover no pixel.
   const NOWHERE = 'vec4(2., 2., 2., 1.)';
 
-  window.TauGL = { createContext, program, vertexArray, addQuad, tableTexture, high, low, FrameLoop, mapTarget, mapCopy, CAMERA_GLSL, CAMERA_UNIFORMS, COVERAGE_GLSL, STROKE_PIECE_GLSL, setCamera, scratch,
+  window.TauGL = { SPREAD_GLSL, SPREAD_MAX, speckHash, speckWidth, createContext, program, vertexArray, addQuad, tableTexture, high, low, FrameLoop, mapTarget, mapCopy, CAMERA_GLSL, CAMERA_UNIFORMS, COVERAGE_GLSL, STROKE_PIECE_GLSL, setCamera, scratch,
     stateTexture, STATE_GLSL, setState, NOWHERE, drawRuns };
 })();

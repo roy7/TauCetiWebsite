@@ -14,7 +14,7 @@
    shows, would be lost at the edge of a texture of the chart's size. */
 (function () {
   'use strict';
-  const { CAMERA_GLSL, CAMERA_UNIFORMS, COVERAGE_GLSL } = window.TauGL;
+  const { CAMERA_GLSL, CAMERA_UNIFORMS, COVERAGE_GLSL, SPREAD_GLSL, SPREAD_MAX } = window.TauGL;
 
   // The scale's effects (graph.js, render and paintGalaxyDust), here so that the shaders and the decision to draw a pass
   // at all agree. radius: a typical roadmap's size on screen (30 map units).
@@ -35,6 +35,8 @@ const float NEAR_LIGHT = 1. / 3.;
 precision highp float;
 ${CAMERA_GLSL}
 ${GLSL}
+${SPREAD_GLSL}
+uniform float u_spread;   // the specks' spread on (1) or off (frame.spread)
 uniform int u_near;
 uniform float u_scale;  // the camera's scale (the box's fit left out: frameCamera)
 uniform vec2 u_pad;     // the texture's margin round the chart, CSS px
@@ -51,7 +53,7 @@ void main() {
   int c = int(a_class + .5);
   v_near = u_near;
   // A far speck is 1.2, 1.6 or 2 px wide by class, times the grain; a near one .9 px; the disk's 1, 1.4 or 1.9 px.
-  float width = u_near == 2 ? (c == 0 ? 1. : c == 1 ? 1.4 : 1.9) : u_near == 1 ? .9 : (c == 0 ? 1.2 : c == 1 ? 1.6 : 2.) * grainOf(u_scale);
+  float width = (u_near == 2 ? (c == 0 ? 1. : c == 1 ? 1.4 : 1.9) : u_near == 1 ? .9 : (c == 0 ? 1.2 : c == 1 ? 1.6 : 2.) * grainOf(u_scale)) * speckWidth(a_pos.xy, u_spread);
   // A point sprite, in device pixels: the speck and a pixel and a half of antialiasing round it.
   float s = devicePx(), r = width * .5 * s;
   // Past the context's largest point the sprite is cut to it: its antialiasing and, past that, the speck's edge.
@@ -126,7 +128,7 @@ void main() {
 
   // scratch: the renderer's speck texture (context.js), shared with the landed clouds' pass.
   function create(gl, scratch) {
-    const specks = TauGL.program(gl, 'dust specks', SPECK_VERTEX, SPECK_FRAGMENT, ['a_pos', 'a_class', 'a_galaxy'], [...CAMERA_UNIFORMS, 'u_near', 'u_scale', 'u_pad', 'u_maxPoint', 'u_diskScale']);
+    const specks = TauGL.program(gl, 'dust specks', SPECK_VERTEX, SPECK_FRAGMENT, ['a_pos', 'a_class', 'a_galaxy'], [...CAMERA_UNIFORMS, 'u_near', 'u_scale', 'u_pad', 'u_maxPoint', 'u_diskScale', 'u_spread']);
     const compose = TauGL.program(gl, 'dust composition', COMPOSE_VERTEX, COMPOSE_FRAGMENT, ['a_corner'], ['u_dust', 'u_galaxies', 'u_scale', 'u_near', 'u_margin', 'u_base', 'u_diskOpacity']);
     // The largest speck needs a point about 2 × (1.6 × device px + 1.5) wide (13 at a ratio of 3); WebGL promises 1.
     const pointRange = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE), maxPoint = pointRange && pointRange[1] > 0 ? pointRange[1] : 1;
@@ -152,7 +154,7 @@ void main() {
       drawDisk(frame) {
         const look = frame.disk;
         if (!disk || !diskCount || !look || !(look.s > 0) || !(look.o > 0) || look.dust === false) return 0;
-        const s = .5 * (frame.px[0] + frame.px[1]), margin = scratch.margin(frame.buffer, Math.min(Math.ceil(maxPoint / 2), Math.ceil(1.6 * s + 1.5)) + 1);
+        const s = .5 * (frame.px[0] + frame.px[1]), margin = scratch.margin(frame.buffer, Math.min(Math.ceil(maxPoint / 2), Math.ceil(1.6 * (frame.spread ? SPREAD_MAX : 1) * s + 1.5)) + 1);
         const into = scratch.get(frame.buffer, margin, margin);
         gl.bindFramebuffer(gl.FRAMEBUFFER, into.fbo);
         gl.viewport(0, 0, into.width, into.height);
@@ -160,7 +162,7 @@ void main() {
         gl.blendEquation(gl.MAX); gl.blendFunc(gl.ONE, gl.ONE);
         const u = specks.uniforms;
         gl.useProgram(specks.program); TauGL.setCamera(gl, specks, frame); gl.uniform1i(u.u_near, 2); gl.uniform1f(u.u_scale, frame.scale);
-        gl.uniform2f(u.u_pad, margin / frame.px[0], margin / frame.px[1]); gl.uniform1f(u.u_maxPoint, maxPoint); gl.uniform1f(u.u_diskScale, look.s);
+        gl.uniform2f(u.u_pad, margin / frame.px[0], margin / frame.px[1]); gl.uniform1f(u.u_maxPoint, maxPoint); gl.uniform1f(u.u_spread, frame.spread ? 1 : 0); gl.uniform1f(u.u_diskScale, look.s);
         gl.bindVertexArray(disk.vao); gl.drawArrays(gl.POINTS, 0, diskCount);
         gl.bindFramebuffer(gl.FRAMEBUFFER, frame.target || null);
         gl.viewport(0, 0, frame.buffer[0], frame.buffer[1]);
@@ -179,7 +181,7 @@ void main() {
         if (!mesh || !(fades(frame.scale)[which] > 0)) return 0;
         // The margin: the largest speck's half width (the far class 2, at the grain's most) and a pixel to spare, within
         // the largest texture (scratch.margin).
-        const s = .5 * (frame.px[0] + frame.px[1]), margin = scratch.margin(frame.buffer, Math.min(Math.ceil(maxPoint / 2), Math.ceil(1.6 * s + 1.5)) + 1);
+        const s = .5 * (frame.px[0] + frame.px[1]), margin = scratch.margin(frame.buffer, Math.min(Math.ceil(maxPoint / 2), Math.ceil(1.6 * (frame.spread ? SPREAD_MAX : 1) * s + 1.5)) + 1);
         const into = scratch.get(frame.buffer, margin, margin), nearFlag = which === 'near' ? 1 : 0;
         let draws = 0;
         groups.forEach(group => {
@@ -191,7 +193,7 @@ void main() {
           gl.blendEquation(gl.MAX); gl.blendFunc(gl.ONE, gl.ONE);
           const u = specks.uniforms;
           gl.useProgram(specks.program); TauGL.setCamera(gl, specks, frame); gl.uniform1i(u.u_near, nearFlag); gl.uniform1f(u.u_scale, frame.scale);
-          gl.uniform2f(u.u_pad, margin / frame.px[0], margin / frame.px[1]); gl.uniform1f(u.u_maxPoint, maxPoint);
+          gl.uniform2f(u.u_pad, margin / frame.px[0], margin / frame.px[1]); gl.uniform1f(u.u_maxPoint, maxPoint); gl.uniform1f(u.u_spread, frame.spread ? 1 : 0);
           gl.bindVertexArray(mesh.vao); gl.drawArrays(gl.POINTS, first, count);
           gl.bindFramebuffer(gl.FRAMEBUFFER, frame.target || null);  // the frame's target: the map texture (G3, 8.2), or the canvas
           gl.viewport(0, 0, frame.buffer[0], frame.buffer[1]);
