@@ -243,3 +243,18 @@ test('stops: the disk\'s items first, in its list\'s order, then the sun and the
   const PK2 = load(['atlas/src/gl/pass.js', 'atlas/src/gl/pick.js', 'atlas/src/gl/name-styles.js']);
   assert.equal(PK2.TauGLPick.diskLabel({ title: 'primeFactors_prod', theorem: true }, PK2.TauGLNameStyles.normalizeText), 'prime Factors prod. Mathlib theorem');
 });
+
+test('sticky: an item\'s click selects it where the camera is (onPick), a second only selects again; the sun\'s click toggles the disk', () => {
+  const H = load(['atlas/src/gl/hover.js']).TauGLHover, item = { id: 'mathlib:X', kind: 'mathlib', tier: 'disk', index: 3 }, sun = { id: 'core', kind: 'core', tier: 'core', index: -1 };
+  assert.deepEqual(plain(H.clickAction(item, item, false)), { select: 'mathlib:X' });
+  assert.equal(H.chooseAction(true, 'mathlib:X', null, true), 'pick');
+  assert.equal(H.chooseAction(true, 'mathlib:X', 'mathlib:X', true), 'select', 'the selected item: onSelect (app.js: a Mathlib item only selects again)');
+  assert.deepEqual(plain(H.clickAction(sun, sun, false)), { toggleDisk: true });
+  // The background (inside the disk or out): the selection cleared, nothing else (the camera and the disk stay).
+  assert.deepEqual(plain(H.clickAction(null, null, false)), { clear: true });
+  // An item hovered, then left for nothing: unhovered; the peek's sun left: the disk closes.
+  const m = H.create(), g = { hoveredId: null, diskState: 'peek', isCoarse: false };
+  let w = H.move(m, g, item, 10, 10, () => true); assert.equal(w.hoveredId, 'mathlib:X');
+  w = H.move(m, { ...g, hoveredId: 'mathlib:X' }, null, 40, 10, () => true); assert.equal(w.hoveredId, null);
+  H.move(m, g, sun, 5, 5, () => true); w = H.move(m, g, null, 90, 90, () => true); assert.equal(w.disk, 'closed');
+});

@@ -1460,7 +1460,8 @@
     // or the next frame asked for while it runs), and the items drawn, for the state it goes to (disk.js, list), made
     // again when the camera, the view, the state or the item highlighted changed; diskVersion counts changes of the
     // list's content (the index buffer, the names, the stops). frame.disk: { s, o, grow, active, selected (item
-    // indices or -1), and the checks' looks (graph.testDisk: base, rules, dust, core, ring) }, or null without a disk.
+    // indices or -1), and the checks' looks (graph.testDisk: base, rules, dust, core, ring; hidden: none of it drawn) }, or
+    // null without a disk.
     diskPass(frame) {
       const disk = this.scene && this.scene.disk;
       frame.disk = null;
@@ -1489,7 +1490,7 @@
         this.diskCount = result.count; this.diskFine = result.fine;
       }
       const test = this.testDisk || {};
-      frame.disk = { s: look.s, o: look.o, grow: TauGLDisk.grow(t.k, this.diskScale()), active: ai, selected: si, base: test.base === false ? 0 : 1, rules: test.rules || 1, dust: test.dust !== false, core: test.core || 1, ring: test.ring !== false };
+      frame.disk = { s: look.s, o: look.o, grow: TauGLDisk.grow(t.k, this.diskScale()), active: ai, selected: si, base: test.base === false ? 0 : 1, rules: test.rules || 1, dust: test.dust !== false, core: test.core || 1, ring: test.ring !== false, hidden: !!test.hidden };
     }
     // The disk drawn (DESIGN-V2-G4.md rows 2-6): base and rules (polar), dust, then the items in the list's order with the
     // ring of the active and the selected item each right after its own item.
@@ -1497,7 +1498,7 @@
     // the group's (graph.js: the group's opacity).
     drawDisk(frame, table) {
       const d = frame.disk, p = this.programs;
-      if (!d || !(d.s > 0) || !(d.o > 0)) return 0;
+      if (!d || !(d.s > 0) || !(d.o > 0) || d.hidden) return 0;
       if (d.o >= 1) { p.disk.layerRelease(); return this.drawDiskGroup(frame, table); }
       const target = frame.target, buffer = frame.buffer;
       frame.target = p.disk.layerBegin(buffer); frame.disk = { ...d, o: 1 };
@@ -2016,7 +2017,7 @@
         if (this.mapCopy) wrap(this.mapCopy, 'copy', 'copy', true);
         if (this.textAtlas) wrap(this.textAtlas, 'frame', 'atlas.frame', false);
       };
-      ['frameCamera', 'galaxyTable', 'markColours', 'markPass', 'linkPass', 'cardPass', 'markHighlight', 'namesPass', 'solveNames', 'pickFrame', 'topPass', 'livePass', 'hoverFrame', 'stopsFrame', 'refreshStops', 'sliceStops', 'scheduleFocus']
+      ['frameCamera', 'galaxyTable', 'markColours', 'markPass', 'linkPass', 'cardPass', 'markHighlight', 'diskPass', 'drawDisk', 'namesPass', 'solveNames', 'pickFrame', 'topPass', 'livePass', 'hoverFrame', 'stopsFrame', 'refreshStops', 'sliceStops', 'scheduleFocus']
         .forEach(name => wrap(this, name, name, false));
       const render = this.render;
       this.render = function (part) {

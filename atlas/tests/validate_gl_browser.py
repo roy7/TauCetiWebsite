@@ -579,7 +579,9 @@ def screenshots(browser):
     control('Field star, the SVG field stars hidden', cams['field'], None, '.tau-field')
     control('Inside an area, the SVG tints hidden', cams['tint'], None, '.tau-galaxy-disc')
     # The disk open: the sector rules start at its rim (setDisk), seen close up where a major rule meets it (the disk's
-    # own drawing, step G4, hidden on the SVG side).
+    # own drawing hidden on both pages: the disk part compares it).
+    disk_hidden = svg.add_style_tag(content='.tau-layer-disk { display: none !important; }')
+    gl.evaluate(DISK_TEST, {'hidden': True})
     for page in (svg, gl):
         page.evaluate("() => { TauExplorer.graph.setDisk('open', false); }")
     rim = svg.evaluate("""() => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), W = g.width, H = g.height, R = Math.max(u.guides.inner, u.disk.outer);
@@ -592,6 +594,8 @@ def screenshots(browser):
     control('Disk open, the rules at its rim, the SVG rules hidden', rim, None, '.tau-sector-rule')
     for page in (svg, gl):
         page.evaluate("() => { TauExplorer.graph.setDisk('closed', false); }")
+    disk_hidden.evaluate("e => e.remove()")
+    gl.evaluate(DISK_TEST, None)
     # The near dust alone is a few faint specks among the rules: its light is compared. Each chart is taken with and
     # without its near dust (the GL one by skipping its near pass), and each's light is summed over the whole chart
     # against its own base. (A shared base, the SVG's, counted the two bases' differences along the rules as light, and
