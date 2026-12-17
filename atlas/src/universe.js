@@ -7,58 +7,6 @@
   const GOLDEN = Math.PI * (3 - Math.sqrt(5));
   const hash = text => Array.from(String(text)).reduce((seed, character) => ((seed * 31 + character.charCodeAt(0)) >>> 0), 7);
 
-  function placeGalaxies(galaxies, links, aspect) {
-    if (!galaxies.length) return;
-    const chartW = 5200 * Math.max(.42, Math.min(1, aspect / 1.5)), chartH = Math.max(2200, Math.min(7000, chartW / Math.max(.42, Math.min(2.6, aspect))));
-    const gap = aspect < 1 ? 110 : 150;
-    const meanCount = galaxies.reduce((sum, galaxy) => sum + galaxy.count, 0) / galaxies.length;
-    galaxies.forEach(galaxy => { galaxy.areaWeight = .42 + .58 * Math.sqrt(galaxy.count / Math.max(1, meanCount)); });
-    const totalWeight = galaxies.reduce((sum, galaxy) => sum + galaxy.areaWeight, 0);
-    // Each area starts in its own direction, the same one it has in the radial layout.
-    const seeds = galaxies.map((galaxy, index) => {
-      const angle = (Number.isFinite(galaxy.direction) ? galaxy.direction : index * 360 / galaxies.length) * Math.PI / 180;
-      return [Math.cos(angle) * 900, Math.sin(angle) * 650];
-    });
-    const minX = Math.min(...seeds.map(p => p[0])), maxX = Math.max(...seeds.map(p => p[0]));
-    const minY = Math.min(...seeds.map(p => p[1])), maxY = Math.max(...seeds.map(p => p[1]));
-    galaxies.forEach((galaxy, index) => {
-      const seed = seeds[index], variation = .9 + (hash(galaxy.label) % 101) / 500;
-      const area = chartW * chartH * .46 * galaxy.areaWeight / totalWeight;
-      const shape = (aspect > 1.4 ? 1.32 : .96) * variation;
-      galaxy.w = galaxies.length === 1 ? chartW : Math.max(420, Math.sqrt(area * shape));
-      galaxy.h = galaxies.length === 1 ? chartH : Math.max(260, area / galaxy.w);
-      galaxy.seedX = ((seed[0] - minX) / Math.max(1, maxX - minX) - .5) * chartW * .78 + ((hash(galaxy.label + '|x') % 1000) / 1000 - .5) * galaxy.w * .2;
-      galaxy.seedY = ((seed[1] - minY) / Math.max(1, maxY - minY) - .5) * chartH * .78 + ((hash(galaxy.label + '|y') % 1000) / 1000 - .5) * galaxy.h * .2;
-      galaxy.x = galaxy.seedX; galaxy.y = galaxy.seedY;
-    });
-    const byId = new Map(galaxies.map(galaxy => [galaxy.id, galaxy]));
-    const degree = new Map(galaxies.map(galaxy => [galaxy.id, 0]));
-    links.forEach(link => { const weight = Math.log1p(link.weight); degree.set(link.source, degree.get(link.source) + weight); degree.set(link.target, degree.get(link.target) + weight); });
-    for (let pass = 0; pass < 240; pass++) {
-      if (pass < 170) {
-        galaxies.forEach(galaxy => { galaxy.x += (galaxy.seedX - galaxy.x) * .025; galaxy.y += (galaxy.seedY - galaxy.y) * .025; });
-        links.forEach(link => {
-          const a = byId.get(link.source), b = byId.get(link.target), weight = Math.log1p(link.weight);
-          if (!a || !b) return;
-          const dx = b.x - a.x, dy = b.y - a.y, strength = .016 * weight / Math.max(1, degree.get(a.id), degree.get(b.id));
-          a.x += dx * strength; a.y += dy * strength; b.x -= dx * strength; b.y -= dy * strength;
-        });
-      }
-      let moved = false;
-      galaxies.forEach((a, index) => galaxies.slice(index + 1).forEach(b => {
-        let dx = b.x - a.x, dy = b.y - a.y;
-        const width = (a.w + b.w) / 2 + gap, height = (a.h + b.h) / 2 + gap;
-        if (Math.abs(dx) >= width || Math.abs(dy) >= height) return;
-        if (Math.hypot(dx, dy) < .001) { const angle = (hash(a.label + b.label) % 360) * Math.PI / 180; dx = Math.cos(angle); dy = Math.sin(angle); }
-        const separation = Math.max(Math.abs(dx) / width, Math.abs(dy) / height);
-        const distance = (1 / Math.max(.001, separation) - 1) * .505;
-        a.x -= dx * distance; a.y -= dy * distance; b.x += dx * distance; b.y += dy * distance; moved = true;
-      }));
-      if (pass >= 170 && !moved) break;
-    }
-    galaxies.forEach(galaxy => { galaxy.rx = galaxy.w / 2; galaxy.ry = galaxy.h / 2; });
-  }
-
   // The radial layout: Mathlib is a small sun at the centre. A galaxy
   // lies farther out the more theory its roadmaps must build before their
   // targets can be stated and proved (their mean distance from Mathlib, on a
@@ -323,26 +271,6 @@
     });
   }
 
-  function placeConstellations(galaxy, constellations) {
-    const seed = hash(galaxy.label), rotation = (seed % 360) * Math.PI / 180;
-    const rx = Math.max(40, galaxy.rx * .84), ry = Math.max(30, galaxy.ry * .72);
-    constellations.forEach((constellation, index) => {
-      const angle = index * GOLDEN + rotation;
-      const distance = constellations.length === 1 ? 0 : Math.sqrt((index + .45) / constellations.length) * .94;
-      constellation.x = galaxy.x + Math.cos(angle) * rx * distance;
-      constellation.y = galaxy.y + Math.sin(angle) * ry * distance;
-    });
-    constellations.forEach(constellation => {
-      let nearest = Infinity;
-      constellations.forEach(other => { if (other !== constellation) nearest = Math.min(nearest, Math.hypot(other.x - constellation.x, other.y - constellation.y)); });
-      constellation.spacing = Number.isFinite(nearest) ? nearest : Math.min(rx, ry);
-      // Large roadmaps get proportionally more room, so their layers keep the
-      // same spacing as a small roadmap's instead of being squeezed together.
-      const wanted = constellationSize(constellation, constellation.starIds.length);
-      constellation.r = Math.max(8, Math.min(64, wanted, constellation.spacing * .45));
-    });
-  }
-
   // Layers form a small constellation: prerequisites pull neighbours together,
   // repulsion keeps room for names, and the whole figure fits its radius.
   function placeStars(constellation, stars, edges) {
@@ -551,28 +479,15 @@
       if (constellation.unmapped) galaxy.unmappedCount++; else galaxy.count++;
     });
     const populated = galaxies.filter(galaxy => galaxy.constellationIds.length);
-    const galaxyLinks = new Map();
-    // The first roadmap of each id, as constellations.find gave it.
-    const firstById = new Map();
-    constellations.forEach(item => { if (item.id === item.id && !firstById.has(item.id)) firstById.set(item.id, item); });  // find never matched NaN
-    input.constellationEdges.forEach(edge => {
-      const a = firstById.get(edge.source), b = firstById.get(edge.target);
-      if (!a || !b || a.galaxyId === b.galaxyId) return;
-      const key = [a.galaxyId, b.galaxyId].sort().join('\n');
-      if (!galaxyLinks.has(key)) galaxyLinks.set(key, { source: [a.galaxyId, b.galaxyId].sort()[0], target: [a.galaxyId, b.galaxyId].sort()[1], weight: 0 });
-      galaxyLinks.get(key).weight += Math.sqrt(Math.max(1, edge.count || 1));
-    });
     const constellationById = new Map(constellations.map(item => [item.id, item]));
-    const radial = input.layout !== 'areas';
     const membersOf = galaxy => galaxy.constellationIds.map(id => constellationById.get(id)).sort((a, b) => a.id.localeCompare(b.id));
     // The Mathlib-centred map is the same on every screen: it is laid out for
     // a desktop chart, and a smaller screen shows part of it at the same scale.
-    const sectored = radial && populated.length > 0 && populated.every(galaxy => galaxy.sector);
+    const sectored = populated.length > 0 && populated.every(galaxy => galaxy.sector);
     if (sectored) placeSectors(populated, membersOf, spans(galaxies.filter(galaxy => Array.isArray(galaxy.sector))
       .map(galaxy => ({ id: galaxy.id, a0: galaxy.sector[0] * Math.PI / 180, a1: galaxy.sector[1] * Math.PI / 180 }))), input.disk ? input.disk.outer : null);
-    else if (radial) placeGalaxiesRadial(populated, membersOf, REFERENCE_ASPECT);
-    else placeGalaxies(populated, Array.from(galaxyLinks.values()), aspect);
-    if (!sectored) populated.forEach(galaxy => (radial ? placeConstellationsRadial : placeConstellations)(galaxy, membersOf(galaxy)));
+    else placeGalaxiesRadial(populated, membersOf, REFERENCE_ASPECT);
+    if (!sectored) populated.forEach(galaxy => placeConstellationsRadial(galaxy, membersOf(galaxy)));
     const stars = [];
     // Each roadmap's layer links, in input order: one pass over the links, through the roadmaps that hold each layer.
     const holders = new Map(), linksOf = constellations.map(() => []);
@@ -659,17 +574,17 @@
     }
     const byId = new Map();
     [...fields, ...populated, ...constellations, ...stars, ...artefacts].forEach(node => byId.set(node.id, node));
-    const core = radial ? { id: 'core:mathlib', level: 'core', x: 0, y: 0, r: CORE_RADIUS, label: 'Mathlib' } : null;
-    const disk = sectored && core && input.disk ? buildDisk(input.disk) : null;
+    const core = { id: 'core:mathlib', level: 'core', x: 0, y: 0, r: CORE_RADIUS, label: 'Mathlib' };
+    const disk = sectored && input.disk ? buildDisk(input.disk) : null;
     if (disk) disk.items.forEach(item => byId.set(item.id, item));
     const extents = populated.map(galaxy => ({ x0: galaxy.x - galaxy.rx, y0: galaxy.y - galaxy.ry, x1: galaxy.x + galaxy.rx, y1: galaxy.y + galaxy.ry }));
-    if (core) extents.push({ x0: -core.r * 3.4, y0: -core.r * 1.7, x1: core.r * 3.4, y1: core.r * 1.7 });
+    extents.push({ x0: -core.r * 3.4, y0: -core.r * 1.7, x1: core.r * 3.4, y1: core.r * 1.7 });
     const left = Math.min(...extents.map(e => e.x0)), top = Math.min(...extents.map(e => e.y0));
     const right = Math.max(...extents.map(e => e.x1)), bottom = Math.max(...extents.map(e => e.y1));
     const bounds = populated.length ? { x: left, y: top, w: right - left, h: bottom - top } : { x: -100, y: -100, w: 200, h: 200 };
     const starIds = new Set(stars.map(star => star.id));
     return {
-      fields, galaxies: populated, constellations, stars, artefacts, byId, bounds, aspect, core, disk, layout: sectored ? 'sectors' : radial ? 'radial' : 'areas',
+      fields, galaxies: populated, constellations, stars, artefacts, byId, bounds, aspect, core, disk, layout: sectored ? 'sectors' : 'radial',
       // The sector map opens on Mathlib with the roadmaps up to this distance from it in view.
       overviewRadius: sectored ? sectorRadius(4.6) : null, guides,
       // The sectors no roadmap is in yet (those of the Mathlib disk's areas): named faintly along their middle.

@@ -2260,7 +2260,6 @@
       const b = this.universe.bounds, rect = { x: b.x - 40, y: b.y, w: b.w + 80, h: b.h };
       const fit = this.transformWithHeadroom(rect, 48, 12);
       const core = this.universe.core;
-      if (!core) return fit;
       const reference = (width, height) => {
         const first = Math.min((width - 36) / rect.w, (height - 36) / rect.h);
         return Math.min((width - 36) / rect.w, (height - 36) / (rect.h + 60 / first));
