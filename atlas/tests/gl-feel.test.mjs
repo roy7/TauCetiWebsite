@@ -89,3 +89,45 @@ test('eased wheel: notches (Chrome 100/120 px, Firefox lines) eased; trackpad st
   assert.ok(C.isNotch({deltaMode: 1, deltaY: 3})); assert.ok(C.isNotch({deltaMode: 2, deltaY: 1}));
   assert.ok(!C.isNotch({deltaMode: 0, deltaY: 4.000244140625})); assert.ok(!C.isNotch({deltaMode: 0, deltaY: -1.5})); assert.ok(!C.isNotch({deltaMode: 0, deltaY: 12, ctrlKey: true}));
 });
+
+// ----- 2. travel timed by distance -----
+const D3 = (() => { const c = vm.createContext({}); c.self = c; c.window = c; vm.runInContext(readFileSync(join(ROOT, 'atlas/vendor/d3.v5.15.0.min.js'), 'utf8'), c); return c.d3; })();
+const cam = (cx, cy, k, w = 1204, h = 782) => ({x: w / 2 - cx * k, y: h / 2 - cy * k, k});
+
+test('timed travel: the path length is d3.interpolateZoom\'s, on d3-zoom\'s view (the box\'s centre, its larger side)', () => {
+  const w = 1204, h = 782, rnd = (s => () => (s = (s * 16807) % 2147483647) / 2147483647)(7);
+  for (let i = 0; i < 200; i++) {
+    const a = cam((rnd() - .5) * 8000, (rnd() - .5) * 8000, Math.exp((rnd() - .5) * 12)), b = i % 7 ? cam((rnd() - .5) * 8000, (rnd() - .5) * 8000, Math.exp((rnd() - .5) * 12)) : {...a, k: a.k * 3};
+    const p = [w / 2, h / 2], side = Math.max(w, h), A = [(p[0] - a.x) / a.k, (p[1] - a.y) / a.k, side / a.k], B = [(p[0] - b.x) / b.k, (p[1] - b.y) / b.k, side / b.k];
+    const want = D3.interpolateZoom(A, B).duration / 1000, got = C.zoomPathLength(a, b, w, h);
+    assert.ok(Math.abs(got - want) < 1e-6 * Math.max(1, want), `${got} vs ${want}`);
+  }
+});
+
+test('timed travel: short hops keep 240 ms, the time grows with the distance and the zoom, at most 1 s', () => {
+  const w = 1204, h = 782, k = 2;
+  assert.equal(C.travelTime(cam(0, 0, k), cam(0, 0, k), w, h), 240);
+  assert.equal(C.travelTime(cam(0, 0, k), cam(100, 50, k), w, h), 240);           // a fifth of the view
+  assert.equal(C.travelTime(cam(0, 0, k), cam(0, 0, k * 2), w, h), 240);          // zoom by 2
+  let last = 0;
+  for (const views of [.5, 1, 2, 4, 8, 16, 64]) {
+    const t = C.travelTime(cam(0, 0, k), cam(views * w / k, 0, k), w, h);
+    assert.ok(t >= last, `${views} views: ${t} < ${last}`); last = t;
+  }
+  assert.ok(C.travelTime(cam(0, 0, k), cam(w / k, 0, k), w, h) < 500, 'one view across: under half a second');
+  assert.equal(C.travelTime(cam(0, 0, .1), cam(3000, 2000, 20), w, h), 1000);    // the overview to a roadmap
+  let lastZ = 0;
+  for (const f of [1.5, 3, 10, 30, 100]) { const t = C.travelTime(cam(0, 0, 1), cam(0, 0, f), w, h); assert.ok(t >= lastZ); lastZ = t; }
+  assert.equal(C.travelTime(cam(0, 0, 1), cam(0, 0, 1e6), w, h), 1000);
+});
+
+test('timed travel: the ease is graph.js\'s cubic ease-out for a short travel, monotone from 0 to 1 for every time', () => {
+  const short = C.travelEase(240);
+  for (let t = 0; t <= 1; t += .05) assert.ok(Math.abs(short(t) - D3.easeCubicOut(t)) < 1e-12);
+  for (const d of [240, 400, 700, 1000]) {
+    const e = C.travelEase(d); let last = -1;
+    assert.equal(e(0), 0); assert.ok(Math.abs(e(1) - 1) < 1e-12);
+    for (let t = 0; t <= 1.0001; t += .01) { const v = e(Math.min(1, t)); assert.ok(v >= last - 1e-12); last = v; }
+  }
+  for (let t = 0; t <= 1; t += .05) assert.ok(Math.abs(C.travelEase(1000)(t) - D3.easeCubicInOut(t)) < 1e-12);
+});

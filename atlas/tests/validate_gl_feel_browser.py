@@ -10,6 +10,10 @@ wheel (easedWheel): real wheel notches (Playwright's mouse.wheel: deltaY 100, Ch
   rhythms; every frame's camera sampled. The camera at rest equals the page with the option off after the same notches
   (exactly); the map point under the still pointer stays within 1 px of it on every frame; the frames show scales
   between the notches' (it eased); no long task. A trackpad's stream (deltaY 4 every 16 ms) and reduced motion: no ease.
+travel (timedTravel): travels from the overview of growing length (a quarter view's pan to a roadmap's close-up) take
+  longer as the path grows (240 ms for the shortest, at most about 1 s) and end on the camera asked for; with the
+  option off every one takes 240 ms. A wheel notch, a key and a press during a long travel each stop it at once where
+  it is (the wheel's zoom then applies); with the option off the wheel is held off as before.
 Exit 0 when every check holds, 1 otherwise.
 """
 import functools, http.server, json, os, sys, threading
@@ -20,7 +24,7 @@ args = sys.argv[2:]
 CHROME = args[args.index('--chrome') + 1] if '--chrome' in args else os.environ.get('GL_CHROME')
 VP = tuple(map(int, (args[args.index('--vp') + 1] if '--vp' in args else '1280x800').split('x')))
 REPORT = args[args.index('--report') + 1] if '--report' in args else None
-ONLY = set((args[args.index('--only') + 1] if '--only' in args else 'wheel').split(','))
+ONLY = set((args[args.index('--only') + 1] if '--only' in args else 'wheel,travel').split(','))
 
 BASE = ['--hide-scrollbars', '--disable-dev-shm-usage', '--disable-background-timer-throttling', '--disable-renderer-backgrounding']
 GL_GPU = ['--use-gl=angle', '--use-angle=gl-egl', '--ignore-gpu-blocklist', '--enable-gpu']
@@ -50,7 +54,7 @@ SET = """([x, y, k]) => { const g = TauExplorer.graph; g.zoomHost.interrupt(); g
 BOX = """() => { const b = TauExplorer.graph.chartBox(); return [b.left, b.top, b.width, b.height]; }"""
 
 # The GL feel options off (graph-gl.js; validate_gl_browser.py, FEEL_OFF): the same switches.
-FEEL_OFF = 'window.TauGLEasedWheel = false;'
+FEEL_OFF = 'window.TauGLEasedWheel = false; window.TauGLTimedTravel = false;'
 
 results, failures = {}, []
 
@@ -154,11 +158,68 @@ def check_wheel(b, origin):
     record('wheel: no page errors', not (onerr or offerr or rmerr), onerr + offerr + rmerr)
 
 
+# A travel from the camera `start` to a camera `views` view widths to the right and `zoom` times the scale; the time from
+# the call to the end of busy (frames), the travel's own time, and the camera at the end against the target.
+TRAVEL = """async ([start, views, zoom]) => { const g = TauExplorer.graph, frame = () => new Promise(r => requestAnimationFrame(r));
+  g.zoomHost.interrupt(); g.zoomHost.call(g.zoom.transform, d3.zoomIdentity.translate(start[0], start[1]).scale(start[2])); await frame(); await frame();
+  const k = start[2] * zoom, cx = (g.width / 2 - start[0]) / start[2] + views * g.width / start[2], cy = (g.height / 2 - start[1]) / start[2];
+  const target = d3.zoomIdentity.translate(g.width / 2 - cx * k, g.height / 2 - cy * k).scale(k);
+  const t0 = performance.now(); g.travel(target, true); const planned = g.travelMs;
+  while (g.busy && performance.now() - t0 < 5000) await frame();
+  const t = g.transform; return { ms: Math.round(performance.now() - t0), planned, end: Math.abs(t.x - target.x) < 1e-6 && Math.abs(t.y - target.y) < 1e-6 && Math.abs(t.k / target.k - 1) < 1e-9 }; }"""
+START = """([start, views, zoom]) => { const g = TauExplorer.graph;
+  g.zoomHost.interrupt(); g.zoomHost.call(g.zoom.transform, d3.zoomIdentity.translate(start[0], start[1]).scale(start[2]));
+  const k = start[2] * zoom, cx = (g.width / 2 - start[0]) / start[2] + views * g.width / start[2], cy = (g.height / 2 - start[1]) / start[2];
+  window.__target = [g.width / 2 - cx * k, g.height / 2 - cy * k, k];
+  g.travel(d3.zoomIdentity.translate(window.__target[0], window.__target[1]).scale(k), true); window.__t0 = performance.now(); return g.travelMs; }"""
+AFTER = """async () => { const g = TauExplorer.graph, frame = () => new Promise(r => requestAnimationFrame(r)); await frame(); await frame();
+  const t = g.transform; return { busy: g.busy, travelling: !!g.travelling, at: Math.round(performance.now() - window.__t0), t: [t.x, t.y, t.k], target: window.__target }; }"""
+
+
+def check_travel(b, origin):
+    on, onp, onerr = open_page(b, origin, True)
+    off, offp, offerr = open_page(b, origin, False)
+    record('travel: the option is on by default and off with the switch', onp.evaluate('TauExplorer.graph.timedTravel') is True and offp.evaluate('TauExplorer.graph.timedTravel') is False)
+    home = onp.evaluate("() => { const t = TauExplorer.graph.transform; return [t.x, t.y, t.k]; }")
+    rows, last = [], 0
+    for name, views, zoom in [('a quarter view', .25, 1), ('one view', 1, 1), ('three views', 3, 1), ('zoom by 5', 0, 5), ('a roadmap close-up (zoom by 200, a view off)', 1, 200)]:
+        a = onp.evaluate(TRAVEL, [home, views, zoom]); z = offp.evaluate(TRAVEL, [home, views, zoom])
+        rows.append({'travel': name, 'on ms': a['ms'], 'planned': a['planned'], 'off ms': z['ms']})
+        record('travel %s: ends on the camera asked for (option on and off)' % name, a['end'] and z['end'], [a, z])
+        record('travel %s: takes its planned time (within a frame or two) and no less than the last, shorter one' % name, a['planned'] >= last and a['planned'] - 20 <= a['ms'] <= a['planned'] + 80, a)
+        record('travel %s: 240 ms with the option off' % name, z['planned'] == 240 and z['ms'] <= 240 + 80, z)
+        last = a['planned']
+    results['travel times'] = rows
+    print(json.dumps(rows), flush=True)
+    record('travel: the shortest stays at 240 ms, the longest at most 1 s', rows[0]['planned'] == 240 and rows[-1]['planned'] <= 1000 and rows[-1]['planned'] >= 800, rows)
+    left, top, w, h = onp.evaluate(BOX)
+    for how in ('wheel', 'key', 'press'):
+        for page, opt in ((onp, True), (offp, False)):
+            if how != 'wheel' and not opt: continue
+            page.mouse.move(left + w * .4, top + h * .55)
+            planned = page.evaluate(START, [home, 1, 200])
+            page.wait_for_timeout(250)
+            if how == 'wheel': page.mouse.wheel(0, -100)
+            elif how == 'key': page.keyboard.press('Shift')
+            else: page.mouse.down()
+            got = page.evaluate(AFTER)
+            if how == 'press': page.mouse.up()
+            page.evaluate(IDLE)
+            end = page.evaluate(CAM)['t']
+            if opt:
+                record('travel: a %s during a long travel (%d ms) stops it at once, short of its target' % (how, planned), not got['busy'] and not got['travelling'] and got['at'] < planned and abs(end[2] / got['target'][2] - 1) > .01, {'after': got, 'end': end})
+            else:
+                record('travel (option off): a wheel during the travel is held off; it ends on its target', abs(end[2] / got['target'][2] - 1) < 1e-9, {'after': got, 'end': end})
+    on.close(); off.close()
+    record('travel: no page errors', not (onerr or offerr), onerr + offerr)
+
+
 def main():
     server, origin = serve(SITE)
     with sync_playwright() as p:
         b = p.chromium.launch(args=BASE + (GL_GPU if CHROME else GL_SW), **({'executable_path': CHROME} if CHROME else {}))
         if 'wheel' in ONLY: check_wheel(b, origin)
+        if 'travel' in ONLY: check_travel(b, origin)
         b.close()
     server.shutdown()
     if REPORT:

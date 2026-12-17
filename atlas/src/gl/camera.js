@@ -13,7 +13,7 @@
     // pinch keeps a gentler gain.
     graph.zoom = d3.zoom().scaleExtent([.015, 900]).clickDistance(6)
       .wheelDelta(() => -d3.event.deltaY * (d3.event.deltaMode === 1 ? .05 : d3.event.deltaMode ? 1 : .002) * (d3.event.ctrlKey ? 1.6 : 3.2))
-      .filter(() => !graph.busy && !d3.event.button && (!d3.event.ctrlKey || d3.event.type === 'wheel'))
+      .filter(() => !d3.event.button && (!d3.event.ctrlKey || d3.event.type === 'wheel') && (!graph.busy || (graph.interruptTravel() && !graph.busy)))
       .on('zoom', () => {
         if (graph.destroyed) return;
         const source = d3.event.sourceEvent;
@@ -114,6 +114,29 @@
     return { k, x: pivot.p[0] - pivot.m[0] * k + offset[0] * left, y: pivot.p[1] - pivot.m[1] * k + offset[1] * left };
   }
 
+  // ----- travel timed by distance (graph-gl.js, timedTravel; speed audit row 2) -----
+  // The length of d3-zoom's own path between two cameras (d3.interpolateZoom, rho = sqrt 2, its S: in units of the view's
+  // size; zooming by 2 is .49, a pan by one view 1.25, the overview to a roadmap about 3.7), from cameras {x, y, k} on a
+  // box width by height (the path's view: its centre, w = the larger side, as d3-zoom takes them).
+  function zoomPathLength(a, b, width, height) {
+    const rho = Math.SQRT2, rho2 = 2, rho4 = 4, w = Math.max(width, height), cx = width / 2, cy = height / 2;
+    const ux0 = (cx - a.x) / a.k, uy0 = (cy - a.y) / a.k, w0 = w / a.k, ux1 = (cx - b.x) / b.k, uy1 = (cy - b.y) / b.k, w1 = w / b.k;
+    const dx = ux1 - ux0, dy = uy1 - uy0, d2 = dx * dx + dy * dy;
+    if (d2 < 1e-12) return Math.abs(Math.log(w1 / w0)) / rho;
+    const d1 = Math.sqrt(d2), b0 = (w1 * w1 - w0 * w0 + rho4 * d2) / (2 * w0 * rho2 * d1), b1 = (w1 * w1 - w0 * w0 - rho4 * d2) / (2 * w1 * rho2 * d1);
+    const r0 = Math.log(Math.sqrt(b0 * b0 + 1) - b0), r1 = Math.log(Math.sqrt(b1 * b1 + 1) - b1);
+    return Math.abs(r1 - r0) / rho;
+  }
+  // A travel's time: TRAVEL_MS (graph.js's) up to a path of TRAVEL_NEAR (half a view's pan, a zoom by 2.3), then 250 ms
+  // more per unit of path, at most TRAVEL_MAX_MS (the overview to a roadmap). Its ease: graph.js's cubic ease-out for the
+  // short ones, blended toward the cubic ease-in-out as the time grows, so a long travel does not rush off and crawl in.
+  const TRAVEL_MS = 240, TRAVEL_MAX_MS = 1000, TRAVEL_NEAR = .6, TRAVEL_PER_UNIT = 250;
+  const travelTime = (a, b, width, height) => Math.round(Math.min(TRAVEL_MAX_MS, TRAVEL_MS + TRAVEL_PER_UNIT * Math.max(0, zoomPathLength(a, b, width, height) - TRAVEL_NEAR)));
+  const travelEase = duration => {
+    const w = Math.max(0, Math.min(1, (duration - TRAVEL_MS) / (TRAVEL_MAX_MS - TRAVEL_MS)));
+    return t => (1 - w) * (1 - Math.pow(1 - t, 3)) + w * (t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+  };
+
   // The camera's methods, installed on TauGraphGL.prototype (graph-gl.js). Each is graph.js's, line for line.
   const methods = {
     footprint(id) {
@@ -146,10 +169,16 @@
       this.zoomHost.interrupt();
       this.pointerAtTravel = this.pointer ? this.pointer.slice() : null;
       if (!this.isCoarse) this.hoveredId = null;
-      if (!animate || (matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) { this.zoomHost.call(this.zoom.transform, transform); return this; }
+      if (!animate || (matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) { this.travelMs = 0; this.zoomHost.call(this.zoom.transform, transform); return this; }
       this.busy = true;
-      this.zoomHost.transition().duration(240).ease(d3.easeCubicOut).call(this.zoom.transform, transform)
-        .on('end.travel', () => { this.busy = false; this.scheduleFocus(); }).on('interrupt.travel', () => { this.busy = false; });
+      // Timed travel: its time from the path's length (travelTime); any wheel, press, touch or key stops it where it is
+      // (interruptTravel). Off: 240 ms, as graph.js, input held off meanwhile (busy).
+      const timed = !!this.timedTravel, duration = timed ? travelTime(this.transform, transform, this.width, this.height) : TRAVEL_MS;
+      this.travelMs = duration; this.travelling = timed; this.travelStopped = false;
+      const done = () => { this.busy = false; this.travelling = false; document.removeEventListener('keydown', this.onTravelKey, true); };
+      if (timed) document.addEventListener('keydown', this.onTravelKey || (this.onTravelKey = () => this.interruptTravel()), true);
+      this.zoomHost.transition().duration(duration).ease(timed ? travelEase(duration) : d3.easeCubicOut).call(this.zoom.transform, transform)
+        .on('end.travel', () => { done(); this.scheduleFocus(); }).on(timed ? 'interrupt.travel cancel.travel' : 'interrupt.travel', done);
       return this;
     },
     // Eased wheel: a notch's camera (d3-zoom's, target) and the pointer's place p (box px): the ease aims there from the
@@ -178,6 +207,13 @@
     settleWheel() {
       if (!this.wheelEase) return;
       this.wheelEase = null; this.mirrorZoom();
+    },
+    // Input during a timed travel or a link's ride (timedTravel): the camera stays where it is and the input goes on
+    // (d3-zoom's filter lets it through once the travel is no more). Returns whether there was one to stop.
+    interruptTravel() {
+      if (!(this.timedTravel && (this.travelling || this.riding))) return false;
+      this.zoomHost.interrupt(); this.travelStopped = true;
+      return true;
     },
     // Headings live in screen pixels: the room kept for them is converted at the scale the frame will get.
     transformWithHeadroom(rect, topPx, bottomPx) {
@@ -282,5 +318,6 @@
     }
   };
 
-  window.TauGLCamera = { bindZoom, unbindZoom, methods, DISK_PEEK, DISK_TIMES, isNotch, ease, easeAt, easeTime, wheelCamera, NOTCH_PX, WHEEL_EASE_MS, WHEEL_FAST_MS };
+  window.TauGLCamera = { bindZoom, unbindZoom, methods, DISK_PEEK, DISK_TIMES, isNotch, ease, easeAt, easeTime, wheelCamera, NOTCH_PX, WHEEL_EASE_MS, WHEEL_FAST_MS,
+    zoomPathLength, travelTime, travelEase, TRAVEL_MS, TRAVEL_MAX_MS };
 })();

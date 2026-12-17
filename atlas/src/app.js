@@ -303,9 +303,12 @@ function viewTarget(){
  if(state.view==='collection'&&state.id)return {ids:childRoadmaps.get(state.id)||[]};
  return {};
 }
+// The camera's own moves for a view are not the reader's: the focus is not followed until the travel is over (its time:
+// GL's timed travel says it, graph-gl.js travelMs; else 240 ms) and the view's place is taken as the last focus, unless
+// the reader stopped the travel (GL, travelStopped): then the camera's place is followed.
 function syncGraph(animate){
  const rebuilt=buildUniverse(false),target=viewTarget(),key=JSON.stringify(target);
- if(rebuilt||key!==lastCameraTarget){lastCameraTarget=key;suppressFocus=true;keepCameraUntil=0;graph.zoomToView(target,animate&&!rebuilt);clearTimeout(syncGraph.timer);syncGraph.timer=setTimeout(()=>{suppressFocus=false;graph.lastFocus=graph.focus();},animate&&!rebuilt?340:80);}
+ if(rebuilt||key!==lastCameraTarget){lastCameraTarget=key;suppressFocus=true;keepCameraUntil=0;graph.zoomToView(target,animate&&!rebuilt);clearTimeout(syncGraph.timer);syncGraph.timer=setTimeout(()=>{suppressFocus=false;graph.lastFocus=graph.travelStopped?null:graph.focus();if(graph.travelStopped){graph.travelStopped=false;graph.scheduleFocus();}},animate&&!rebuilt?(graph.travelMs||240)+100:80);}
  graph.select(state.selected);graph.setReferences(state.references);
  renderContext();
 }

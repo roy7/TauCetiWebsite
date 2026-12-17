@@ -85,6 +85,11 @@
       // about 140 ms (camera.js, easeWheel), notches in a row chasing one target; trackpads, pinches and reduced motion
       // follow the wheel directly. Off: each notch in one step, as graph.js.
       this.easedWheel = window.TauGLEasedWheel !== false; this.wheelEase = null; this.wheelEasing = false;
+      // Timed travel (on unless window.TauGLTimedTravel = false; the comparing checks switch it off): a travel (a click
+      // on an object, the panel, a link's end, the search) takes from 240 ms for a short hop to 1 s across the map, by the
+      // length of its path (camera.js, travelTime), and any wheel, press, touch or key stops it (and a link's ride) where
+      // it is. Off: 240 ms, input held off meanwhile, as graph.js.
+      this.timedTravel = window.TauGLTimedTravel !== false; this.travelling = false; this.travelMs = 0;
       // focusHover: the hover was set by a keyboard stop's focus (stopFocus), not the mouse: the keyboard's path keeps
       // graph.js's rule (the focused object's links, so that Tab reaches them) with or without sticky focus.
       this.focusHover = false;
@@ -736,7 +741,7 @@
       // after, puts the usual one back.
       this.zoomHost.transition().duration(path.duration).ease(d3.easeLinear).call(this.zoom.transform, target)
         .tween('ride', () => { this.zoom.interpolate(kept); return null; })
-        .on('end.travel', () => { done(); arrive(); this.scheduleFocus(); }).on('interrupt.travel', done);
+        .on('end.travel', () => { done(); arrive(); this.scheduleFocus(); }).on(this.timedTravel ? 'interrupt.travel cancel.travel' : 'interrupt.travel', done);
       return true;
     }
     // A click's action (hover.js, clickAction), as graph.js's handlers act.
