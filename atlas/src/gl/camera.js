@@ -45,10 +45,12 @@
     // of small steps, and every gesture with reduced motion, follows the wheel directly, as before.
     graph.zoom.on('start.ease', () => {
       const source = d3.event.sourceEvent;
-      graph.wheelEasing = !!(graph.easedWheel && source && source.type === 'wheel' && isNotch(source) && !(graph.reducedMotion && graph.reducedMotion.matches));
+      // Not under a test clock (review N5): the ease runs on performance.now(), the frames a check draws do not.
+      graph.wheelEasing = !!(graph.easedWheel && graph.testClock == null && source && source.type === 'wheel' && isNotch(source) && !(graph.reducedMotion && graph.reducedMotion.matches));
     });
     // A press or a touch during an ease starts its gesture from the camera drawn, not the target (settleWheel).
-    graph.onEasePress = () => graph.settleWheel();
+    // Only a press d3-zoom's filter would take (review S6): the main button, no ctrl; a right click leaves the ease be.
+    graph.onEasePress = event => { if (graph.wheelEase && !event.button && !event.ctrlKey) graph.settleWheel(); };
     container.addEventListener('mousedown', graph.onEasePress, true); container.addEventListener('touchstart', graph.onEasePress, { capture: true, passive: true });
     // A mouse's or a finger's gesture under way (DESIGN-V2-G2C.md 3.3): element mousemove rules (a link's, G3) do not run
     // during it, as d3-zoom stops the events then (1.4.3).
@@ -330,7 +332,7 @@
     // at rest then tells the page once more, changed or not, so that it writes the address.
     followFocus(quick) {
       if (this.destroyed || this.busy) return;
-      const focus = this.focus(), moving = quick && this.gesturing(), was = this.lastFocus;
+      const focus = this.focus(), moving = quick && this.moving(), was = this.lastFocus;
       if (was && was.level === focus.level && was.id === focus.id) {
         if (!moving && this.focusHeld) { this.focusHeld = false; if (this.options.onFocus) this.options.onFocus(focus); }
         return;

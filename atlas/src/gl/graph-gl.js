@@ -476,6 +476,8 @@
         if (this.destroyed) return;
         event.preventDefault();  // asks the browser to give the context back when it can
         this.lost = true; this.loop.stop();
+        // An eased wheel stops where it is drawn (review N2): d3-zoom's camera is put back to it.
+        if (this.wheelEase) this.settleWheel();
         clearTimeout(this.lostTimer);
         this.lostTimer = setTimeout(() => { if (this.lost && !this.destroyed) this.fail('context lost'); }, LOSS_GRACE_MS);
       };
@@ -832,7 +834,11 @@
     }
 
     // A camera gesture under way (d3-zoom keeps it on the box until its end event): a drag, a wheel's run, a pinch, a travel.
-    gesturing() { return !!this.container.__zooming || !!this.wheelEase; }
+    gesturing() { return !!this.container.__zooming; }
+    // The camera moving by the reader's hand: a gesture, or an eased wheel still easing after d3-zoom's gesture ended
+    // (camera.js, stepWheel). The page's swap to SVG (app.js, fallBack) waits on gesturing() alone, as it waits for
+    // d3-zoom's end event (review N4).
+    moving() { return !!this.container.__zooming || !!this.wheelEase; }
 
     // ----- size ------------------------------------------------------------------
     // The chart's size, as the SVG renderer takes it (graph.js, resize): at least 160 by 160 (a smaller box shows the map
@@ -975,11 +981,11 @@
       // The map part runs for a direct call, a map request, an M not yet drawn (made again, or after a direct draw).
       const mapPart = part !== 'top' || this.loop.map || !this.mapValid || direct;
       this.loop.drawn(mapPart);
-      // An eased wheel's camera for this frame (camera.js, stepWheel).
-      if (mapPart && this.wheelEase) this.stepWheel();
       // A frame that returns before drawing the map leaves M as it was: the next frame draws it (mapValid false), as a
       // map request it used up would have.
       if (this.destroyed || this.lost) { this.mapValid = false; return; }
+      // An eased wheel's camera for this frame (camera.js, stepWheel), once the frame will be drawn (review N2).
+      if (mapPart && this.wheelEase) this.stepWheel();
       // A top-only frame of a renderer that failed (it waits for the page to swap) draws nothing more.
       if (!mapPart && this.failed) return;
       // A buffer with no pixels (a box with no size) draws nothing; before a universe comes the map is the page's
@@ -1680,7 +1686,7 @@
       this.idleNamesJob = null;
       const disk = this.scene && this.scene.disk;
       if (this.destroyed || !disk || this.diskState !== 'open' || !this.idleNames || this.idleNamesFor === disk) return;
-      if (this.gesturing() || this.busy || this.renderScheduled || this.diskAnimating) { this.scheduleIdleNames(); return; }
+      if (this.moving() || this.busy || this.renderScheduled || this.diskAnimating) { this.scheduleIdleNames(); return; }
       let job = this.idleNamesQueue;
       if (!job || job.disk !== disk) {
         const S = TauGLNameStyles, order = Array.from({ length: disk.n }, (_, i) => i), T1 = disk.tier, I = disk.importance;
@@ -1941,7 +1947,7 @@
       this.stopsIdle = null;
       this.stopsTimer = setTimeout(() => {
         if (this.destroyed) return;
-        const run = () => { this.stopsIdle = null; if (this.destroyed || !this.stopsPending) return; if (this.gesturing() || this.busy || this.renderScheduled || this.diskAnimating) { this.scheduleStops(); return; } this.sliceStops(); };
+        const run = () => { this.stopsIdle = null; if (this.destroyed || !this.stopsPending) return; if (this.moving() || this.busy || this.renderScheduled || this.diskAnimating) { this.scheduleStops(); return; } this.sliceStops(); };
         if (window.requestIdleCallback) this.stopsIdle = window.requestIdleCallback(run, { timeout: 200 }); else run();
       }, 90);
     }
@@ -1971,7 +1977,7 @@
         if (this.destroyed || this.stopsPlacing !== job) return;
         // As sliceStops: nothing placed during a gesture or a travel; the slice asked for again (a camera moved by it asks
         // for a new refresh, which drops this job).
-        if (this.gesturing() || this.busy) { if (window.requestIdleCallback) window.requestIdleCallback(slice, { timeout: 100 }); else setTimeout(slice, 50); return; }
+        if (this.moving() || this.busy) { if (window.requestIdleCallback) window.requestIdleCallback(slice, { timeout: 100 }); else setTimeout(slice, 50); return; }
         const from = performance.now(), budget = Math.max(3, Math.min(8, deadline && deadline.timeRemaining ? deadline.timeRemaining() : 8));
         while (job.next < entries.length && performance.now() - from < budget) for (let n = 0; n < 200 && job.next < entries.length; n++, job.next++) this.stops.place(entries[job.next].id, entries[job.next].box);
         if (job.next < entries.length) { if (window.requestIdleCallback) window.requestIdleCallback(slice, { timeout: 100 }); else setTimeout(slice, 0); }
@@ -1990,7 +1996,7 @@
       const slice = deadline => {
         this.stopsIdle = null;
         if (this.destroyed || this.stopsJob !== job) return;
-        if (this.gesturing() || this.busy) { this.scheduleStops(); return; }
+        if (this.moving() || this.busy) { this.scheduleStops(); return; }
         const from = performance.now(), budget = Math.max(3, Math.min(8, deadline && deadline.timeRemaining ? deadline.timeRemaining() : 0));
         let step, changes = 0;
         do { step = job.steps.next(); if (step.value === true) changes++; } while (!step.done && changes < STOPS_SLICE_CHANGES && performance.now() - from < budget);
@@ -2058,7 +2064,7 @@
     // A due refresh run now (Tab, tabStops), outside a gesture: a frame still to come (a camera, a progress or a disk set
     // since the last) is drawn first, so that the stops are those of the present camera, not of the last frame.
     flushStops() {
-      if (this.destroyed || this.gesturing()) return;
+      if (this.destroyed || this.moving()) return;
       if (this.renderScheduled) this.render();
       if (this.stopsPending) this.refreshStops();
     }
