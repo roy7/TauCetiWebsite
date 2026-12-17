@@ -63,8 +63,28 @@ void main() {
   colour = c;
 }`;
 
+  // The disk's group at an opacity under 1 (the peek, and the tweens to and from it): graph.js's group opacity applies to
+  // the group as one layer, so its marks are drawn at full opacity into a layer of the drawing buffer's size and the
+  // layer is laid over the map at the group's opacity (premultiplied: every channel times it).
+  const LAYER_VERTEX = `#version 300 es
+in vec2 a_pos;
+void main() { gl_Position = vec4(a_pos, 0., 1.); }`;
+  const LAYER_FRAGMENT = `#version 300 es
+precision highp float;
+uniform highp sampler2D u_layer;
+uniform float u_opacity;
+out vec4 colour;
+void main() { vec4 c = texelFetch(u_layer, ivec2(gl_FragCoord.xy), 0) * u_opacity; if (c.a <= 0.) discard; colour = c; }`;
+
   function create(gl) {
     const prog = TauGL.program(gl, 'disk items', VERTEX, FRAGMENT, ['a_corner', 'a_item'], [...CAMERA_UNIFORMS, 'u_items', 'u_disk', 'u_grow', 'u_active', 'u_core']);
+    const layerProg = TauGL.program(gl, 'disk layer', LAYER_VERTEX, LAYER_FRAGMENT, ['a_pos'], ['u_layer', 'u_opacity']);
+    const layerVao = gl.createVertexArray(), layerBuffer = gl.createBuffer();
+    gl.bindVertexArray(layerVao); gl.bindBuffer(gl.ARRAY_BUFFER, layerBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.bindVertexArray(null);
+    let layer = null;
     const vao = gl.createVertexArray(), buffers = [], list = gl.createBuffer(), location = prog.attributes.indexOf('a_item');
     gl.bindVertexArray(vao);
     TauGL.addQuad(gl, prog, 'a_corner', buffers);
@@ -89,7 +109,27 @@ void main() {
         sent = version; count = n;
         return true;
       },
-      get bytes() { return capacity * 4; },
+      get bytes() { return capacity * 4 + (layer ? layer.bytes : 0); },
+      // The group's layer (made on first need, of the drawing buffer's size), cleared, bound as the target: its fbo.
+      layerBegin(buffer) {
+        if (!layer) layer = TauGL.mapTarget(gl);
+        layer.ensure(buffer[0], buffer[1]);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, layer.fbo);
+        gl.viewport(0, 0, buffer[0], buffer[1]);
+        gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+        return layer.fbo;
+      },
+      // The layer laid over target (the frame's: the map texture, or the canvas) at opacity.
+      layerEnd(target, buffer, opacity) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, target || null);
+        gl.viewport(0, 0, buffer[0], buffer[1]);
+        gl.useProgram(layerProg.program);
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, layer.texture); gl.uniform1i(layerProg.uniforms.u_layer, 0); gl.uniform1f(layerProg.uniforms.u_opacity, opacity);
+        gl.bindVertexArray(layerVao); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindVertexArray(null);
+        return 1;
+      },
+      // The layer let go (the disk at full opacity again).
+      layerRelease() { if (layer) { layer.release(); layer = null; } },
       // Items from..to of the list (painter's order); look: { s, o, grow, active (item index or -1), core (checks: 1) }.
       draw(frame, look, from, to) {
         if (!texture || to <= from || !(look.s > 0) || !(look.o > 0)) return 0;
@@ -104,7 +144,7 @@ void main() {
         gl.bindVertexArray(null);
         return 1;
       },
-      destroy() { if (texture) gl.deleteTexture(texture); gl.deleteBuffer(list); gl.deleteVertexArray(vao); buffers.forEach(b => gl.deleteBuffer(b)); gl.deleteProgram(prog.program); }
+      destroy() { if (layer) layer.release(); gl.deleteVertexArray(layerVao); gl.deleteBuffer(layerBuffer); gl.deleteProgram(layerProg.program); if (texture) gl.deleteTexture(texture); gl.deleteBuffer(list); gl.deleteVertexArray(vao); buffers.forEach(b => gl.deleteBuffer(b)); gl.deleteProgram(prog.program); }
     };
   }
 

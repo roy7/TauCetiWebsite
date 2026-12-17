@@ -71,8 +71,10 @@ flat in float v_size;
 flat in vec4 v_key;
 flat in int v_near;
 const float FAR_LIGHT = .86;
-// The disk's specks' light, as the far dust's (GPU-rasterised SVG: DESIGN-V2-G4.md 10.2). May be tuned.
-const float DISK_LIGHT = .86;
+// The disk's specks' light (DESIGN-V2-G4.md 10.2): GPU-rasterised SVG draws the disk's 1-1.9 px specks at about this
+// share of their area's light (rh-b, RTX 2080 Ti, 2026-12-17: GL/SVG 1.18 framed and 1.22 at 3 times the framing with
+// .86; .94 at the peek, where the specks overlap). May be tuned.
+const float DISK_LIGHT = .72;
 out vec4 colour;
 void main() {
   // The pixel's offset from the speck's centre, in device pixels (a point's fragments are measured from its centre).
