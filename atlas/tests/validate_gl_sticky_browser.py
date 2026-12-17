@@ -381,6 +381,54 @@ def busy(page, x, touch):
     return rec
 
 
+# Open pull requests' stars round a busy roadmap at the default zoom (sticky focus: dots before stars). 40 open pull
+# requests given to the page (setLive, as live.js gives them); then: what is picked at the roadmap's dot, at a star
+# clearly beside it (12 px or more from the dot's centre); the mouse on that star (fine: its tooltip, the roadmap's
+# ring); a click (tap) on the dot.
+LIVE_MANY = """async (rid) => { const g = TauExplorer.graph, frame = () => new Promise(r => requestAnimationFrame(r)), b = g.chartBox();
+  g.setLive(Array.from({ length: 40 }, (_, i) => ({ key: (9100 + i) + '@' + rid, roadmapId: rid, number: 9100 + i, title: 'Test pull request ' + i, url: 'https://example.invalid/pr/' + (9100 + i), user: 'someone', state: 'open' })));
+  for (let i = 0; i < 40; i++) await frame();
+  const d = g.screenOf(rid), stars = (g.debugState().live || []);
+  if (!d) return null;
+  const pickAt = (x, y) => { const p = g.pick(x, y); return p ? p.id + '/' + p.tier : null; };
+  const near = stars.filter(s => Math.hypot(s.x - d.x, s.y - d.y) < 12).length;
+  const beside = stars.map(s => [s, Math.hypot(s.x - d.x, s.y - d.y)]).filter(([s, r]) => r >= 12 && r < 40 && s.x > 30 && s.y > 30 && s.x < b.width - 30 && s.y < b.height - 30).sort((p, q) => p[1] - q[1]).map(([s]) => s)
+    .find(s => { const p = g.pick(s.x, s.y); return p && p.tier === 'live'; }) || null;
+  return { dot: [b.left + d.x, b.top + d.y], stars: stars.length, near, pickDot: pickAt(d.x, d.y), star: beside && { key: beside.key, at: [b.left + beside.x, b.top + beside.y], pick: pickAt(beside.x, beside.y) } }; }"""
+LIVE_UNDER = """() => { const g = TauExplorer.graph, under = g.hover && g.hover.under; return { under: under ? under.id + '/' + under.tier : null, ring: typeof g.liveRing === 'function' && g.lastFrame ? !!g.liveRing(g.lastFrame) : null, tooltip: under && g.tooltipOf ? (g.tooltipOf(under.id) || '').split('\\n')[0] : null }; }"""
+
+
+def live_case(page, x, touch):
+    out = {'setup': page.evaluate(LIVE_MANY, x)}
+    st = out['setup']
+    if not st: return out
+    if st['star'] and not touch:
+        page.mouse.move(st['star']['at'][0], st['star']['at'][1], steps=4); page.evaluate(SETTLE)
+        out['hoverStar'] = page.evaluate(LIVE_UNDER)
+    pt = st['dot']
+    if touch: page.touchscreen.tap(pt[0], pt[1])
+    else: page.mouse.move(pt[0], pt[1], steps=4); page.evaluate(SETTLE); page.mouse.click(pt[0], pt[1])
+    page.evaluate(IDLE); page.evaluate(SETTLE)
+    out['afterDot'] = page.evaluate('() => TauExplorer.graph.selectedId')
+    return out
+
+
+def check_live(o, x, touch):
+    st = o.get('setup')
+    if not st: return ['L: the roadmap is not drawn']
+    bad = []
+    if st['near'] == 0: bad.append(f'L: no star within 12 px of the dot ({st["stars"]} stars): the case is not met')
+    if st['pickDot'] != x + '/roadmap': bad.append(f'L: at the dot, {st["pickDot"]} is picked, not the roadmap')
+    if o.get('afterDot') != x: bad.append(f'L: a {"tap" if touch else "click"} on the dot selected {o.get("afterDot")}')
+    if not st['star']: bad.append('L: no star beside the dot that picks')
+    # (Stars overlap in the cloud: the one placed last under the pointer is picked.)
+    elif not (st['star']['pick'] or '').endswith('/live'): bad.append(f'L: beside the dot, {st["star"]["pick"]}')
+    if not touch and st['star']:
+        h = o.get('hoverStar') or {}
+        if not (h.get('under') or '').endswith('/live') or not h.get('ring') or not h.get('tooltip'): bad.append(f'L: hovering the star: {h}')
+    return bad
+
+
 def check_busy(rec, x, touch):
     bad, by = [], {r['label']: r for r in rec}
     first = by.get('X 1st')
@@ -469,6 +517,13 @@ def main():
                         res['busy'][name]['x'] = xo
                         if errs: res.setdefault('busyErrors', []).append([mode, touch, errs[:3]])
                         ctx.close(); b.close()
+                # Open pull requests' stars round the first busy roadmap.
+                for mode in ('svg', 'off', 'on'):
+                    b = p.chromium.launch(args=BASE + ((GL_GPU if CHROME else GL_SW) if mode != 'svg' else []), **({'executable_path': CHROME} if CHROME and mode != 'svg' else {}))
+                    ctx, page, errs = open_page(b, origin, vp, 'svg' if mode == 'svg' else 'gl', sticky=mode != 'off', touch=touch)
+                    res.setdefault('live40', {}).setdefault('touch' if touch else 'fine', {})[mode] = live_case(page, 'tauceti:TauCetiRoadmap/DifferentialGeometry', touch)
+                    if errs: res.setdefault('busyErrors', []).append([mode, touch, 'live', errs[:3]])
+                    ctx.close(); b.close()
             if REPORT: json.dump(report, open(REPORT, 'w'), indent=1)
             diff = [(a['group'], a['label'], {f: (a.get(f), c.get(f)) for f in fields if a.get(f) != c.get(f)}) for a, c in zip(res['svg'], res['off']) if any(a.get(f) != c.get(f) for f in fields)]
             bad = check_on(plan, res['svg'], res['on'])
@@ -505,6 +560,12 @@ def main():
                     print(f"Q {a['label']:<22} {t(a):<90}{'' if a == c else ' OFF DIFFERS'}  ||  {o['label']:<14} {t(o)}")
                 for o in q.get('on', [])[len(q.get('svg', [])):]:
                     print(f"Q {'':<22} {'':<90}  ||  {o['label']:<14} sel={(o.get('sel') or '-')[-24:]} pick={(o.get('pick') or '-')[-30:]} link={o.get('hovLink') or '-'} cam={o.get('cam')}")
+            for kind, q in res.get('live40', {}).items():
+                bad += [f'{kind} live: {e}' for e in check_live(q.get('on', {}), 'tauceti:TauCetiRoadmap/DifferentialGeometry', kind == 'touch')]
+                sv, of = q.get('svg', {}), q.get('off', {})
+                same = (sv.get('setup') or {}).get('pickDot') == (of.get('setup') or {}).get('pickDot') and sv.get('afterDot') == of.get('afterDot')
+                if not same: bad.append(f'{kind} live: option off differs from SVG: {sv} / {of}')
+                print(f"live40 {kind}: svg dot pick {(sv.get('setup') or {}).get('pickDot')}, after {sv.get('afterDot')} | off {(of.get('setup') or {}).get('pickDot')}, after {of.get('afterDot')} | on {json.dumps(q.get('on'))[:600]}")
             if res.get('busyErrors'): bad.append(f"busy pages' errors: {res['busyErrors']}")
             res['problems'] = bad; problems += [key + ': ' + x for x in bad]
             sel = rid['id']

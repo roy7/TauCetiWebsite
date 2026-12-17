@@ -55,9 +55,11 @@
   }
   // Sticky focus (graph-gl.js, stickyFocus; input.sticky): what is drawn as a dot is picked before the links, what is
   // drawn as an area after them. Dots: a layer within its dot radius (starDotR: its disc, at least DOT px, within its
-  // hit), a roadmap drawn as a point (not resolved: its whole hit, at least 11 px as before), papers, open pull requests'
-  // stars and names (above links already). Areas: a resolved roadmap's disc, and a layer's hit beyond its dot.
-  const TIERS_STICKY = ['card', 'name', 'live', 'artefact', 'planet', 'starDot', 'roadmapDot', 'link', 'star', 'roadmap', 'core', 'disk'];
+  // hit), a roadmap drawn as a point (not resolved: its whole hit, at least 11 px as before), papers and names (above
+  // links already); then open pull requests' stars. Areas: a resolved roadmap's disc, and a layer's hit beyond its dot.
+  // Open pull requests' stars come after the dots (a dot under the pointer wins over a star twinkling beside it) and
+  // before links and areas.
+  const TIERS_STICKY = ['card', 'name', 'artefact', 'planet', 'starDot', 'roadmapDot', 'live', 'link', 'star', 'roadmap', 'core', 'disk'];
   // A dot's least hit radius for sticky focus, CSS px (fine, coarse pointer).
   const DOT = 10, DOT_COARSE = 14;
   const starDotR = (r, nearest, k, coarse) => Math.min(Math.max(r, (coarse ? DOT_COARSE : DOT) / k), starHitR(r, nearest, k, coarse));

@@ -146,3 +146,22 @@ test('ride: the far end chosen (both in view: not the owner; else the farther); 
   const end = i(1); assert.ok(Math.abs(end[0] - 2500) < 1e-9 && Math.abs(end[2] - w) < 1e-9);
   const mid = i(.5); assert.ok(Math.abs(mid[2] - w * 4) < 1e-9 && Math.abs(mid[0] - 1250) < 1e-9, JSON.stringify(Array.from(mid)));
 });
+
+test('pick: dots before open pull requests\' stars; a star beside a dot, or over a link or an area, is the star; off, the star wins', () => {
+  const {f, links, at} = linkFrame(true), l = links.find(x => x.target === 'r1'), mid = LK.point(l, .5);
+  const live = (x, y) => ({stars: [{key: 'pr@r1', x, y, r: 5.5, url: 'u'}], keys: new Set(['pr@r1']), visible: () => true});
+  const dot = at([600, 100]);  // r1, a roadmap drawn as a point (hit 11 px)
+  assert.equal(P.at({...f, live: live(...dot)}, ...dot).id, 'r1', 'a star on the dot: the dot');
+  assert.equal(P.at({...f, sticky: false, live: live(...dot)}, ...dot).tier, 'live', 'off: the star (graph.js)');
+  const beside = [dot[0] + 16, dot[1]];
+  assert.equal(P.at({...f, live: live(...beside)}, ...beside).tier, 'live', 'beside the dot: the star');
+  const onLink = at(mid);
+  assert.equal(P.at({...f, live: live(...onLink)}, ...onLink).tier, 'live', 'over a link: the star');
+  const inArea = at([5, 5]);
+  assert.equal(P.at({...f, live: live(...inArea)}, ...inArea).tier, 'live', 'in a resolved roadmap\'s area: the star');
+  // A layer's dot and a paper before the star as well.
+  const withStar = {...f, lists: {...f.lists, stars: [0]}, stars: {x: [5], y: [5], r: [2], nearest: [60], progress: [1]}, flags: Uint8Array.of(3, 0, 1, 0, 1, 0, 1, 0), offsets: {roadmaps: 0, stars: 3, artefacts: 4}, ids: {...f.ids, stars: ['s1']}, live: live(...inArea)};
+  assert.equal(P.at(withStar, ...inArea).tier, 'star');
+  const withPaper = {...f, lists: {...f.lists, artefacts: [0]}, artefacts: {x: [5], y: [5]}, flags: Uint8Array.of(3, 0, 1, 0, 1, 0, 1, 0), offsets: {roadmaps: 0, stars: 3, artefacts: 3}, ids: {...f.ids, artefacts: ['a1']}, live: live(...inArea)};
+  assert.equal(P.at(withPaper, ...inArea).tier, 'artefact');
+});
