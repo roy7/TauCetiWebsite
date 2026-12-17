@@ -76,10 +76,17 @@
     layer.addEventListener('focusout', event => { const el = stopOf(event); if (el) handlers.blur(el.__stop.id, el); });
     layer.addEventListener('keydown', event => { const el = stopOf(event); if (el) handlers.key(el.__stop.id, event); });
     const elements = new Map();
+    // A stop: a copy of one made once (its class, tab index, role and style), then its node id and kind; a copy is much
+    // cheaper than making the element and writing its style each time (thousands at once on the open disk; perf pass).
+    let model = null;
     const make = entry => {
-      const el = document.createElement('div');
-      el.className = 'tau-gl-stop'; el.tabIndex = 0; el.setAttribute('role', 'button'); el.setAttribute('data-node-id', entry.id); el.setAttribute('data-kind', entry.kind);
-      Object.assign(el.style, { position: 'absolute', outline: 'none', contain: 'strict', margin: '0', padding: '0' });
+      if (!model) {
+        model = document.createElement('div');
+        model.className = 'tau-gl-stop'; model.tabIndex = 0; model.setAttribute('role', 'button');
+        Object.assign(model.style, { position: 'absolute', outline: 'none', contain: 'strict', margin: '0', padding: '0' });
+      }
+      const el = model.cloneNode(false);
+      el.setAttribute('data-node-id', entry.id); el.setAttribute('data-kind', entry.kind);
       el.__stop = { id: entry.id, kind: entry.kind };
       return el;
     };
@@ -94,7 +101,15 @@
       // The stops made to be entries (order): reused by id, made or removed, written where changed, ordered (plan).
       // rebuild (checks only): every element removed and made again.
       // unplaced: the boxes are left for the caller to place later (place), as the flush of thousands of stops does (G4).
-      refresh(entries, rebuild, unplaced) { const steps = this.steps(entries, rebuild, unplaced); let step; while (!(step = steps.next()).done); return step.value; },
+      // A whole refresh of many stops with no stop focused runs on the layer taken out of the page and put back after
+      // (perf pass: each element made, removed or moved in a layer in the page costs the page's bookkeeping; out of it,
+      // the layer is one change). With a stop focused, in place, so that its focus stays.
+      refresh(entries, rebuild, unplaced) {
+        const parent = layer.parentNode, next = layer.nextSibling, focused = document.activeElement;
+        const away = !!parent && window.TauGLStopsDetach !== false && entries.length + elements.size > 400 && !(focused && focused.__stop && elements.get(focused.__stop.id) === focused);
+        if (away) layer.remove();
+        try { const steps = this.steps(entries, rebuild, unplaced); let step; while (!(step = steps.next()).done); return step.value; } finally { if (away) parent.insertBefore(layer, next); }
+      },
       // The same refresh in steps (a generator): each element made, written, removed or moved is a step, so that a caller
       // may spread the work over idle time and drop it for a newer one. The layer between steps is part old, part new;
       // a later refresh, whole or in steps, brings it to its entries from whatever state it is in. The focused element

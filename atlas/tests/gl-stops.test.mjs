@@ -80,9 +80,10 @@ test('boxOf: a square of side 2r, at least 1 px; off the chart when not drawn', 
 const el = () => ({on: {}, addEventListener(type, fn) { this.on[type] = fn; },style: {}, attrs: {}, children: [], parentNode: null,
     setAttribute(k, v) { this.attrs[k] = String(v); }, getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }, hasAttribute(k) { return k in this.attrs; }, removeAttribute(k) { delete this.attrs[k]; },
     appendChild(c) { return this.insertBefore(c, null); },
+    cloneNode() { const c = el(); c.attrs = {...this.attrs}; c.style = {...this.style}; c.className = this.className; c.tabIndex = this.tabIndex; return c; },
     insertBefore(c, ref) { if (c.parentNode) c.parentNode.children = c.parentNode.children.filter(x => x !== c); const i = ref ? this.children.indexOf(ref) : -1; if (i < 0) this.children.push(c); else this.children.splice(i, 0, c); c.parentNode = this; return c; },
     remove() { if (this.parentNode) { this.parentNode.children = this.parentNode.children.filter(x => x !== this); this.parentNode = null; } },
-    get firstElementChild() { return this.children[0] || null; }, get nextElementSibling() { const p = this.parentNode; return p ? p.children[p.children.indexOf(this) + 1] || null : null; }});
+    get firstElementChild() { return this.children[0] || null; }, get nextSibling() { const p = this.parentNode; return p ? p.children[p.children.indexOf(this) + 1] || null : null; }, get nextElementSibling() { const p = this.parentNode; return p ? p.children[p.children.indexOf(this) + 1] || null : null; }});
 function standIn() {
   const ctx = vm.createContext({document: {createElement: el, activeElement: null}}); ctx.window = ctx;
   vm.runInContext(readFileSync(join(ROOT, 'atlas/src/gl/stops.js'), 'utf8'), ctx);
