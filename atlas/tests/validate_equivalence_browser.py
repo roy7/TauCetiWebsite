@@ -1317,9 +1317,9 @@ class Run:
         self.count += 1
         before = len(self.notes)
         problems = neutral_diff(a, b, tip, focus_head, self.notes, drag)
-        if problems and SCOPE == 'g3' and RENDERERS == ('svg', 'gl'):
+        if problems and SCOPE in ('g3', 'g4') and RENDERERS == ('svg', 'gl'):
             problems = self.knife(a, b, problems, tip, focus_head, drag)
-        if problems and SCOPE in ('g2c', 'g3') and RENDERERS == ('svg', 'gl'):
+        if problems and SCOPE in ('g2c', 'g3', 'g4') and RENDERERS == ('svg', 'gl'):
             problems = self.measured(a, b, problems, tip, pointer, focus_head, drag)
         self.notes[before:] = [f'step {self.count}: {n}' for n in self.notes[before:]]
         if VERBOSE:
@@ -2353,6 +2353,10 @@ G2C_LEAST = {'overview': 12, 'names': 17, 'stars': 6, 'focus': 11, 'selected': 1
 G3_LEAST = {'overview': 17, 'coarse-focus-selected': 13, 'same-frame': 7, 'names': 22, 'stars': 11, 'focus': 14, 'selected': 18, 'camera': 10, 'phone': 4,
             'tauceti': 10, 'hover-travel': 32, 'touch-hits': 49, 'pinch': 4, 'click-across': 36, 'focus-press': 12, 'keys': 13, 'tooltips': 11,
             'tooltips-phone': 2, 'references': 9, 'paper-links': 16, 'link-card': 23, 'link-keys': 17, 'live': 13}
+# --scope g4 (DESIGN-V2-G4.md 7, checkpoint 2.3): g3's set and the disk's sequences, with the disk's items (grid picks,
+# stops) and names compared (scope g3's disk exclusions off). The disk's sequences' least counts: their own (None: the
+# sequence's in SEQUENCES).
+G4_LEAST = {**G3_LEAST, 'disk': None, 'disk-active-items': None}
 
 
 # ----- serving, running, reporting -------------------------------------------------------------------------------
@@ -2407,7 +2411,7 @@ def main():
     ap.add_argument('--verbose', action='store_true', help='print every step as it is recorded')
     ap.add_argument('--renderers', help='GL mode: BASE,HEAD renderers (svg or gl) on the one --site (DESIGN-V2-G2C.md 9.1); the base must be svg')
     ap.add_argument('--site', type=Path, help='GL mode: the site both pages load')
-    ap.add_argument('--scope', choices=['g2c', 'g3'], help='GL mode: leave out what the GL renderer does not draw yet (g2c: links, disk items; g3: disk items)')
+    ap.add_argument('--scope', choices=['g2c', 'g3', 'g4'], help='GL mode: leave out what the GL renderer does not draw yet (g2c: links, disk items; g3: disk items; g4: nothing: the disk\'s items, names and stops compared)')
     ap.add_argument('--gpu', action='store_true', help='GL mode: GL pages on the machine\'s GPU (else SwiftShader)')
     ap.add_argument('--chrome', help='GL mode with --gpu: the browser to run GL pages in')
     ap.add_argument('--svg-refs', choices=['auto', 'record', 'use', 'off'], default='auto', help='GL mode (svg,gl): the SVG base recorded and played back (svg_tape.py)')
@@ -2443,6 +2447,8 @@ def main():
         chosen = [s[:6] + (G2C_LEAST[s[0]],) + s[7:] for s in chosen if s[0] in G2C_LEAST]
     elif SCOPE == 'g3':
         chosen = [s[:6] + (G3_LEAST[s[0]],) + s[7:] for s in chosen if s[0] in G3_LEAST]
+    elif SCOPE == 'g4':
+        chosen = [s[:6] + (G4_LEAST[s[0]] if G4_LEAST[s[0]] is not None else s[6],) + s[7:] for s in chosen if s[0] in G4_LEAST]
 
     report, failed, structural, error, t0 = [], 0, 0, None, time.time()
     servers, sides = [serve(args.base), serve(args.head)], []
@@ -2616,7 +2622,7 @@ def main():
         # failure of the run (the names would then be mostly unchecked). Counted before the report is written, so that
         # its status agrees with the exit status.
         steps_all, reseeded = sum(e.get('steps', 0) for e in report), sum(e.get('reseeded', 0) for e in report)
-        if RENDERERS == ('svg', 'gl') and SCOPE in ('g2c', 'g3'):
+        if RENDERERS == ('svg', 'gl') and SCOPE in ('g2c', 'g3', 'g4'):
             disk_steps = [n for e in report for n in e.get('notes', []) if 'DISK NAMES RULE' in n]
             moved = sum(int(m.group(1)) for n in disk_steps for m in [re.search(r'(\d+) of \d+ shown, hidden or moved', n)] if m)
             print(f'names re-placed with the GL page\'s widths (Run.measured): {reseeded} of {steps_all} steps; declared differences met: {sum(len(e.get("declared", [])) for e in report)}; '
@@ -2628,7 +2634,7 @@ def main():
             args.report.write_text(json.dumps({'status': status(error, failed, structural), 'error': error, 'past_structure': args.past_structure, 'sequences': report}, indent=1))
     said = (f'{failed} where behaviour differs, {structural} where only the structure differs' if args.past_structure else f'{failed} with differences')
     print(f'{len(report)} sequences, {sum(e.get("steps", 0) for e in report)} steps, {said}{", stopped by an error" if error else ""} ({time.time() - t0:.0f} s)')
-    if SCOPE == 'g3' and NOVA_SKIPPED[0]:
+    if SCOPE in ('g3', 'g4') and NOVA_SKIPPED[0]:
         print(f'grid points in a merged star\'s nova ring left out (declared, inventory 7.10): {NOVA_SKIPPED[0]}')
     return status(error, failed, structural)
 

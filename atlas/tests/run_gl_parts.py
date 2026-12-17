@@ -84,7 +84,7 @@ PARTS = ['names-more', 'names-place', 'names-atlas', 'clouds', 'screenshots', 'n
 # Step G3's parts (DESIGN-V2-G3.md 10.2): --parts g3.
 PARTS_G3 = ['links', 'live', 'card', 'picking-links', 'stops-links', 'fboidentity', 'picking-live', 'linkmeasure', 'liveclock']  # longest first (software, rh-b 2026-12-16)
 # Step G4's parts (DESIGN-V2-G4.md 7): --parts g4.
-PARTS_G4 = ['disk']
+PARTS_G4 = ['disk', 'disk-pointer']
 # Other browser checks run as parts of their own: sticky (validate_gl_sticky_browser.py SITE [--chrome GL_CHROME with
 # --gpu]: GL's sticky focus option, on and off against SVG; passes when its exit status is 0). In the full run.
 OTHER_PARTS = ['sticky']
@@ -101,6 +101,8 @@ EQUIVALENCE = ['overview', 'names', 'stars', 'focus', 'selected', 'tauceti', 'ca
 EQUIVALENCE_G3 = {'overview': 17, 'names': 22, 'stars': 11, 'focus': 14, 'selected': 18, 'tauceti': 10, 'camera': 10, 'phone': 4, 'coarse-focus-selected': 13,
                   'same-frame': 7, 'hover-travel': 32, 'touch-hits': 49, 'pinch': 4, 'click-across': 36, 'focus-press': 12, 'keys': 13, 'tooltips': 11,
                   'tooltips-phone': 2, 'references': 9, 'paper-links': 16, 'link-card': 23, 'link-keys': 17, 'live': 13}
+# Scope g4 (DESIGN-V2-G4.md 7): g3's and the disk's two sequences (their least step counts: the checker's own).
+EQUIVALENCE_G4 = {**EQUIVALENCE_G3, 'disk': 16, 'disk-active-items': 26}
 STAGGER = 2.5  # seconds between the first starts
 # --smoke: one camera's picture per layer (base map, clouds, marks, rings, names, links, open pull requests, the card),
 # one pick per tier (marks and names, links, live stars), the keyboard stops, one equivalence sequence. Each GL suite part
@@ -120,6 +122,8 @@ def expand(parts, pieces=True):
             out += ['equivalence-gl:' + e for e in EQUIVALENCE]
         elif p == 'equivalence-g3':
             out += ['equivalence-g3:' + e for e in EQUIVALENCE_G3]
+        elif p == 'equivalence-g4':
+            out += ['equivalence-g4:' + e for e in EQUIVALENCE_G4]
         else:
             out.append(p)
     return list(dict.fromkeys(out))
@@ -145,9 +149,9 @@ def command(part, args, report=None):
     if part == 'sticky':
         chrome = (args[args.index('--chrome') + 1] if '--chrome' in args else os.environ.get('GL_CHROME')) if '--gpu' in args else None
         return [sys.executable, str(HERE / 'validate_gl_sticky_browser.py'), str(site_of(args)), *(['--chrome', chrome] if chrome else [])]
-    if not part.startswith('equivalence-gl:') and not part.startswith('equivalence-g3:'):
+    if not part.startswith(('equivalence-gl:', 'equivalence-g3:', 'equivalence-g4:')):
         return [sys.executable, str(HERE / 'validate_gl_browser.py'), '--only', part, *args]
-    return [sys.executable, str(HERE / 'validate_equivalence_browser.py'), '--renderers', 'svg,gl', '--site', str(site_of(args)), '--scope', 'g3' if part.startswith('equivalence-g3:') else 'g2c',
+    return [sys.executable, str(HERE / 'validate_equivalence_browser.py'), '--renderers', 'svg,gl', '--site', str(site_of(args)), '--scope', 'g3' if part.startswith('equivalence-g3:') else 'g4' if part.startswith('equivalence-g4:') else 'g2c',
             '--only', part.split(':', 1)[1], *(['--report', str(report)] if report else []), *(['--gpu'] if '--gpu' in args else []),
             *(['--svg-refs', args[args.index('--svg-refs') + 1]] if '--svg-refs' in args else []),
             *(['--chrome', args[args.index('--chrome') + 1] if '--chrome' in args else os.environ['GL_CHROME']]
@@ -271,13 +275,13 @@ def main():
 
     # Equivalence sequences: shards (one process each) of balanced --only lists.
     jobs_list = []
-    for scope in ('equivalence-g3', 'equivalence-gl'):
+    for scope in ('equivalence-g3', 'equivalence-g4', 'equivalence-gl'):
         seqs = [p.split(':', 1)[1] for p in parts if p.startswith(scope + ':')]
         if not seqs:
             continue
         parts = [p for p in parts if not p.startswith(scope + ':')]
         eq_times = known.get('equivalence ' + mode, {})
-        weight = lambda s: eq_times.get(s, EQUIVALENCE_G3.get(s, 10) * 3.)
+        weight = lambda s: eq_times.get(s, EQUIVALENCE_G4.get(s, 10) * 3.)
         for group in (shard(seqs, weight, shards) if len(seqs) > 1 else [seqs]):
             jobs_list.append(('%s:%s' % (scope, ','.join(group)), sum(weight(s) for s in group)))
     order = {p: i for i, p in enumerate(PARTS + PARTS_G3 + PARTS_G4 + OTHER_PARTS)}

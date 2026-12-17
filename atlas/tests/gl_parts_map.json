@@ -7,7 +7,7 @@
   "mark pictures": ["marks-core", "marks-deep", "marks-variants", "screenshots", "clouds", "highlight", "fboidentity", "export", "fallback"],
   "name pictures": ["names-place", "names-more", "names-atlas", "namepix", "fboidentity", "export", "fallback"],
   "link pictures": ["links", "linkmeasure", "card", "stops-links", "fboidentity", "export"],
-  "pointer": ["picking", "picking-links", "picking-live", "highlight", "card", "fallback", "stops", "stops-links", "session", "hovercost", "sticky", "equivalence-g3"]
+  "pointer": ["disk-pointer", "picking", "picking-links", "picking-live", "highlight", "card", "fallback", "stops", "stops-links", "session", "hovercost", "sticky", "equivalence-g3"]
  },
  "files": {
   "src/gl/program-dust.js": ["base pictures", "disk"],
@@ -31,10 +31,10 @@
   "src/gl/card.js": ["card", "picking-links", "stops-links", "export", "equivalence-g3:references", "equivalence-g3:paper-links", "equivalence-g3:link-card", "equivalence-g3:link-keys"],
   "src/gl/live-stars.js": ["live", "picking-live", "liveclock", "fboidentity", "livetiming", "equivalence-g3:live"],
   "src/gl/program-live.js": ["live", "liveclock", "fboidentity", "livetiming"],
-  "src/gl/pick.js": ["pointer", "disk"],
+  "src/gl/pick.js": ["pointer"],
   "src/gl/hover.js": ["pointer"],
   "src/gl/tooltip.js": ["pointer"],
-  "src/gl/stops.js": ["stops", "stops-links", "fallback", "session", "equivalence-g3", "disk"],
+  "src/gl/stops.js": ["stops", "stops-links", "fallback", "session", "equivalence-g3", "disk-pointer"],
   "tests/validate_gl_browser.py": "by_function",
   "tests/validate_equivalence_browser.py": "by_function",
   "tests/validate_gl_sticky_browser.py": ["sticky"],

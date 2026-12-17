@@ -3,7 +3,9 @@
    button (JSON), and the console. It drives the camera itself with wheel events on the chart (d3-zoom's own path),
    one tick every 33 ms, the same way every time, and times each frame with the renderer's timing() (main-thread ms per
    phase, GPU ms per frame with EXT_disjoint_timer_query_webgl2). Each configuration changes one thing against the
-   baseline (a draw pass off, the map cache off, half the device pixel ratio). */
+   baseline (a draw pass off, the map cache off, half the device pixel ratio). G4: two Mathlib disk scenarios (E: zoom in
+   the open disk; F: the sun clicked open and shut) with their own configurations. window.glbenchOnly = 'E,F' before
+   the import runs those alone (about 1 minute). */
 (async function () {
   'use strict';
   const RUN_MS = 5000, SETTLE_MS = 1000, TICK_MS = 33, DELTA = 100;
@@ -58,6 +60,8 @@
     }],
     // The work done when a zoom comes to rest: the keyboard stops' layer, and the page's panels (app.js, onFocus).
     ['stops off', () => [patch(g, 'scheduleStops', noop)]],
+    // G4: the Mathlib disk's drawing (its passes; its list, names and stops are still made).
+    ['disk drawing off', () => [patch(g, 'drawDisk', noop)]],
     ['panel off', () => g.options && g.options.onFocus ? [patch(g.options, 'onFocus', noop)] : []]
   ];
 
@@ -82,6 +86,17 @@
     // last event), from the overview about a point off the centre.
     ['D bursts with pauses', null, 'offset', 6, 250]
   ];
+  // G4, the Mathlib disk (DESIGN-V2-G4.md 8): E, the open disk from its framing to 12 times it and back about its
+  // densest area's middle; F, the sun clicked every 1.2 s (the disk opens with its travel, then closes back to the
+  // overview): the opening's frames, its names' first frame and the stops' refresh after it.
+  const disk = g.universe.disk;
+  if (disk && g.diskTransform) {
+    const framing = g.diskTransform(), best = disk.sectors.slice().sort((p, q) => q.items - p.items)[0], mid = (best.a0 + best.a1) / 2;
+    const at = { x: Math.cos(mid) * disk.outer * .6, y: Math.sin(mid) * disk.outer * .6 };
+    const open = { setup: () => { g.setDisk('open', false); }, teardown: () => { g.setDisk('closed', false); }, configs: ['baseline', 'names off', 'disk drawing off', 'stops off'] };
+    SCENARIOS.push(['E disk zoom', { x: at.x, y: at.y, k: framing.k }, at, ticksFor(framing.k, framing.k * 12), 0, open]);
+    SCENARIOS.push(['F disk toggle', null, null, 0, 0, { configs: ['baseline', 'names off', 'stops off'], run: async t0 => { let n = 0; while (performance.now() - t0 < RUN_MS) { g.toggleDisk(); n++; await sleep(1200); } if (g.diskState === 'open') g.toggleDisk(); return n; } }]);
+  }
   const WARM = [SCENARIOS[0][1], SCENARIOS[0][2], SCENARIOS[0][3], SCENARIOS[2][2]];
   // window.glbenchOnly = 'D' (or 'A,D') before the import: only those scenarios.
   if (window.glbenchOnly) { const keep = String(window.glbenchOnly).split(',').map(x => x.trim().toUpperCase()); for (let i = SCENARIOS.length - 1; i >= 0; i--) if (!keep.includes(SCENARIOS[i][0][0])) SCENARIOS.splice(i, 1); }
@@ -103,7 +118,7 @@
     gpuTimer: !!gl.getExtension('EXT_disjoint_timer_query_webgl2'), phaseTimers, page: location.pathname, devicePixelRatio: window.devicePixelRatio, box: [g.width, g.height], canvas: [gl.drawingBufferWidth, gl.drawingBufferHeight],
     runMs: RUN_MS, tickMs: TICK_MS, scenarios: SCENARIOS.map(([name, start, at, ticks, pause]) => ({ name, start, at, ticks, pause: pause || 0 })), runs: []
   };
-  const total = SCENARIOS.length * CONFIGS.length, seconds = Math.round(total * (RUN_MS + SETTLE_MS + 300) / 1000) + 6;
+  const total = SCENARIOS.reduce((sum, sc) => sum + CONFIGS.filter(([name]) => !(sc[5] && sc[5].configs) || sc[5].configs.includes(name)).length, 0), seconds = Math.round(total * (RUN_MS + SETTLE_MS + 300) / 1000) + 6;
   say(`glbench: ${total} runs, about ${Math.round(seconds / 6) / 10} min. Keep this tab visible and the mouse off the map.` + (result.gpuTimer ? '' : '\nNo GPU timer (EXT_disjoint_timer_query_webgl2) in this browser: GPU ms not measured.'));
   console.log('glbench: starting', result);
   await sleep(1500);
@@ -114,15 +129,18 @@
     say('glbench: warming up (4 s)');
     { const [start, sunAt, ticks, roadAt] = WARM; place(start); await frame(); const t0 = performance.now(); let i = 0;
       while (performance.now() - t0 < 4000) { const [x, y] = clientOf(i < 4 * ticks ? sunAt : roadAt); wheel(x, y, (i % (2 * ticks)) < ticks ? -DELTA : DELTA); i++; await sleep(TICK_MS); } }
-    for (const [scName, start, at, ticks, pause] of SCENARIOS) for (const [cfName, apply] of CONFIGS) {
+    for (const [scName, start, at, ticks, pause, opts = {}] of SCENARIOS) for (const [cfName, apply] of CONFIGS) {
+      if (opts.configs && !opts.configs.includes(cfName)) continue;
       n++;
       say(`glbench ${n}/${total}: ${scName}, ${cfName}  (about ${Math.round((total - n + 1) * (RUN_MS + SETTLE_MS + 300) / 1000)} s left; keep the tab visible)`);
       const undo = apply();
+      if (opts.setup) opts.setup();
       place(start); await frame(); await sleep(SETTLE_MS);
       g.timing(true);
       const st = g.timingState, t0 = performance.now();
       let i = 0;
-      while (performance.now() - t0 < RUN_MS) {
+      if (opts.run) i = await opts.run(t0);
+      else while (performance.now() - t0 < RUN_MS) {
         const [x, y] = clientOf(at), inward = (i % (2 * ticks)) < ticks;
         wheel(x, y, inward ? -DELTA : DELTA); i++;
         await sleep(pause && i % ticks === 0 ? pause : TICK_MS);
@@ -144,6 +162,7 @@
         longTasks: st.long.filter(([t]) => t >= t0 && t <= t1).map(([, d]) => Math.round(d)), topPhases: top });
       const last = result.runs[result.runs.length - 1]; last.longCount = last.longTasks.length; last.longMax = last.longTasks.length ? Math.max(...last.longTasks) : 0;
       g.timing(false);
+      if (opts.teardown) opts.teardown();
       undo.forEach(f => f());
       g.render();
     }
