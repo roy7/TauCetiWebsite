@@ -1366,7 +1366,8 @@
       this.scene = null; this.nameMemory = null; this.solveKey = null;
       // The sector rules start where this universe's guides and the disk's state put them, without a tween.
       const guides = universe.guides;
-      this.ruleTween = null; this.diskTween = null; this.diskKey = null; this.diskCount = 0; this.diskPrewarm = null;
+      // Its item places too (review D2): a list of the last universe's indices is not this one's.
+      this.ruleTween = null; this.diskTween = null; this.diskKey = null; this.diskCount = 0; this.diskPrewarm = null; this.diskWhere = null;
       this.diskDrawn = universe.disk ? TauGLDisk.look(this.diskState || 'closed') : null;
       this.ruleInner = guides ? (this.diskState === 'open' && universe.disk ? Math.max(guides.inner, universe.disk.outer) : guides.inner) : undefined;
       this.scene = TauGLScene.pack(universe, node => this.progressOf(node));
@@ -1501,7 +1502,9 @@
     diskPass(frame) {
       const disk = this.scene && this.scene.disk;
       frame.disk = null;
-      if (!disk) { this.diskCount = 0; if (this.programs && this.programs.disk) this.programs.disk.layerRelease(); return; }
+      // No disk drawn (a universe without one, or without the sun it is packed round): no tween either, so none is left
+      // under way (review D2: a switch mid-animation kept diskAnimating, which hides the names).
+      if (!disk) { this.diskCount = 0; this.diskTween = null; this.diskAnimating = false; if (this.programs && this.programs.disk) this.programs.disk.layerRelease(); return; }
       const look = TauGLDisk.at(this.diskState || 'closed', this.diskTween, this.now(), this.diskLook || (this.diskLook = {}));
       if (look.done) { this.diskTween = null; if (this.diskAnimating) this.diskAnimating = false; }
       else if (this.testClock == null) this.loop.request();
