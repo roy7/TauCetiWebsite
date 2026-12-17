@@ -341,8 +341,10 @@ INSIDE = """(x) => { const g = TauExplorer.graph, b = g.chartBox(), u = g.univer
     g.zoomToView({ id: y }, false); g.render && g.render();
     const s = g.screenOf(y); if (!s) continue; const R = n.r * g.transform.k * g.boxFit().fit;
     const pts = (g.linkPoints(l.id, Array.from({ length: 400 }, (_, i) => i / 399)) || []).filter(([px, py]) => { const d = Math.hypot(px - s.x, py - s.y); return d > R * .25 && d < R * .9; });
-    const pick = pts.filter(([px, py]) => { const p = g.pick(px, py); return p && (p.tier === 'link' || p.tier === 'roadmap'); });
-    return { y, link: l.id, R, points: [pick[0], pick[Math.floor(pick.length / 2)], pick[pick.length - 1]].filter(Boolean).map(([px, py]) => [b.left + px, b.top + py]), all: pts.length }; }
+    // Points where the link is not under another one (or a dot): there it, or (if it were still cut) the area, is picked.
+    const pick = pts.filter(([px, py]) => { const p = g.pick(px, py); return p && (p.id === l.id || (p.tier === 'roadmap' && p.id === y)); });
+    if (pick.length < 3 && links.indexOf(l) < links.length - 1) continue;
+    return { y, link: l.id, ends: links.filter(m => m.source === y || m.target === y).map(m => m.id), R, points: [pick[0], pick[Math.floor(pick.length / 2)], pick[pick.length - 1]].filter(Boolean).map(([px, py]) => [b.left + px, b.top + py]), all: pts.length }; }
   return null; }"""
 # A point of a roadmap's disc that picks the roadmap itself (its area away from links and layers), else its centre.
 AREA = """(x) => { const g = TauExplorer.graph, b = g.chartBox(), s = g.screenOf(x); if (!s) return null;
@@ -375,7 +377,7 @@ def busy(page, x, touch):
             if not ins or not ins['points']: rec.append({'label': 'P3 (no point)', 'missing': True, 'ins': ins})
             for i, pt in enumerate((ins or {}).get('points') or []):
                 page.mouse.move(pt[0], pt[1], steps=4); page.evaluate(SETTLE)
-                rec.append({'label': f'P3 inside {i}', 'xy': pt, 'y': ins['y'], 'link': ins['link'], **page.evaluate(STATE_Q, pt)})
+                rec.append({'label': f'P3 inside {i}', 'xy': pt, 'y': ins['y'], 'link': ins['link'], 'ends': ins['ends'], **page.evaluate(STATE_Q, pt)})
     return rec
 
 
@@ -392,7 +394,8 @@ def check_busy(rec, x, touch):
     if not touch:
         ins = [r for r in rec if r['label'].startswith('P3')]
         if not ins or any(r.get('missing') for r in ins): bad.append(f'Q P3: no point on the link inside the area {ins[:1]}')
-        elif sum(1 for r in ins if r['hovLink'] == r['link']) < 2: bad.append(f'Q P3: the link ending at {ins[0]["y"]} not picked out inside its area: {[(r["pick"], r["hovLink"]) for r in ins]}')
+        # Any of X's links ending at Y (two may run together, one each way: the one drawn last is picked).
+        elif sum(1 for r in ins if r['hovLink'] in r['ends']) < 2: bad.append(f'Q P3: the link ending at {ins[0]["y"]} not picked out inside its area: {[(r["pick"], r["hovLink"]) for r in ins]}')
     return bad
 
 
