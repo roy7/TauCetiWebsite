@@ -82,6 +82,7 @@
     // last event), from the overview about a point off the centre.
     ['D bursts with pauses', null, 'offset', 6, 250]
   ];
+  const WARM = [SCENARIOS[0][1], SCENARIOS[0][2], SCENARIOS[0][3], SCENARIOS[2][2]];
   // window.glbenchOnly = 'D' (or 'A,D') before the import: only those scenarios.
   if (window.glbenchOnly) { const keep = String(window.glbenchOnly).split(',').map(x => x.trim().toUpperCase()); for (let i = SCENARIOS.length - 1; i >= 0; i--) if (!keep.includes(SCENARIOS[i][0][0])) SCENARIOS.splice(i, 1); }
   const place = start => {
@@ -105,12 +106,12 @@
   console.log('glbench: starting', result);
   await sleep(1500);
 
-  // A warm-up (not reported): the first zoom through these scales rasterises names and compiles what it must.
-  say('glbench: warming up (4 s)');
-  { place(SCENARIOS[0][1]); await frame(); const t0 = performance.now(); let i = 0;
-    while (performance.now() - t0 < 4000) { const [x, y] = clientOf(SCENARIOS[i < 4 * SCENARIOS[0][3] ? 0 : 2][2]); wheel(x, y, (i % (2 * SCENARIOS[0][3])) < SCENARIOS[0][3] ? -DELTA : DELTA); i++; await sleep(TICK_MS); } }
   let n = 0;
   try {
+    // A warm-up (not reported): the first zoom through these scales rasterises names and compiles what it must.
+    say('glbench: warming up (4 s)');
+    { const [start, sunAt, ticks, roadAt] = WARM; place(start); await frame(); const t0 = performance.now(); let i = 0;
+      while (performance.now() - t0 < 4000) { const [x, y] = clientOf(i < 4 * ticks ? sunAt : roadAt); wheel(x, y, (i % (2 * ticks)) < ticks ? -DELTA : DELTA); i++; await sleep(TICK_MS); } }
     for (const [scName, start, at, ticks, pause] of SCENARIOS) for (const [cfName, apply] of CONFIGS) {
       n++;
       say(`glbench ${n}/${total}: ${scName}, ${cfName}  (about ${Math.round((total - n + 1) * (RUN_MS + SETTLE_MS + 300) / 1000)} s left; keep the tab visible)`);
