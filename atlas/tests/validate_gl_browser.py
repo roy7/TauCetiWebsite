@@ -196,7 +196,14 @@ if gpu:
 # antialiasing differs pixel by pixel as much as the specks are bright. Every layer drawn has a
 # control that must fail: it is hidden on the SVG side at a camera where it shows (or the camera is 3 px off).
 DUSTY = {'mean': 3., 'share24': .02}
-LIMITS = {'Sector zoom highlighted': {'mean': .2, 'share24': .0012}, 'Deep zoom': {'mean': .1, 'share24': .0002, 'share12': .0002},
+# The deep cameras (zone 10 and the ±π cut, scale 900): the SVG page's sector rule lies .4-.56 px off the exact line
+# there (merge data, 2026-12-17: per column, GL's line within .013 px of the camera's exact geometry, the SVG's .38-.56
+# px off, as Skia's float device coordinates at 4-6 million px allow), so every pixel along it differs by 15-21 levels
+# (share12 .00057 and .0018; were 1e-6 and 0 with the rules the earlier data put there). share12 per camera, at about
+# 1.2-1.4 times that, each camera's controls judged by its own limits (control's `of`) and still failing
+# (zone: rings hidden .0014, rules hidden share24; cut: 1 px right .0030). Was share12 .0002 for both.
+LIMITS = {'Sector zoom highlighted': {'mean': .2, 'share24': .0012}, 'Deep zoom zone': {'mean': .1, 'share24': .0002, 'share12': .0008},
+          'Deep zoom across': {'mean': .1, 'share24': .0002, 'share12': .0022}, 'Deep zoom': {'mean': .1, 'share24': .0002, 'share12': .0002},
           'Field star': {'mean': .03, 'share8': .0004}, 'Inside an area': {'mean': .5}, 'Near dust': {'block8': .03, 'share12': .004},
           # Step G1b, from the software measurements (each about 1.3 to 2 times what was measured, each control at least
           # 1.5 times over): the landed clouds (whose faint .8 px specks Skia draws fainter, as the dust's), the sun.
@@ -218,12 +225,16 @@ LIMITS = {'Sector zoom highlighted': {'mean': .2, 'share24': .0012}, 'Deep zoom'
           # Routes: block8 as well, as on a real GPU (RTX 2080 Ti) GL's routes match so closely that 20% fainter ones keep
           # share24 at .00096; block8 measured .094 (software) and .071 (GPU), 20% fainter .358 and .344, 20% wider .337.
           'Marks routes': {'mean': .6, 'share24': .0014, 'block8': .2}, 'Marks roadmap': {'mean': .14, 'share24': .002},
-          'Marks figure alone': {'mean': .009, 'block8': .006}, 'Marks figure, its own pixels': {'mean': 2., 'light': .15},
+          # Marks figure alone: mean .009 -> .0135 and Marks deep figure: .0025 -> .0035 (merge data, 2026-12-17: more
+          # figure lines in view; measured .0124 and .0033 at most per channel, max 7 and 4 levels, light within .05%:
+          # the figures' sub-pixel lines antialiased apart along their length, seen in the diff pictures; the 40% fainter
+          # controls .036 and .0093 still fail).
+          'Marks figure alone': {'mean': .0135, 'block8': .006}, 'Marks figure, its own pixels': {'mean': 2., 'light': .15},
           # (figure, its own pixels: measured light .928 of the SVG's, .746 with GL's 20% fainter)
           'Marks layers alone': {'mean': .13, 'share24': .002},
           'Marks papers alone': {'mean': .005, 'block8': .003}, 'Marks disc alone': {'mean': .025, 'block8': .015},
           'Marks deep dashed layer': {'mean': .03, 'share24': .0002}, 'Marks deep solid layer': {'mean': .045, 'share24': .0007},
-          'Marks deep figure': {'mean': .0025, 'block8': .0025}, 'Marks ratio 2 roadmap': {'mean': .07, 'share24': .0011, 'block8': .04},
+          'Marks deep figure': {'mean': .0035, 'block8': .0025}, 'Marks ratio 2 roadmap': {'mean': .07, 'share24': .0011, 'block8': .04},
           'Marks phone roadmap open': {'mean': .55, 'share24': .003},
           'Marks deep route': {'mean': .02, 'block8': .006}, 'Marks deep route, its level made again': {'mean': .02, 'block8': .006}, 'Marks just under the resolve size': {'mean': .1, 'share12': .0012},
           'Marks just over the resolve size': {'mean': .12, 'share24': .0005},
@@ -559,7 +570,7 @@ def screenshots(browser):
             numbers['GL frame at the deep camera (software GL)'] = gl.evaluate("() => TauExplorer.graph.debugState().gl")
         record(within(name), passes(result, name), result)
     # Controls: a layer missing or misplaced must fail the thresholds of its camera.
-    def control(name, camera, highlight, hide, shift=0):
+    def control(name, camera, highlight, hide, shift=0, of=None):
         for page in (svg, gl):
             page.evaluate("id => { TauExplorer.graph.select(id); }", highlight)
         moved = dict(camera); moved['x'] += shift
@@ -574,13 +585,13 @@ def screenshots(browser):
         result = compare('Control ' + name, a, b, keep=False)
         if style:
             style.evaluate("e => e.remove()")
-        record('Control %s fails the thresholds of its camera' % name, not passes(result, name), result)
+        record('Control %s fails the thresholds of its camera' % name, not passes(result, of or name), result)
     control('Overview, the SVG dust hidden', cams['overview'], None, '.tau-dust')
     control('Sector zoom, the GL camera 3 px right', cams['sectorLarge'], None, None, 3)
     control('Sector zoom highlighted, the SVG outline hidden', cams['sectorSmall'], cams['smallId'], '.tau-galaxy-ring')
-    control('Deep zoom, the SVG rules hidden', cams['deep'], None, '.tau-sector-rule')
-    control('Deep zoom, the SVG distance rings hidden', cams['deep'], None, '.tau-distance-ring')
-    control('Deep zoom across the cut, the GL camera 1 px right', cams['cut'], None, None, 1)
+    control('Deep zoom, the SVG rules hidden', cams['deep'], None, '.tau-sector-rule', of=deep)
+    control('Deep zoom, the SVG distance rings hidden', cams['deep'], None, '.tau-distance-ring', of=deep)
+    control('Deep zoom across the cut, the GL camera 1 px right', cams['cut'], None, None, 1, of='Deep zoom across the cut')
     control('Field star, the SVG field stars hidden', cams['field'], None, '.tau-field')
     control('Inside an area, the SVG tints hidden', cams['tint'], None, '.tau-galaxy-disc')
     # The disk open: the sector rules start at its rim (setDisk), seen close up where a major rule meets it (the disk's
