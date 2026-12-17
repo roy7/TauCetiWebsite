@@ -2345,12 +2345,13 @@ def flags_back(*keys):
 KNOWN_PREFIXES = {
     # G4 checkpoint 2 (rh-b): the release of a pan drag over the open disk. graph.js's render at a drag's release keeps the
     # released wide scene (cullRect: the sliding pan's overscan), and its collectScene writes an area's headingVisible for
-    # every area of that scene within its reach and 40 / k of the view and 15% (close); the GL page has no overscan and
-    # writes the flags of the areas its pass culls to the view and 15% (names.js, collect). An area between the two keeps
-    # its last flag on the GL page. Flags only: the names shown (labelBoxes) are compared as at every step.
+    # every area of that scene within its reach and 40 / k of the view and 15% (close), and a roadmap's resolved flag for
+    # every roadmap of that scene; the GL page has no overscan and writes the flags of what its pass culls to the view and
+    # 15% (pass.js, names.js). An object between the two keeps its last flag on the GL page. Flags only: what is drawn,
+    # picked and named (labelBoxes) is compared as at every step.
     ('disk-active-items', 'pan by dragging until '): (
-        'the released drag\'s wide scene (SVG overscan) writes headingVisible of an area just beyond the GL page\'s cull: flags only (G2b, sliding pan)',
-        flags_back('headingVisible', 'labelVisible')),
+        'the released drag\'s wide scene (SVG overscan) writes the flags (headingVisible, resolved) of objects just beyond the GL page\'s cull: flags only (G2b, sliding pan)',
+        flags_back('headingVisible', 'labelVisible', 'resolved', 'nameVisible')),
 }
 
 KNOWN_DIFFERENCES = {
