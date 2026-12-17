@@ -496,6 +496,7 @@
         if (this.destroyed || event.button) return;
         clearTimeout(this.pressTimer);
         this.tooltip.press();
+        this.freshFrame();
         const pick = this.eventPick(event).hit;
         TauGLHover.press(this.hover, pick);
         // A press focuses what it lands on if that has a stop (1.4.6, 5.4); elsewhere the browser's default focuses the body.
@@ -510,6 +511,7 @@
       // comes to the canvas). A release that no click uses is cleared at the next task.
       this.onMouseUp = event => {
         if (this.destroyed || event.button) return;
+        if (event.target === canvas) this.freshFrame();
         TauGLHover.release(this.hover, event.target === canvas ? this.eventPick(event).hit : null, event.target === canvas);
         clearTimeout(this.pressTimer);
         this.pressTimer = setTimeout(() => TauGLHover.cancel(this.hover), 0);
@@ -519,6 +521,7 @@
       this.onClick = event => {
         if (this.destroyed || event.target !== canvas) return;
         clearTimeout(this.pressTimer);
+        this.freshFrame();
         this.clicked(TauGLHover.click(this.hover, this.eventPick(event).hit, Date.now() < this.suppressClicksUntil));
       };
       this.onCancel = () => { this.pointerHit = null; clearTimeout(this.pressTimer); TauGLHover.cancel(this.hover); this.tooltip.hide(); };
@@ -635,6 +638,10 @@
     // ----- hover, clicks, cursor (DESIGN-V2-G2C.md 3, 7) ------------------------------------------------------
     // The graph's state as the hover rules read it.
     hoverView() { return { hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId, diskState: this.diskState, isCoarse: this.isCoarse, pointerAtTravel: this.pointerAtTravel, dragging: !!this.dragging, stale: this.frameStale(), overHovered: this.overHoveredFn || (this.overHoveredFn = (x, y) => this.overHovered(x, y)), sticky: !!this.stickyFocus }; }
+    // A press, release or click picks against the camera as it is, as the SVG page's DOM is at the event: when the last
+    // drawn frame lags it (a travel's step came after it, as before a double click's second press, the first click's
+    // travel begun), the frame is drawn now. A pan drag's moves are picked as before (hover.js, move).
+    freshFrame() { if (!this.destroyed && this.frameStale()) this.render(); }
     // Whether the last drawn frame (what picking reads) lags the camera: a pan's move came after it.
     frameStale() { const c = this.pickInput && this.pickInput.camera, t = this.transform; return !!c && (c.x !== t.x || c.y !== t.y || c.k !== t.k); }
     // graph.js, overHovered (2345-2352), copied as it is (no fit term): whether the client point is over the hovered

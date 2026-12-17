@@ -252,7 +252,8 @@ def two_step(page, layer, parent_pt, parent_label):
     click(page.evaluate(EMPTY), 'empty (deselect) 2')
     click(page.evaluate(AT, layer), 'layer, 1st click 2')
     page.keyboard.press('Escape'); note('Escape 2')
-    # Last (left out of the comparison with SVG: see check_two): a double click on the roadmap round the layer.
+    # Last: a double click on the roadmap round the layer (option off: as SVG, its second click picking after the
+    # first one's travel began).
     click(parent_pt, 'parent double click', double=True)
     return rec
 
@@ -532,10 +533,10 @@ def main():
                 print('ride:', json.dumps({k: (v if not isinstance(v, dict) else {x: v.get(x) for x in ('sel', 'selLink', 'busy', 'k', 'riding')}) for k, v in res['ride'].items()})[:1500])
             if parent:
                 bad += check_two(res['onTwo'])
-                # The double click (last) is left out: GL picks a click against the last drawn frame, so a double click's
-                # second click, before the first one's travel is drawn, finds what the first found (reported, not this
-                # change's).
-                if res['svgTwo'][:-1] != res['offTwo'][:-1]: bad.append('T: option off differs from SVG: ' + str(next(((a, c) for a, c in zip(res['svgTwo'], res['offTwo']) if a != c), None)))
+                # The double click (last) included: a press, release or click on the GL page picks against the camera as
+                # it is (graph-gl.js, freshFrame), so its second click, after the first one's travel began, finds what the
+                # SVG page's does.
+                if res['svgTwo'] != res['offTwo']: bad.append('T: option off differs from SVG: ' + str(next(((a, c) for a, c in zip(res['svgTwo'], res['offTwo']) if a != c), None)))
                 res['dblclick'] = {'svg': res['svgTwo'][-1], 'off': res['offTwo'][-1], 'on': res['onTwo'][-1]}
                 print('double click (svg / off / on):', res['dblclick'])
                 print(f"{'two-step':<24} {'svg (= gl off?)':<58} gl on")
