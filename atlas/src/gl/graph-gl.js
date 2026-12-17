@@ -627,7 +627,9 @@
 
     // ----- hover, clicks, cursor (DESIGN-V2-G2C.md 3, 7) ------------------------------------------------------
     // The graph's state as the hover rules read it.
-    hoverView() { return { hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId, diskState: this.diskState, isCoarse: this.isCoarse, pointerAtTravel: this.pointerAtTravel, dragging: !!this.dragging, overHovered: this.overHoveredFn || (this.overHoveredFn = (x, y) => this.overHovered(x, y)), linkOpen: this.linkOpenId() }; }
+    hoverView() { return { hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId, diskState: this.diskState, isCoarse: this.isCoarse, pointerAtTravel: this.pointerAtTravel, dragging: !!this.dragging, stale: this.frameStale(), overHovered: this.overHoveredFn || (this.overHoveredFn = (x, y) => this.overHovered(x, y)), linkOpen: this.linkOpenId() }; }
+    // Whether the last drawn frame (what picking reads) lags the camera: a pan's move came after it.
+    frameStale() { const c = this.pickInput && this.pickInput.camera, t = this.transform; return !!c && (c.x !== t.x || c.y !== t.y || c.k !== t.k); }
     // graph.js, overHovered (2345-2352), copied as it is (no fit term): whether the client point is over the hovered
     // object, at least ten pixels round its centre; the box's place is the frame's (frameRect).
     overHovered(clientX, clientY) {
