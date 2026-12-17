@@ -181,16 +181,15 @@ def pick_planet(page, condition, pinned=None, preferred='()=>true'):
 
 
 def open_planet(page, planet_id, tap=False):
- """Open a layer's definition or result as a reader does: by its planet where the map draws planets (the campaign
- map), else by its entry under "Definitions and results" in the open layer's panel: the published pages stop at the
- stars (since 2026-10-23)."""
- target=page.locator(('[data-node-id="%s"] .tau-hit' if PLANETS else '#inspector-content [data-item-id="%s"]')%planet_id).first
+ """Open a layer's definition or result as a reader does: by its entry under "Definitions and results" in the open
+ layer's panel: the map stops at the stars (since 2026-10-23)."""
+ target=page.locator('#inspector-content [data-item-id="%s"]'%planet_id).first
  target.tap() if tap else target.click()
 
 
 def first_planet(page, star):
- """A layer's first definition or result: its first planet where planets are drawn, else the first its panel lists."""
- return page.evaluate("([star, drawn]) => drawn ? TauExplorer.getUniverse().stars.find(s=>s.id===star).planetIds[0] : (TauExplorer.landmarks.find(l=>l.stageId===star)||{}).id",[star,PLANETS])
+ """A layer's first definition or result: the first its panel lists."""
+ return page.evaluate("star => (TauExplorer.landmarks.find(l=>l.stageId===star)||{}).id",star)
 
 
 def pick_formula_planet(page):
@@ -479,7 +478,7 @@ def fit_all(page,touch=False):
 def check_overview(page,scope,touch=False):
  page.evaluate("TauExplorer.navigate({view:'all',id:null,layer:null,selected:null,origin:'all',activity:'all',unmapped:true,references:false})");page.wait_for_timeout(700)
  d=debug(page)
- record(scope+' universe holds every galaxy, roadmap, layer and planet',d['layout']=='universe' and d['counts']['galaxies']==BUILD['areasWithRoadmaps'] and d['counts']['constellations']==BUILD['roadmaps'] and d['counts']['stars']==BUILD.get('mathematicalStars',1594)-BUILD.get('sourceRefinements',0) and (d['counts']['planets']>=3440-BUILD.get('hiddenPlanets',0) if PLANETS else d['counts']['planets']==0))
+ record(scope+' universe holds every galaxy, roadmap, layer and planet',d['layout']=='universe' and d['counts']['galaxies']==BUILD['areasWithRoadmaps'] and d['counts']['constellations']==BUILD['roadmaps'] and d['counts']['stars']==BUILD.get('mathematicalStars',1594)-BUILD.get('sourceRefinements',0))
  # Light: the chart holds only what is in view, a point per roadmap and the names, nothing for the layers, planets or
  # roadmaps out of view. A fixed count (600) stopped fitting once the atlas held more roadmaps than that (2026-12).
  # The roadmaps the page counts as in view are those this suite finds in view itself (below), no more than the data
@@ -733,8 +732,7 @@ def check_zoom_journey(page,scope):
  record(scope+' wheel zoom enters a roadmap constellation',wheel_until(page,'[data-node-id='+json.dumps(ROADMAP)+'] .tau-hit',-100,"TauExplorer.getState().view==='roadmap' && TauExplorer.getState().id==="+json.dumps(ROADMAP)+" && !TauExplorer.getState().layer",attempts=24))
  record(scope+' constellation names and star names are legible and disjoint',labels_are_clean(page) and names_are_unique(page))
  record(scope+' wheel zoom enters a star system',wheel_until(page,'[data-node-id='+json.dumps(STAR)+'] .tau-hit',-300,"TauExplorer.getState().layer==="+json.dumps(STAR)+"",attempts=14))
- if PLANETS:record(scope+' a star system shows its planets',page.locator('.tau-planet').count()>0 and page.locator('.tau-orbit').count()>0)
- else:record(scope+' a layer opened up draws its star and no planets',page.locator('.tau-planet').count()==0 and page.locator('[data-node-id='+json.dumps(STAR)+']').count()>0)
+ record(scope+' a layer opened up draws its star and no planets',page.locator('.tau-planet').count()==0 and page.locator('[data-node-id='+json.dumps(STAR)+']').count()>0)
  page.screenshot(path=str(ROOT/('preview-'+scope.lower().replace(' ','-')+'-star-system.png')),animations='disabled')
  record(scope+' wheel zoom out returns to the roadmap',wheel_until(page,'#graph',300,"TauExplorer.getState().view==='roadmap' && !TauExplorer.getState().layer",attempts=14))
  record(scope+' wheel zoom out returns to the universe',wheel_until(page,'#graph',300,"TauExplorer.getState().view==='all'",attempts=20))
@@ -801,7 +799,7 @@ def check_click_journey(page,scope):
  page.screenshot(path=str(ROOT/('preview-'+scope.lower().replace(' ','-')+'-constellation.png')),animations='disabled')
  page.locator('[data-node-id='+json.dumps(STAR)+'] .tau-hit').click()
  page.wait_for_function("TauExplorer.getState().layer==="+json.dumps(STAR)+"");page.wait_for_timeout(500)
- record(scope+' clicking a star travels to its system and opens the layer',page.locator('#selection-kind').inner_text()=='Layer' and (page.locator('.tau-planet').count()>0)==PLANETS)
+ record(scope+' clicking a star travels to its system and opens the layer',page.locator('#selection-kind').inner_text()=='Layer')
  # Of the blueprint uses and restructure links into a layer, the map draws the four most used (its panel lists
  # them all), so promoted blueprints that cite this layer often leave some undrawn (2026-10-18 to 10-21).
  record(scope+' the selected star shows exactly its prerequisite and consumer links',page.locator('.tau-link').count()==page.evaluate("""star => {
@@ -817,7 +815,7 @@ def check_click_journey(page,scope):
    page.wait_for_function("selector => [...document.querySelectorAll(selector)].some(e=>(e.offsetWidth||e.offsetHeight)&&e.innerText.trim().length>20)",arg=PLANET_MATH,timeout=10000);reads=True
  except Exception:
    reads=False
- record(scope+(' clicking a planet reads its mathematics' if PLANETS else ' a definition in the layer\'s panel reads its mathematics'),reads and page.evaluate("TauExplorer.getState().layer==="+json.dumps(STAR)+""))
+ record(scope+' a definition in the layer\'s panel reads its mathematics',reads and page.evaluate("TauExplorer.getState().layer==="+json.dumps(STAR)+""))
  page.screenshot(path=str(ROOT/('preview-'+scope.lower().replace(' ','-')+'-planet.png')),animations='disabled')
  page.locator('.cosmic-back').click();page.wait_for_function("!TauExplorer.getState().layer");page.wait_for_timeout(400)
  page.locator('.cosmic-back').click();page.wait_for_function("TauExplorer.getState().view==='group'");page.wait_for_timeout(400)
@@ -841,21 +839,12 @@ def check_refinements(page):
  refinement,layer,roadmap=pick['id'],pick['layer'],pick['roadmap']
  page.evaluate("([r,l]) => TauExplorer.navigate({view:'roadmap',id:r,layer:l,selected:l})",[roadmap,layer]);page.wait_for_timeout(800)
  expected=page.evaluate("l => TauExplorer.data.stages.filter(s=>s.expansion&&s.parentStageId===l).length",layer)
- # Count this layer's own refinements by their id prefix: a Tau Ceti stage id carries
- # slashes too, so matching any slash also counts the links a promoted link map adds.
- record('Reviewed source refinements orbit their layer as planets',expected>0 and page.locator('.tau-planet[data-node-id^='+json.dumps(layer+'/')+']').count()==expected)
  record('Refinements are excluded from progress denominators',page.evaluate("([r,x]) => { const st=new Map(TauExplorer.data.stages.map(s=>[s.id,s])); return TauExplorer.progress.roadmapLeaves(r).every(id=>!(st.get(id)||{}).expansion) && TauExplorer.progress.stage(x).status==='unknown'; }",[roadmap,refinement]))
- page.locator('.tau-planet[data-node-id='+json.dumps(refinement)+'] .tau-hit').click();page.wait_for_timeout(400)
+ page.evaluate("x => TauExplorer.openStage(x)",refinement);page.wait_for_timeout(400)
  kind=pick['kind'][:1].upper()+pick['kind'][1:]+' · source refinement'
  record('A refinement planet explains its statement, sources and unchecked status',page.locator('#selection-kind').inner_text()==kind and ' '.join(page.locator('#inspector-content .detail-summary').first.inner_text().split()).startswith(' '.join(pick['statement'].split())[:40]) and page.locator('#inspector-content .reference-works a').count()>0 and 'unchecked' in page.locator('#inspector-content').inner_text())
  record('A layer lists its source decomposition beside its extracted targets',page.evaluate("l => { TauExplorer.openStage(l); return true; }",layer) and (page.wait_for_timeout(400) or True) and 'Source decomposition' in page.locator('#inspector-content').inner_text() and page.locator('#inspector-content .item-link[data-item-id^='+json.dumps(layer+'/')+']').count()==expected)
  record('A roadmap summarises its reviewed expansion',page.evaluate("r => { TauExplorer.openItem(r); return true; }",roadmap) and (page.wait_for_timeout(500) or True) and 'Source expansion' in page.locator('#inspector-content').inner_text() and 'accepted' in page.locator('#inspector-content').inner_text())
- # Deeper zoom keeps adding structure: kind and excerpt, then the refinement's
- # hypotheses, proof steps and checks as moons, and the links among refinements.
- page.evaluate("x => TauExplorer.openStage(x)",refinement);page.wait_for_timeout(600)
- page.evaluate("""x => { const g=TauExplorer.graph,u=TauExplorer.getUniverse(),p=u.byId.get(x),star=u.byId.get(p.starId); const k=g.transformFor({x:star.x-star.room*1.35,y:star.y-star.room*1.35,w:star.room*2.7,h:star.room*2.7}).k*3; (g.zoomHost||g.svg).interrupt(); g.svg.call(g.zoom.transform,d3.zoomIdentity.translate(g.width/2-p.x*k,g.height/2-p.y*k).scale(k)); }""",refinement);page.wait_for_timeout(500)
- record('Deep zoom reveals a refinement\'s kind, excerpt, moons and internal links',page.locator('.tau-label-card[data-label-for='+json.dumps(refinement)+']').count()==1 and page.locator('.tau-moon').count()>0 and page.locator('.tau-system-link').count()>0 and labels_are_clean(page))
- page.screenshot(path=str(ROOT/'preview-deep-zoom.png'),animations='disabled')
  page.screenshot(path=str(ROOT/'preview-refined-layer.png'),animations='disabled')
 def check_catalogue_selection(page,scope,touch=False):
  title=page.evaluate("TauExplorer.data.roadmaps.find(r=>r.id==="+json.dumps(ROADMAP)+").title")
@@ -973,9 +962,6 @@ with sync_playwright() as p:
   page.route('http://**/*',abort_offline)
   page.route('https://**/*',abort_offline)
  page.goto(url,wait_until='load');page.wait_for_function('!!window.TauExplorer',timeout=15000);page.evaluate('() => TauExplorer.lazy.all()')
- # The published pages (Tau Ceti's roadmaps and those proposed) draw no planets: a layer's definitions and results are
- # listed in its panel (src/app.js, PLANETS). The campaign map draws them.
- PLANETS=page.evaluate("!['atlas','tauceti'].includes(TauExplorer.data.variant)")
  # The example star comes from the data: a layer the audit finds already built is not drawn.
  # The example roadmap comes from the data: the campaign's AnalyticNumberTheory while the map has it; on the atlas
  # (Tau Ceti's roadmaps and those proposed in pull requests, since 2026-10-21), the Tau Ceti roadmap with ten or more
@@ -983,7 +969,7 @@ with sync_playwright() as p:
  # and no parent roadmap, since its back steps lead through the area (a sub-roadmap's lead through its parent).
  ROADMAP=page.evaluate("""() => { const u=TauExplorer.getUniverse(); if(u.byId.has('AnalyticNumberTheory'))return 'AnalyticNumberTheory';
   const lit=new Set(TauExplorer.landmarks.map(l=>l.stageId)),rich=new Map(),links=new Map();
-  for(const s of u.stars)if(s.planetIds.length||lit.has(s.id))rich.set(s.constellationId,(rich.get(s.constellationId)||0)+1);
+  for(const s of u.stars)if(lit.has(s.id))rich.set(s.constellationId,(rich.get(s.constellationId)||0)+1);
   for(const e of TauExplorer.data.edges)for(const id of [e.source,e.target])links.set(id,(links.get(id)||0)+1);
   return TauExplorer.data.roadmaps.filter(r=>r.origin==='tauceti'&&!r.parentRoadmapId&&rich.get(r.id)>=10).map(r=>r.id)
    .sort((a,b)=>(links.get(b)||0)-(links.get(a)||0)||rich.get(b)-rich.get(a)||(a<b?-1:1))[0]; }""")
@@ -991,7 +977,7 @@ with sync_playwright() as p:
  PAPERS=page.evaluate("TauExplorer.data.papers.length>0")
  REFINED=page.evaluate("TauExplorer.data.stages.some(s=>s.expansion&&!s.expansion.blueprint)")
  PROPOSALS=page.evaluate("!!TauExplorer.data.proposals")
- STAR=page.evaluate("id => { const lit=new Set(TauExplorer.landmarks.map(l=>l.stageId)),s=TauExplorer.getUniverse().stars.filter(x=>x.constellationId===id&&(x.planetIds.length||lit.has(x.id))).map(x=>x.id).sort(); return s[0]; }",ROADMAP)
+ STAR=page.evaluate("id => { const lit=new Set(TauExplorer.landmarks.map(l=>l.stageId)),s=TauExplorer.getUniverse().stars.filter(x=>x.constellationId===id&&lit.has(x.id)).map(x=>x.id).sort(); return s[0]; }",ROADMAP)
  if overview_only:
   run_overview_checks(page,browser)
   record('No application exceptions',not errors)
@@ -1045,18 +1031,11 @@ with sync_playwright() as p:
  record('Planet label overrides refer to existing mathematical targets',page.evaluate("() => {const ids=new Set(TauLandmarks.build(TauExplorer.data).map(x=>x.id)),labels=TauExplorer.data.landmarkLabels;return Object.keys(labels).length>0 && Object.keys(labels).every(id=>ids.has(id))}"))
  named=pick_formula_planet(page)
  page.evaluate("id => TauExplorer.openStage(id)",named['stageId']);page.wait_for_timeout(700)
- if not PLANETS:
-  record('A formula target has a short plain name in its layer\'s panel',page.evaluate(r"""id => {
-   const item=TauExplorer.landmarks.find(x=>x.id===id),title=TauExplorer.presentation.landmarkTitle(item),entry=document.querySelector('#inspector-content [data-item-id="'+CSS.escape(id)+'"]');
-   return title.length<60&&!/[\\${}^_]/.test(title)&&!!entry&&entry.textContent.replace(/\s/g,'').includes(title.replace(/\s/g,''));
-  }""",named['id']))
- open_planet(page,named['id']);page.wait_for_timeout(400)
- if PLANETS:record('Formula planet uses a short plain name in the map and SVG',page.evaluate(r"""id => {
-  const item=TauExplorer.landmarks.find(x=>x.id===id),title=TauExplorer.presentation.landmarkTitle(item),node=TauExplorer.getUniverse().byId.get(id);
-  const svg=new DOMParser().parseFromString(TauExplorer.graph.exportSVG(),'image/svg+xml');
-  const caption=Array.from(svg.querySelectorAll('[data-label-for]')).find(e=>e.getAttribute('data-label-for')===id)?.querySelector('text');
-  return title.length<60&&!/[\\${}^_]/.test(title)&&node.label===title&&caption&&caption.textContent.replace(/\s/g,'')===title.replace(/\s/g,'')&&!svg.querySelector('parsererror');
+ record('A formula target has a short plain name in its layer\'s panel',page.evaluate(r"""id => {
+  const item=TauExplorer.landmarks.find(x=>x.id===id),title=TauExplorer.presentation.landmarkTitle(item),entry=document.querySelector('#inspector-content [data-item-id="'+CSS.escape(id)+'"]');
+  return title.length<60&&!/[\\${}^_]/.test(title)&&!!entry&&entry.textContent.replace(/\s/g,'').includes(title.replace(/\s/g,''));
  }""",named['id']))
+ open_planet(page,named['id']);page.wait_for_timeout(400)
  record('Opening a named planet renders its preserved source formula',page.locator('.landmark-description math').count()>0 and page.locator('.landmark-description math').first.evaluate('(e)=>e.getBoundingClientRect().width>30 && e.getBoundingClientRect().height>10') and page.locator('.landmark-description .katex-error').count()==0 and page.evaluate(r"""id => {
   const item=TauExplorer.landmarks.find(x=>x.id===id),roadmap=TauExplorer.data.roadmaps.find(x=>x.id===item.roadmapId);
   // A proposed roadmap's README is read from its pull request's branch (src/live.js), so its landmarks record no line;
@@ -1070,7 +1049,7 @@ with sync_playwright() as p:
  page.screenshot(path=str(ROOT/'preview-formula-planet.png'),animations='disabled')
  # A layer with no recorded status: the example roadmap's if it has one, else the first such layer with planets of a
  # roadmap whose README the page carries (on the atlas a proposed roadmap's is read from GitHub, and this pass is offline).
- S=page.evaluate("() => { const u=TauExplorer.getUniverse(),lit=new Set(TauExplorer.landmarks.map(l=>l.stageId)),blank=x=>(x.planetIds.length||lit.has(x.id))&&TauExplorer.progress.stage(x.id).status==='unknown',carried=x=>(TauExplorer.data.roadmaps.find(r=>r.id===x.constellationId)||{}).origin!=='proposed'; const star=u.stars.find(x=>x.constellationId==="+json.dumps(ROADMAP)+"&&blank(x))||u.stars.filter(x=>blank(x)&&carried(x)).sort((a,b)=>a.id<b.id?-1:1)[0]; window.__blankStage=star?star.id:null; return window.__blankStage; }")
+ S=page.evaluate("() => { const u=TauExplorer.getUniverse(),lit=new Set(TauExplorer.landmarks.map(l=>l.stageId)),blank=x=>lit.has(x.id)&&TauExplorer.progress.stage(x.id).status==='unknown',carried=x=>(TauExplorer.data.roadmaps.find(r=>r.id===x.constellationId)||{}).origin!=='proposed'; const star=u.stars.find(x=>x.constellationId==="+json.dumps(ROADMAP)+"&&blank(x))||u.stars.filter(x=>blank(x)&&carried(x)).sort((a,b)=>a.id<b.id?-1:1)[0]; window.__blankStage=star?star.id:null; return window.__blankStage; }")
  record('A layer with no recorded status is on the map',bool(S))
  page.evaluate("TauExplorer.openStage(window.__blankStage)");page.wait_for_timeout(600)
  record('Central layer star exposes progress controls',page.get_by_label('Layer status',exact=True).is_visible())
@@ -1107,7 +1086,7 @@ with sync_playwright() as p:
  record('Nested roadmap collection frames all its child constellations',page.evaluate("TauExplorer.getState().view==='collection' && TauExplorer.getUniverse().constellations.filter(c=>c.parentRoadmapId==='tauceti:TauCetiRoadmap/RepresentationTheory').length===TauExplorer.data.roadmaps.filter(r=>r.parentRoadmapId==='tauceti:TauCetiRoadmap/RepresentationTheory').length && TauExplorer.data.roadmaps.filter(r=>r.parentRoadmapId==='tauceti:TauCetiRoadmap/RepresentationTheory').length>=11"))
  page.evaluate("TauExplorer.navigate({view:'all',id:null,layer:null,selected:null,origin:'all',unmapped:false})");page.wait_for_timeout(500)
  record('All roadmaps and all roadmap edges available',page.evaluate('TauExplorer.getGraph().nodes.length===%d && TauExplorer.getGraph().edges.length===%d'%(BUILD['roadmaps'],BUILD.get('roadmapEdges',1011))))
- record('All positions finite',page.evaluate("() => { const u=TauExplorer.getUniverse(); return [...u.galaxies,...u.constellations,...u.stars,...u.planets].every(n=>Number.isFinite(n.x)&&Number.isFinite(n.y)); }"))
+ record('All positions finite',page.evaluate("() => { const u=TauExplorer.getUniverse(); return [...u.galaxies,...u.constellations,...u.stars].every(n=>Number.isFinite(n.x)&&Number.isFinite(n.y)); }"))
  page.screenshot(path=str(ROOT/'preview-all.png'),animations='disabled')
  page.locator('.tau-label-galaxy').first.click();page.wait_for_timeout(500)
  record('Area heading opens its subject',page.evaluate("TauExplorer.getState().view==='group'") and page.locator('#selection-kind').inner_text()=='Subject')
@@ -1168,12 +1147,8 @@ with sync_playwright() as p:
   record('Phone tap enters a roadmap constellation',mp.evaluate("TauExplorer.graph.debugState().visible.stars>=10"))
   mp.locator('[data-node-id='+json.dumps(STAR)+'] .tau-hit').tap()
   mp.wait_for_function("TauExplorer.getState().layer==="+json.dumps(STAR)+"");mp.wait_for_timeout(600)
-  record('Phone tap enters a star system',(mp.locator('.tau-planet').count()>0)==PLANETS and mp.locator('#selection-kind').inner_text()=='Layer')
+  record('Phone tap enters a star system',mp.locator('#selection-kind').inner_text()=='Layer')
   planet=first_planet(mp,STAR)
-  if PLANETS:
-   pinch_gesture(mp,touch,'[data-node-id="'+planet+'"] .tau-hit',1.12)
-   record('Phone pinch over a planet does not open it',mp.evaluate("TauExplorer.getState().selected==="+json.dumps(STAR)+""))
-   mp.wait_for_timeout(800)
   open_planet(mp,planet,tap=True)
   try:
    mp.locator(PLANET_MATH).first.wait_for(state='visible',timeout=10000);opened=True
