@@ -1535,11 +1535,14 @@
       return lines;
     }
     // The frame's disk items for picking (pick.js, diskItems): the list, the dots' places (toFixed(2), as the SVG's hit
-    // paths have them) and the disk's scale as drawn; null with none drawn.
+    // paths have them), the disk's scale as drawn, the cores' widths, growth and the item highlighted (the halos' reach);
+    // null with none drawn.
     diskPick() {
       const disk = this.scene && this.scene.disk, n = this.diskCount || 0;
       if (!disk || !n) return null;
-      return { list: this.diskItems, count: n, x: disk.px, y: disk.py, s: (this.diskDrawn || TauGLDisk.look(this.diskState)).s, ids: disk.ids, where: this.diskWhere };
+      const active = this.activeId();
+      return { list: this.diskItems, count: n, x: disk.px, y: disk.py, s: (this.diskDrawn || TauGLDisk.look(this.diskState)).s, ids: disk.ids, where: this.diskWhere,
+        width: disk.width, grow: TauGLDisk.grow(this.transform.k, this.diskScale()), active: active != null && disk.index.has(active) ? disk.index.get(active) : -1 };
     }
     // The disk's items' stops (DESIGN-V2-G4.md 4, 10.3): each drawn item, its name (made once per item: pick.js,
     // diskLabel) and its core's box, in the list's order.

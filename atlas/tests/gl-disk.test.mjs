@@ -208,6 +208,12 @@ test('a disk item\'s hit: within 7 px of its dot at the scale drawn, the item dr
   const small = diskFrame({ items, fit: .5 });
   assert.equal(pick(250 + 100, 250 + 6.9, small), 'a/disk');
   assert.equal(pick(250 + 100, 250 + 7.2, small), null);
+  // A large core's halo (3.4 times its width across) takes the pointer beyond 7 px (its stroke is painted).
+  const big = diskFrame({ items: [{ id: 'a', x: 200, y: 0 }] });
+  big.diskItems.width = Float64Array.of(2.7); big.diskItems.grow = Math.sqrt(3); big.diskItems.active = -1;
+  assert.equal(pick(500 + 200, 507.9, big), 'a/disk', 'a halo of radius 7.95');
+  assert.equal(pick(500 + 200, 508.0, big), null);
+  assert.equal(pick(500 + 200, 507.9, { ...big, test: { diskNoHalo: true } }), null, 'a control: no halo');
   // present: an item while the frame lists it.
   const p = PK.at(f, 705, 500);
   assert.equal(PK.present(f, p), true);

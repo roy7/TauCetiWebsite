@@ -75,7 +75,10 @@
   }
   const band = test => test.band === undefined ? BAND : test.band, grow = test => test.radius || 1;
   // A disk item's hit (graph.js 1006-1008): a 14 px non-scaling round stroke on a path of no length at its dot (toFixed(2)
-  // places, times the disk's scale as drawn): within DISK_HIT px of it, no band (a stroked hit). The item drawn last wins.
+  // places, times the disk's scale as drawn): within DISK_HIT px of it, no band (a stroked hit); and its star's own dots
+  // take the pointer where painted (paths: pointer-events visiblePainted, a stroke at opacity 0 included), so its halo
+  // (3.4 times the core's width across) reaches farther for a large core (checkpoint 2: the SVG page picked landmarks
+  // 7.3-7.7 px out at three times the framing): the radius is the larger. The item drawn last wins.
   // Inside the sun's hit nothing (sticky's diskDot only). Under 160 px the SVG page paints the disk's non-scaling strokes
   // at their own widths, not times the box's fit (G4 checkpoint 1: its dots there as bright as GL's unscaled ones), and
   // hit-tests the strokes it paints: the radius is not scaled either (10.6's default changed; test.diskFit: times it).
@@ -88,8 +91,11 @@
       const sun = input.sun, mx = ((x - fit.x) / f - t.x) / t.k, my = ((y - fit.y) / f - t.y) / t.k;
       if (Math.hypot(sun.x - mx, sun.y - my) <= sun.r * 2.1 * grow(test) + band(test)) return null;
     }
-    const r = (test.diskRadius || DISK_HIT) * (test.diskFit ? f : 1), r2 = r * r, list = D.list, X = D.x, Y = D.y;
-    const hit = p => { const i = list[p], dx = ax + X[i] * kf - x, dy = ay + Y[i] * kf - y; return dx * dx + dy * dy <= r2; };
+    const r = (test.diskRadius || DISK_HIT) * (test.diskFit ? f : 1), list = D.list, X = D.x, Y = D.y, W = D.width, g = D.grow || 1;
+    const hit = p => {
+      const i = list[p], dx = ax + X[i] * kf - x, dy = ay + Y[i] * kf - y, halo = W && !test.diskNoHalo ? 1.7 * W[i] * g * (i === D.active ? 1.25 : 1) : 0, R = Math.max(r, halo);
+      return dx * dx + dy * dy <= R * R;
+    };
     let p = -1;
     if (test.firstWins) { for (let q = 0; q < D.count; q++) if (hit(q)) { p = q; break; } }
     else for (let q = D.count - 1; q >= 0; q--) if (hit(q)) { p = q; break; }
@@ -259,8 +265,8 @@
     // G4: the disk's items (their groups have click handlers), under the sun: their hit's circle (DISK_HIT px).
     const D = input.diskItems;
     if (D && D.count && !test.touchNoDisk) {
-      const dr = (test.diskRadius || DISK_HIT) * (test.diskFit ? f : 1);
-      for (let p = D.count - 1; p >= 0; p--) { const i = D.list[p]; circle('disk', i, D.x[i] * D.s, D.y[i] * D.s, dr); }
+      const dr = (test.diskRadius || DISK_HIT) * (test.diskFit ? f : 1), W = D.width, g = D.grow || 1;
+      for (let p = D.count - 1; p >= 0; p--) { const i = D.list[p]; circle('disk', i, D.x[i] * D.s, D.y[i] * D.s, Math.max(dr, W ? 1.7 * W[i] * g * (i === D.active ? 1.25 : 1) : 0)); }
     }
     if (bestTier === null) return null;
     if (bestTier === 'disk') return { hit: { id: D.ids[bestIndex], kind: 'mathlib', tier: 'disk', index: bestIndex }, x: bestX, y: bestY };
