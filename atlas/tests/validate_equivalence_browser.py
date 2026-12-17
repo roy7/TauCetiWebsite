@@ -1327,7 +1327,7 @@ class Run:
             st = a['state']
             print(f'     {self.count:3d} {name}  [hovered {st["hoveredId"]}, selected {st["selectedId"]}, focus {st["focus"]}, stops {len(a["stops"])}]'
                   + (f'  differs: {len(problems)}' if problems else ''), flush=True)
-        known = KNOWN_DIFFERENCES.get((self.seq, name)) if RENDERERS == ('svg', 'gl') else None
+        known = (KNOWN_DIFFERENCES.get((self.seq, name)) or next((v for (q, prefix), v in KNOWN_PREFIXES.items() if q == self.seq and name.startswith(prefix)), None)) if RENDERERS == ('svg', 'gl') else None
         if problems and known:
             # A declared difference (KNOWN_DIFFERENCES): only if its matcher finds it and nothing else differs. Every
             # problem so excused is said, and the sequence goes on (the next step puts the state back).
@@ -2329,6 +2329,30 @@ def gl_picks_paper(paper):
 # Declared differences between the SVG and the GL page (svg,gl only), by (sequence, step name): (why, matcher). The
 # matcher (gl_picks_paper) takes the expected difference out of the head's record; the step passes as declared only if
 # the records are then equal, and every problem so excused is printed; any other difference still stops the sequence.
+def flags_back(*keys):
+    """A matcher: the head's name flags (debugState()'s keys given) that differ from the base's put back; None if none differ."""
+    def match(a, b):
+        b2, put = json.loads(json.dumps(b)), []
+        for k in keys:
+            if a['query'].get(k) != b['query'].get(k):
+                diff = [i for i, (x, y) in enumerate(zip(a['query'][k], b['query'][k])) if x != y]
+                b2['query'][k] = a['query'][k]; put.append(f'debugState().{k} at {diff[:6]}')
+        return (b2, put) if put else None
+    return match
+
+
+# Declared differences met at steps whose names start with a prefix (data-dependent names): (sequence, prefix) -> (why, matcher).
+KNOWN_PREFIXES = {
+    # G4 checkpoint 2 (rh-b): the release of a pan drag over the open disk. graph.js's render at a drag's release keeps the
+    # released wide scene (cullRect: the sliding pan's overscan), and its collectScene writes an area's headingVisible for
+    # every area of that scene within its reach and 40 / k of the view and 15% (close); the GL page has no overscan and
+    # writes the flags of the areas its pass culls to the view and 15% (names.js, collect). An area between the two keeps
+    # its last flag on the GL page. Flags only: the names shown (labelBoxes) are compared as at every step.
+    ('disk-active-items', 'pan by dragging until '): (
+        'the released drag\'s wide scene (SVG overscan) writes headingVisible of an area just beyond the GL page\'s cull: flags only (G2b, sliding pan)',
+        flags_back('headingVisible', 'labelVisible')),
+}
+
 KNOWN_DIFFERENCES = {
     ('touch-hits', 'tap test:paper-1 ray 2, outside its edge'): (
         'SVG: the tap selects nothing (Blink\'s touch adjustment scores the roadmap group\'s DOM box, disc and select ring, '
