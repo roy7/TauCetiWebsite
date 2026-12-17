@@ -6,7 +6,7 @@
    baseline (a draw pass off, the map cache off, half the device pixel ratio). */
 (async function () {
   'use strict';
-  const RUN_MS = 6000, SETTLE_MS = 1000, TICK_MS = 33, DELTA = 100;
+  const RUN_MS = 5000, SETTLE_MS = 1000, TICK_MS = 33, DELTA = 100;
   const g = window.TauExplorer && TauExplorer.graph;
   if (!g || !g.gl) { alert('glbench: open the atlas with #renderer=gl first'); return; }
   // A build without graph.timing (an older site): the frame's total and GPU ms only, no phases.
@@ -49,7 +49,6 @@
     ['links+live off', () => [patch(g, 'linkPass', noop), patch(g, 'livePass', noop), ...drawsOff(['links', 'live'])()]],
     ['dust off', drawsOff(['dust'])],
     ['landed off', drawsOff(['landed'])],
-    ['field+guides off', drawsOff(['field', 'polar'])],
     ['marks off', drawsOff(['roadmaps', 'stars', 'artefacts', 'strokes'])],
     ['half pixel ratio', () => {
       const own = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio'), ratio = window.devicePixelRatio || 1;
@@ -57,7 +56,9 @@
       g.sizeCanvas();
       return [() => { if (own) Object.defineProperty(window, 'devicePixelRatio', own); else delete window.devicePixelRatio; g.sizeCanvas(); }];
     }],
-    ['baseline again', () => []]
+    // The work done when a zoom comes to rest: the keyboard stops' layer, and the page's panels (app.js, onFocus).
+    ['stops off', () => [patch(g, 'scheduleStops', noop)]],
+    ['panel off', () => g.options && g.options.onFocus ? [patch(g.options, 'onFocus', noop)] : []]
   ];
 
   // ----- the scenarios: a start camera (map point at the box's centre, scale), the zoom's point, ticks in then out -----
@@ -76,23 +77,28 @@
   const SCENARIOS = [
     ['A sun in/out', { x: sun.x, y: sun.y, k: aLow }, { x: sun.x, y: sun.y }, aTicks],
     ['B away', { x: far.x, y: far.y, k: bLow }, { x: far.x, y: far.y }, aTicks],
-    ['C way in/out', null, { x: road.x, y: road.y }, ticksFor(over.k, 300)]
+    ['C way in/out', null, { x: road.x, y: road.y }, ticksFor(over.k, 300)],
+    // D: as a hand zooms: bursts of 6 ticks, in then out, with 250 ms pauses (a wheel gesture ends 150 ms after its
+    // last event), from the overview about a point off the centre.
+    ['D bursts with pauses', null, 'offset', 6, 250]
   ];
+  // window.glbenchOnly = 'D' (or 'A,D') before the import: only those scenarios.
+  if (window.glbenchOnly) { const keep = String(window.glbenchOnly).split(',').map(x => x.trim().toUpperCase()); for (let i = SCENARIOS.length - 1; i >= 0; i--) if (!keep.includes(SCENARIOS[i][0][0])) SCENARIOS.splice(i, 1); }
   const place = start => {
     const t = start ? d3.zoomIdentity.translate(g.width / 2 - start.x * start.k, g.height / 2 - start.y * start.k).scale(start.k) : over;
     g.travel(t, false); g.render();
   };
-  const clientOf = p => { const r = g.container.getBoundingClientRect(), t = g.transform; return [r.left + t.x + p.x * t.k, r.top + t.y + p.y * t.k]; };
+  const clientOf = p => { if (p === 'offset') { const r = g.container.getBoundingClientRect(); return [r.left + r.width * .62, r.top + r.height * .4]; } const r = g.container.getBoundingClientRect(), t = g.transform; return [r.left + t.x + p.x * t.k, r.top + t.y + p.y * t.k]; };
   const wheel = (x, y, dy) => g.container.dispatchEvent(new WheelEvent('wheel', { deltaY: dy, deltaMode: 0, clientX: x, clientY: y, bubbles: true, cancelable: true, view: window }));
 
   const pct = (list, p) => { if (!list.length) return null; const s = list.slice().sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.round(p * (s.length - 1)))]; };
   const r1 = v => v == null ? null : Math.round(v * 10) / 10, r2 = v => v == null ? null : Math.round(v * 100) / 100;
   const debug = gl.getExtension('WEBGL_debug_renderer_info');
   const result = {
-    bench: 'atlas-gl-zoom-1', at: new Date().toISOString(), userAgent: navigator.userAgent,
+    bench: 'atlas-gl-zoom-2', at: new Date().toISOString(), userAgent: navigator.userAgent,
     renderer: debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER), vendor: debug ? gl.getParameter(debug.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR),
     gpuTimer: !!gl.getExtension('EXT_disjoint_timer_query_webgl2'), phaseTimers, page: location.pathname, devicePixelRatio: window.devicePixelRatio, box: [g.width, g.height], canvas: [gl.drawingBufferWidth, gl.drawingBufferHeight],
-    runMs: RUN_MS, tickMs: TICK_MS, scenarios: SCENARIOS.map(([name, start, at, ticks]) => ({ name, start, at, ticks })), runs: []
+    runMs: RUN_MS, tickMs: TICK_MS, scenarios: SCENARIOS.map(([name, start, at, ticks, pause]) => ({ name, start, at, ticks, pause: pause || 0 })), runs: []
   };
   const total = SCENARIOS.length * CONFIGS.length, seconds = Math.round(total * (RUN_MS + SETTLE_MS + 300) / 1000) + 6;
   say(`glbench: ${total} runs, about ${Math.round(seconds / 6) / 10} min. Keep this tab visible and the mouse off the map.` + (result.gpuTimer ? '' : '\nNo GPU timer (EXT_disjoint_timer_query_webgl2) in this browser: GPU ms not measured.'));
@@ -105,7 +111,7 @@
     while (performance.now() - t0 < 4000) { const [x, y] = clientOf(SCENARIOS[i < 4 * SCENARIOS[0][3] ? 0 : 2][2]); wheel(x, y, (i % (2 * SCENARIOS[0][3])) < SCENARIOS[0][3] ? -DELTA : DELTA); i++; await sleep(TICK_MS); } }
   let n = 0;
   try {
-    for (const [scName, start, at, ticks] of SCENARIOS) for (const [cfName, apply] of CONFIGS) {
+    for (const [scName, start, at, ticks, pause] of SCENARIOS) for (const [cfName, apply] of CONFIGS) {
       n++;
       say(`glbench ${n}/${total}: ${scName}, ${cfName}  (about ${Math.round((total - n + 1) * (RUN_MS + SETTLE_MS + 300) / 1000)} s left; keep the tab visible)`);
       const undo = apply();
@@ -116,7 +122,7 @@
       while (performance.now() - t0 < RUN_MS) {
         const [x, y] = clientOf(at), inward = (i % (2 * ticks)) < ticks;
         wheel(x, y, inward ? -DELTA : DELTA); i++;
-        await sleep(TICK_MS);
+        await sleep(pause && i % ticks === 0 ? pause : TICK_MS);
       }
       const t1 = performance.now(), buffer = [gl.drawingBufferWidth, gl.drawingBufferHeight];
       await sleep(300);
@@ -133,6 +139,7 @@
         cpuMedian: r2(pct(cpu, .5)), cpuP90: r2(pct(cpu, .9)), cpuMax: r1(cpu.length ? Math.max(...cpu) : null),
         gpuMedian: r2(pct(gpu, .5)), gpuP90: r2(pct(gpu, .9)), gpuMax: r1(gpu.length ? Math.max(...gpu) : null), gpuFrames: gpu.length,
         longTasks: st.long.filter(([t]) => t >= t0 && t <= t1).map(([, d]) => Math.round(d)), topPhases: top });
+      const last = result.runs[result.runs.length - 1]; last.longCount = last.longTasks.length; last.longMax = last.longTasks.length ? Math.max(...last.longTasks) : 0;
       g.timing(false);
       undo.forEach(f => f());
       g.render();
@@ -146,10 +153,10 @@
   }
 
   // ----- the report -----
-  const head = ['scenario', 'config', 'frames', 'gap p50', 'p90', 'p99', 'max', '>34', '>100', 'cpu p50', 'cpu max', 'gpu p50', 'gpu p90', 'gpu max', 'top phase (mean ms)'];
-  const rows = result.runs.map(r => [r.scenario, r.config, r.frames, r.gapMedian, r.gapP90, r.gapP99, r.gapMax, r.gapsOver34, r.gapsOver100, r.cpuMedian, r.cpuMax, r.gpuMedian, r.gpuP90, r.gpuMax, r.topPhases[0] ? r.topPhases[0].phase + ' ' + r.topPhases[0].mean : '']);
+  const head = ['scenario', 'config', 'frames', 'gap p50', 'p90', 'p99', 'max', '>34', '>100', 'cpu p50', 'cpu max', 'gpu p50', 'gpu p90', 'gpu max', 'long', 'long max', 'top phase (mean ms)'];
+  const rows = result.runs.map(r => [r.scenario, r.config, r.frames, r.gapMedian, r.gapP90, r.gapP99, r.gapMax, r.gapsOver34, r.gapsOver100, r.cpuMedian, r.cpuMax, r.gpuMedian, r.gpuP90, r.gpuMax, r.longCount, r.longMax, r.topPhases[0] ? r.topPhases[0].phase + ' ' + r.topPhases[0].mean : '']);
   const widths = head.map((h, i) => Math.max(String(h).length, ...rows.map(r => String(r[i] == null ? '-' : r[i]).length)));
-  const fmt = r => r.map((v, i) => String(v == null ? '-' : v)[i < 2 || i === 14 ? 'padEnd' : 'padStart'](widths[i])).join('  ');
+  const fmt = r => r.map((v, i) => String(v == null ? '-' : v)[i < 2 || i === 16 ? 'padEnd' : 'padStart'](widths[i])).join('  ');
   table.textContent = '\n' + [fmt(head), ...rows.map(fmt)].join('\n') + '\n\n' + result.renderer + '  dpr ' + result.devicePixelRatio + '  canvas ' + result.canvas.join('x') + (result.gpuTimer ? '' : '  (no GPU timer)') + (result.error ? '\nERROR: ' + result.error : '');
   const json = JSON.stringify(result);
   window.glbenchResult = result;
