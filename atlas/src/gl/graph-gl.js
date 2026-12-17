@@ -1676,31 +1676,35 @@
       return { pairs: out, next: 0 };
     }
     // Idle names (idleNames): the open disk's item names (landmarks, then the header items, most important first: the
-    // order the solver names them in) wrapped, interned and measured in idle slices of at most IDLE_NAMES_MS, so that
-    // the first frame at a fine scale (its 180 candidates) finds their widths ready. Waits while the camera moves or a
-    // frame is due; stops when the disk closes (and starts again at the next opening). The rasters stay per frame.
-    scheduleIdleNames() {
+    // order the solver names them in, scene.js ranking) wrapped, interned and measured in idle slices of at most IDLE_NAMES_MS, so that
+    // the first frame at a fine scale (its 180 candidates) finds their widths ready. Waits while the camera moves, the
+    // disk animates or the tab is hidden; stops when the disk closes (and starts again at the next opening). The rasters stay per frame.
+    scheduleIdleNames(later) {
       if (!window.requestIdleCallback) return;
-      this.idleNamesJob = window.requestIdleCallback(deadline => this.idleNamesSlice(deadline), { timeout: 1000 });
+      // Waiting (review N3): a short timer first while the camera moves or the tab is hidden, then the next idle period
+      // (no timeout: the work never forces itself into a busy frame).
+      if (later) { this.idleNamesJob = setTimeout(() => { this.idleNamesJob = null; if (!this.destroyed) this.scheduleIdleNames(); }, later); this.idleNamesTimer = true; return; }
+      this.idleNamesTimer = false;
+      this.idleNamesJob = window.requestIdleCallback(deadline => this.idleNamesSlice(deadline));
     }
     idleNamesSlice(deadline) {
       this.idleNamesJob = null;
       const disk = this.scene && this.scene.disk;
       if (this.destroyed || !disk || this.diskState !== 'open' || !this.idleNames || this.idleNamesFor === disk) return;
-      if (this.moving() || this.busy || this.renderScheduled || this.diskAnimating) { this.scheduleIdleNames(); return; }
+      if (this.moving() || this.busy || this.diskAnimating) { this.scheduleIdleNames(200); return; }
+      if (document.hidden) { this.scheduleIdleNames(1000); return; }
+      if (deadline.timeRemaining() < 2) { this.scheduleIdleNames(); return; }
+      // The solver's order (scene.js, ranking: landmarks, then by importance), read in place: nothing sorted or made.
       let job = this.idleNamesQueue;
-      if (!job || job.disk !== disk) {
-        const S = TauGLNameStyles, order = Array.from({ length: disk.n }, (_, i) => i), T1 = disk.tier, I = disk.importance;
-        order.sort((a, b) => (T1[a] === 1 ? 0 : 1) - (T1[b] === 1 ? 0 : 1) || I[b] - I[a] || a - b);
-        job = this.idleNamesQueue = { disk, order, next: 0, ms: 0, landmark: this.measure.faceOf(S.ROW.mathlibLandmark, 10.5), item: this.measure.faceOf(S.ROW.mathlib, 9.5) };
-      }
-      const started = performance.now(), until = started + Math.min(IDLE_NAMES_MS, Math.max(1, deadline.timeRemaining() - 1));
-      while (job.next < job.order.length && performance.now() < until) {
-        const i = job.order[job.next++], face = disk.tier[i] === 1 ? job.landmark : job.item;
+      if (!job || job.disk !== disk) job = this.idleNamesQueue = { disk, next: 0, ms: 0, landmark: this.measure.faceOf(TauGLNameStyles.ROW.mathlibLandmark, 10.5), item: this.measure.faceOf(TauGLNameStyles.ROW.mathlib, 9.5) };
+      const R = disk.ranking, n = disk.n, started = performance.now(), until = started + Math.min(IDLE_NAMES_MS, deadline.timeRemaining() - 1);
+      while (job.next < n && performance.now() < until) {
+        const i = R ? R[job.next] : job.next, face = disk.tier[i] === 1 ? job.landmark : job.item;
+        job.next++;
         this.diskLinesOf(i).forEach(line => this.measure.width(face, line));
       }
       job.ms += performance.now() - started; this.idleNamesDone = job.next;
-      if (job.next >= job.order.length) { this.idleNamesFor = disk; this.idleNamesQueue = null; this.idleNamesStats = { items: job.order.length, ms: job.ms }; }
+      if (job.next >= n) { this.idleNamesFor = disk; this.idleNamesQueue = null; this.idleNamesStats = { items: n, ms: job.ms }; }
       else this.scheduleIdleNames();
     }
     toggleDisk() {
@@ -2416,7 +2420,7 @@
       if (this.timingState) this.timing(false);
       clearTimeout(this.focusTimer); clearTimeout(this.lostTimer); clearTimeout(this.diskTimer); clearTimeout(this.pressTimer); clearTimeout(this.stopsTimer); clearTimeout(this.liveTimer);
       if (this.stopsIdle && window.cancelIdleCallback) window.cancelIdleCallback(this.stopsIdle);
-      if (this.idleNamesJob && window.cancelIdleCallback) window.cancelIdleCallback(this.idleNamesJob);
+      if (this.idleNamesJob) { if (this.idleNamesTimer) clearTimeout(this.idleNamesJob); else if (window.cancelIdleCallback) window.cancelIdleCallback(this.idleNamesJob); }
       if (this.observer) this.observer.disconnect();
       if (this.pixelObserver) this.pixelObserver.disconnect();
       if (this.overlayWatch) this.overlayWatch.disconnect();
