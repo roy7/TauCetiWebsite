@@ -172,3 +172,46 @@ test('timed travel: a key stops a travel, but not a held key\'s repeat, a modifi
   for (const tag of ['INPUT', 'input', 'TEXTAREA', 'SELECT']) assert.ok(!C.stopsTravel(k('a', {target: {tagName: tag}})), tag);
   assert.ok(!C.stopsTravel(k('a', {target: {tagName: 'DIV', isContentEditable: true}})));
 });
+
+// ----- disk name fade (disk.js, nameFade) -----
+test('disk name fade: 0 at the opening\'s end, linear to 1 over 180 ms, 1 with no fade', () => {
+  const D = load('atlas/src/gl/disk.js').TauGLDisk;
+  assert.equal(D.NAME_FADE_MS, 180);
+  assert.equal(D.nameFade(null, 5000), 1);
+  assert.equal(D.nameFade(1000, 1000), 0);
+  assert.equal(D.nameFade(1000, 990), 0);
+  assert.equal(D.nameFade(1000, 1090), .5);
+  assert.equal(D.nameFade(1000, 1180), 1);
+  assert.equal(D.nameFade(1000, 9000), 1);
+  let last = -1;
+  for (let t = 0; t <= 200; t += 5) { const a = D.nameFade(0, t); assert.ok(a >= last && a >= 0 && a <= 1); last = a; }
+});
+
+// ----- tap reveal (camera.js, revealShift) -----
+test('tap reveal: an item under a lower sheet or near its edge is brought to the band above it; else no pan', () => {
+  const canvas = {left: 0, top: 84, right: 390, bottom: 760};
+  const sheet = {left: 0, top: 480, right: 390, bottom: 844};      // over the map's lower part
+  const open = 480 - 84, band = open * C.REVEAL_BAND;            // 396, 99
+  // Under the sheet, on its edge, and within the margin: to edge - band.
+  for (const y of [700, 600, 480, 470]) assert.equal(y + C.revealShift(y, canvas, sheet), 480 - band, `y ${y}`);
+  // Clear of the margin (and above the map): stays.
+  for (const y of [455, 300, 90, 40]) assert.equal(C.revealShift(y, canvas, sheet), 0, `y ${y}`);
+  // The phone's layout: the map's box shrinks above the sheet (the item past the box's bottom, the sheet under it).
+  const shrunk = {left: 0, top: 84, right: 390, bottom: 450}, below = {left: 0, top: 476, right: 390, bottom: 844};
+  assert.equal(640 + C.revealShift(640, shrunk, below), 450 - (450 - 84) * C.REVEAL_BAND);
+  assert.equal(C.revealShift(400, shrunk, below), 0);
+  // A panel beside the map (wide screens), one over its right part, none, or one with no size: no pan.
+  assert.equal(C.revealShift(700, {left: 216, top: 84, right: 900, bottom: 760}, {left: 900, top: 44, right: 1240, bottom: 800}), 0);
+  assert.equal(C.revealShift(700, {left: 200, top: 84, right: 800, bottom: 760}, {left: 420, top: 44, right: 800, bottom: 800}), 0);
+  assert.equal(C.revealShift(700, canvas, null), 0);
+  assert.equal(C.revealShift(700, canvas, {left: 0, top: 480, right: 0, bottom: 480}), 0);
+  // A panel from the map's top (covering it all) or leaving under four margins: no pan.
+  assert.equal(C.revealShift(700, canvas, {left: 0, top: 84, right: 390, bottom: 844}), 0);
+  assert.equal(C.revealShift(150, canvas, {left: 0, top: 170, right: 390, bottom: 844}), 0);
+  // The band: at least two margins, at most half the uncovered height.
+  const small = {left: 0, top: 200, right: 390, bottom: 844}, smallOpen = 200 - 84;
+  assert.equal(300 + C.revealShift(300, canvas, small), 200 - Math.min(smallOpen / 2, Math.max(2 * C.REVEAL_MARGIN, smallOpen * C.REVEAL_BAND)));
+  // The smallest pan: an item just inside the margin moves only up to the band's middle.
+  const y = 480 - C.REVEAL_MARGIN + 1, shift = C.revealShift(y, canvas, sheet);
+  assert.ok(shift < 0 && shift === 480 - band - y);
+});

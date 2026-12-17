@@ -22,6 +22,13 @@ focus (quickFocus): wheel notches 100 ms apart (one gesture) into an area from t
 specks (speckSpread): at the overview, an area, a roadmap's landed cloud and the open disk, the canvas read back after a
   frame on both pages: the specks' light (the picture's mean, the same names and marks on both) within 3% of the option
   off's, the pictures not the same (the spread is drawn), the same number of draws; the frame's time reported.
+fade (diskNameFade): the disk opened (animated) at its own camera, every frame's fade state sampled: with the option on
+  the disk's names come at the opening's end at opacity 0 as their own group and rise to 1 over about 180 ms, then go
+  back among the others (their group empty) and the frames stop; the names at rest are the option off's. Off and with
+  reduced motion: no fade, the group never used.
+reveal (tapReveal): a phone (390x844, touch): a roadmap low on the map tapped from the overview; with the option on the
+  camera pans (no zoom) until it is above the details sheet by more than 24 px; off: the camera stays and it is hidden
+  (past the map's box). A desktop (1280x800): the same kind of tap, no pan.
 Exit 0 when every check holds, 1 otherwise.
 """
 import functools, http.server, json, os, sys, threading
@@ -32,7 +39,7 @@ args = sys.argv[2:]
 CHROME = args[args.index('--chrome') + 1] if '--chrome' in args else os.environ.get('GL_CHROME')
 VP = tuple(map(int, (args[args.index('--vp') + 1] if '--vp' in args else '1280x800').split('x')))
 REPORT = args[args.index('--report') + 1] if '--report' in args else None
-ONLY = set((args[args.index('--only') + 1] if '--only' in args else 'wheel,travel,focus,specks').split(','))
+ONLY = set((args[args.index('--only') + 1] if '--only' in args else 'wheel,travel,focus,specks,fade,reveal').split(','))
 
 BASE = ['--hide-scrollbars', '--disable-dev-shm-usage', '--disable-background-timer-throttling', '--disable-renderer-backgrounding']
 GL_GPU = ['--use-gl=angle', '--use-angle=gl-egl', '--ignore-gpu-blocklist', '--enable-gpu']
@@ -67,7 +74,7 @@ WHEEL_EVENT = """(src) => { const o = (new Function('return ' + src))(), g = Tau
 BOX = """() => { const b = TauExplorer.graph.chartBox(); return [b.left, b.top, b.width, b.height]; }"""
 
 # The GL feel options off (graph-gl.js; validate_gl_browser.py, FEEL_OFF): the same switches.
-FEEL_OFF = 'window.TauGLEasedWheel = false; window.TauGLTimedTravel = false; window.TauGLQuickFocus = false; window.TauGLSpeckSpread = false; window.TauGLIdleNames = false;'
+FEEL_OFF = 'window.TauGLEasedWheel = false; window.TauGLTimedTravel = false; window.TauGLQuickFocus = false; window.TauGLSpeckSpread = false; window.TauGLIdleNames = false; window.TauGLDiskNameFade = false; window.TauGLTapReveal = false;'
 
 results, failures = {}, []
 
@@ -86,8 +93,10 @@ def serve(root):
     return s, f'http://127.0.0.1:{s.server_address[1]}'
 
 
-def open_page(browser, origin, on, reduced=False, init=''):
-    ctx = browser.new_context(viewport={'width': VP[0], 'height': VP[1]}, device_scale_factor=1, reduced_motion='reduce' if reduced else 'no-preference')
+def open_page(browser, origin, on, reduced=False, init='', vp=None, phone=False):
+    vp = vp or VP
+    ctx = browser.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=1, reduced_motion='reduce' if reduced else 'no-preference',
+                              **({'is_mobile': True, 'has_touch': True} if phone else {}))
     # Sticky focus and live names as the page has them; the feel options on (default) or off (FEEL_OFF).
     ctx.add_init_script(('' if on else FEEL_OFF) + init)
     ctx.route(lambda url: not url.startswith(origin), lambda route: route.abort())
@@ -377,6 +386,102 @@ def check_specks(b, origin):
     record('specks: no page errors', not errs, errs)
 
 
+# Every frame from now: [ms, fading, the disk names' group count, the fade's opacity, disk animating, map frames, top frames].
+FADE_PROBE = """() => { const g = TauExplorer.graph; window.__fade = [];
+  if (!window.__fadeProbe) {
+    window.__fadeProbe = true;
+    const tick = () => { if (window.__fade) { const now = performance.now(); window.__fade.push([now, g.nameFadeAt != null ? 1 : 0, g.programs.names.groups.disk.count, TauGLDisk.nameFade(g.nameFadeAt, now), g.diskAnimating ? 1 : 0, g.frames, g.topFrames || 0]); } requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  }
+  g.setDisk('closed', false); g.zoomHost.call(g.zoom.transform, g.diskTransform()); }"""
+QUIET = """async () => { const g = TauExplorer.graph, a = [g.frames, g.topFrames || 0];
+  await new Promise(r => setTimeout(r, 600)); return { before: a, after: [g.frames, g.topFrames || 0], pending: g.loop.pending, dirty: g.loop.dirty }; }"""
+NAMES = "() => TauExplorer.graph.labelBoxes().map(b => b.id + '@' + Math.round(b.x) + ',' + Math.round(b.y)).sort()"
+
+
+def check_fade(b, origin):
+    pages = {name: open_page(b, origin, on, reduced=reduced) for name, on, reduced in (('on', True, False), ('off', False, False), ('reduced', True, True))}
+    record('fade: the option is on by default and off with the switch', pages['on'][1].evaluate('TauExplorer.graph.diskNameFade') is True and pages['off'][1].evaluate('TauExplorer.graph.diskNameFade') is False)
+    got, names = {}, {}
+    for name, (ctx, page, errs) in pages.items():
+        page.evaluate(FADE_PROBE); page.evaluate(IDLE)
+        page.evaluate("() => { window.__fade = []; TauExplorer.graph.setDisk('open'); }")
+        page.wait_for_timeout(1200); page.evaluate(IDLE)
+        got[name] = {'frames': page.evaluate("() => { const f = window.__fade; window.__fade = null; return f; }"), 'quiet': page.evaluate(QUIET)}
+        names[name] = page.evaluate(NAMES)
+    on = got['on']['frames']
+    fading = [f for f in on if f[1]]
+    if fading:
+        first = on.index(fading[0]); after = next((f for f in on[first:] if not f[1]), None)
+        alphas = [round(f[3], 3) for f in fading]
+        ms = (after[0] - fading[0][0]) if after else None
+        row = {'fade frames': len(fading), 'alphas': alphas, 'ms': ms and round(ms), 'first': fading[0], 'group counts': sorted(set(f[2] for f in fading))}
+        print(json.dumps(row), flush=True); results['fade'] = row
+        record('fade on: the names fade in after the opening ends (none while it runs), from about 0', not fading[0][4] and alphas[0] < .25 and all(not f[1] for f in on[:first] if f[4]), row)
+        record('fade on: the opacity rises frame by frame to 1 (several steps between)', all(q >= p for p, q in zip(alphas, alphas[1:])) and len([a for a in alphas if 0 < a < 1]) >= 3, row)
+        record('fade on: the disk names are their own group while fading', all(f[2] > 0 for f in fading[1:]), row)
+        record('fade on: it lasts about 180 ms (150-320 ms of frames)', ms is not None and 150 <= ms <= 320, row)
+        record('fade on: after it the group is empty (the names back among the others)', on[-1][2] == 0 and not on[-1][1], on[-3:])
+    else:
+        record('fade on: the names fade in after the opening ends', False, on[-5:])
+    for name in ('on', 'off', 'reduced'):
+        q = got[name]['quiet']
+        record('fade %s: the frames stop once the disk is open (no frame in 600 ms, none asked for)' % name, q['before'] == q['after'] and not q['pending'] and not q['dirty'], q)
+    for name in ('off', 'reduced'):
+        fr = got[name]['frames']
+        record('fade %s: no fade, the group never used' % name, not any(f[1] or f[2] for f in fr), fr[-3:])
+    record('fade: the names at rest are the option off\'s', names['on'] == names['off'] and len(names['on']) > 10, {'on': len(names['on']), 'off': len(names['off']), 'diff': sorted(set(names['on']) ^ set(names['off']))[:10]})
+    errs = sum((e for _, _, e in pages.values()), [])
+    for ctx, page, e in pages.values(): ctx.close()
+    record('fade: no page errors', not errs, errs)
+
+
+# A roadmap drawn low on the map (its point between 70% and 88% of the box's height, clear of the sides), and picked
+# there: [client x, client y, id], or null.
+LOW = """() => { const g = TauExplorer.graph, b = g.chartBox();
+  const cs = (g.universe.constellations || []).map(c => ({ c, p: g.screenOf(c.id) })).filter(o => o.p && o.p.y > b.height * .7 && o.p.y < b.height * .88 && o.p.x > b.width * .15 && o.p.x < b.width * .85);
+  for (const o of cs) { const hit = g.pick(o.p.x, o.p.y); if (hit && hit.id === o.c.id) return [b.left + o.p.x, b.top + o.p.y, o.c.id]; }
+  return null; }"""
+# After a tap on id: the camera, whether it was revealed, the item's client y against the box and the panel.
+WHERE = """(id) => { const g = TauExplorer.graph, t = g.transform, b = g.container.getBoundingClientRect(), p = document.querySelector('.inspector'), r = p && !p.hidden ? p.getBoundingClientRect() : null;
+  const n = g.universe.byId.get(id), fit = g.boxFit();
+  return { t: [t.x, t.y, t.k], y: b.top + fit.y + (n.y * t.k + t.y) * fit.fit, box: [b.top, b.bottom], panel: r && [r.left, r.top, r.right, r.bottom], selected: g.selectedId, revealed: g.revealed }; }"""
+
+
+def check_reveal(b, origin):
+    for label, vp, phone in (('phone', (390, 844), True), ('desktop', (1280, 800), False)):
+        pages = {on: open_page(b, origin, on, vp=vp, phone=phone) for on in (True, False)}
+        if label == 'phone':
+            record('reveal: the option is on by default and off with the switch', pages[True][1].evaluate('TauExplorer.graph.tapReveal') is True and pages[False][1].evaluate('TauExplorer.graph.tapReveal') is False)
+        rows = {}
+        for on, (ctx, page, errs) in pages.items():
+            page.evaluate(IDLE)
+            low = page.evaluate(LOW)
+            if not low:
+                rows[on] = None; continue
+            before = page.evaluate(CAM)['t']
+            if phone: page.touchscreen.tap(low[0], low[1])
+            else: page.mouse.click(low[0], low[1])
+            page.wait_for_timeout(150); page.evaluate(IDLE); page.wait_for_timeout(100)
+            rows[on] = dict(page.evaluate(WHERE, low[2]), id=low[2], tapped=low[:2], before=before)
+        print(json.dumps({label: rows}), flush=True); results.setdefault('reveal', {})[label] = rows
+        a, z = rows[True], rows[False]
+        if not (a and z):
+            record('reveal %s: a roadmap found low on the map on both pages' % label, False, rows); continue
+        record('reveal %s: the tap selected it on both pages' % label, a['selected'] == a['id'] and z['selected'] == z['id'], rows)
+        if phone:
+            edge_on = min(a['box'][1], a['panel'][1]) if a['panel'] else a['box'][1]
+            edge_off = min(z['box'][1], z['panel'][1]) if z['panel'] else z['box'][1]
+            record('reveal phone (option off): the camera stays and the item is hidden by the sheet (the scene this is for)', z['t'] == z['before'] and z['y'] > edge_off - 24 and not z['revealed'], z)
+            record('reveal phone (on): the camera panned, no zoom, and the item is above the sheet by more than 24 px, inside the box', a['revealed'] and a['t'][2] == a['before'][2] and a['t'][0] == a['before'][0] and a['t'][1] < a['before'][1]
+                   and a['box'][0] < a['y'] <= edge_on - 24, a)
+        else:
+            record('reveal desktop: no pan with the option on or off (the panel beside the map)', a['t'] == a['before'] and z['t'] == z['before'] and not a['revealed'], rows)
+        errs = pages[True][2] + pages[False][2]
+        for ctx, page, e in pages.values(): ctx.close()
+        record('reveal %s: no page errors' % label, not errs, errs)
+
+
 def main():
     server, origin = serve(SITE)
     with sync_playwright() as p:
@@ -385,6 +490,8 @@ def main():
         if 'travel' in ONLY: check_travel(b, origin)
         if 'focus' in ONLY: check_focus(b, origin)
         if 'specks' in ONLY: check_specks(b, origin)
+        if 'fade' in ONLY: check_fade(b, origin)
+        if 'reveal' in ONLY: check_reveal(b, origin)
         b.close()
     server.shutdown()
     if REPORT:

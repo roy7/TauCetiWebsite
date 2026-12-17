@@ -309,7 +309,7 @@ def settle(page, ms=400, quiet=False):
 
 # The page's GL graph made with sticky focus, live names and the feel options off (graph-gl.js reads window.TauGLStickyFocus,
 # window.TauGLLiveNames and FEEL_OFF's switches in its constructor): GL follows the SVG renderer's rules.
-FEEL_OFF = 'window.TauGLEasedWheel = false; window.TauGLTimedTravel = false; window.TauGLQuickFocus = false; window.TauGLSpeckSpread = false; window.TauGLIdleNames = false;'
+FEEL_OFF = 'window.TauGLEasedWheel = false; window.TauGLTimedTravel = false; window.TauGLQuickFocus = false; window.TauGLSpeckSpread = false; window.TauGLIdleNames = false; window.TauGLDiskNameFade = false; window.TauGLTapReveal = false;'
 NO_STICKY = 'window.TauGLStickyFocus = false; window.TauGLLiveNames = false; ' + FEEL_OFF
 
 
