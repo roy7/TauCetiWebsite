@@ -258,7 +258,7 @@
       // testLinks.frozenCut (a control): the cut at the level's scale, not the frame's.
       const cutK = test && test.frozenCut ? lvl / fit : k, one = st.scratch;
       for (let i = 0; i < links.length; i++) {
-        L.cut(links[i], cutK, resolvedOf, one, 0);
+        L.cut(links[i], cutK, resolvedOf, one, 0, this.stickyFocus, this.isCoarse);
         if (st.cuts[2 * i] !== one[0] || st.cuts[2 * i + 1] !== one[1]) { st.cuts[2 * i] = one[0]; st.cuts[2 * i + 1] = one[1]; cutChanged = true; }
       }
       if (cutChanged) { st.cutsOf = st.geomVersion; st.cutVersion++; for (let i = 0; i < links.length; i++) L.cutBox(links[i], null, st.cuts[2 * i], st.cuts[2 * i + 1], st.boxes[i]); }
@@ -627,7 +627,7 @@
 
     // ----- hover, clicks, cursor (DESIGN-V2-G2C.md 3, 7) ------------------------------------------------------
     // The graph's state as the hover rules read it.
-    hoverView() { return { hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId, diskState: this.diskState, isCoarse: this.isCoarse, pointerAtTravel: this.pointerAtTravel, dragging: !!this.dragging, stale: this.frameStale(), overHovered: this.overHoveredFn || (this.overHoveredFn = (x, y) => this.overHovered(x, y)), linkOpen: this.linkOpenId() }; }
+    hoverView() { return { hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId, diskState: this.diskState, isCoarse: this.isCoarse, pointerAtTravel: this.pointerAtTravel, dragging: !!this.dragging, stale: this.frameStale(), overHovered: this.overHoveredFn || (this.overHoveredFn = (x, y) => this.overHovered(x, y)), sticky: !!this.stickyFocus }; }
     // Whether the last drawn frame (what picking reads) lags the camera: a pan's move came after it.
     frameStale() { const c = this.pickInput && this.pickInput.camera, t = this.transform; return !!c && (c.x !== t.x || c.y !== t.y || c.k !== t.k); }
     // graph.js, overHovered (2345-2352), copied as it is (no fit term): whether the client point is over the hovered
@@ -861,8 +861,6 @@
     // The object whose links are drawn: activeId() without sticky focus; with it, the pinned list's while a link is
     // selected, else the selected object's, else the hovered one's.
     linkOwnerId() { return TauGLHover.linkOwner(this); }
-    // The object held open (sticky focus): its links' ends at it are not cut, and it yields the pointer to them (pick.js).
-    linkOpenId() { return TauGLHover.linkOpen(this); }
     // A link selected (a click, Enter): with sticky focus its list is pinned to the object it was drawn for.
     pinLinks() { this.linkPin = this.stickyFocus && this.selectedLinkId && this.linkState ? this.linkState.lkActive : null; }
 
@@ -1505,7 +1503,7 @@
         camera: { x: t.x, y: t.y, k: t.k }, fit: this.boxFit(), box: bw > 0 && bh > 0 ? [bw, bh] : [this.width, this.height], coarse: this.isCoarse,
         lists: this.visibleMarks, flags: this.state.bytes, offsets: pass.offsets, roadmaps: pass.roadmaps,
         stars: { x: pass.stars.x, y: pass.stars.y, r: pass.stars.r, nearest: pass.stars.nearest, progress: base.starProgress }, artefacts: pass.artefacts,
-        ids: base.ids, sun: scene.sun, disk: !!this.universe.disk, names: this.nameHits, links: this.linkPicks(), card: !!(this.card && this.card.shown), live: this.livePicks(), test: this.testPick || null, linkOpen: this.linkOpenId()
+        ids: base.ids, sun: scene.sun, disk: !!this.universe.disk, names: this.nameHits, links: this.linkPicks(), card: !!(this.card && this.card.shown), live: this.livePicks(), test: this.testPick || null, sticky: !!this.stickyFocus
       };
       this.pickVersion = (this.pickVersion || 0) + 1;
       // The first pointer move on a page took 4.6 ms (software, hovercost; 3.4 of it the pick), the others well under 1:

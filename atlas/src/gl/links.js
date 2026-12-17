@@ -38,7 +38,7 @@
     return { id, kind, level, source: edge.source, target: edge.target, count: edge.count, whole: edge.whole, reference, arrow, c,
       chord: Math.max(1e-6, Math.hypot(x2 - x0, y2 - y0)), mid: [(x0 + 2 * x1 + x2) / 4, (y0 + 2 * y1 + y2) / 4], tip: [x2, y2], dir: [dx / L, dy / L],
       bow: Math.hypot(x1 - (x0 + x2) / 2, y1 - (y0 + y2) / 2),
-      ends: [{ r: (s && s.r) || 0, roadmap: !!s && s.level === 'constellation' }, { r: (t && t.r) || 0, roadmap: !!t && t.level === 'constellation' }] };
+      ends: [{ r: (s && s.r) || 0, roadmap: !!s && s.level === 'constellation', star: !!s && s.level === 'star' }, { r: (t && t.r) || 0, roadmap: !!t && t.level === 'constellation', star: !!t && t.level === 'star' }] };
   }
 
   // The active object's links, in graph.js's order (DESIGN-V2-G3.md 1.1). k enters only through a paper link's gap. An
@@ -78,9 +78,14 @@
   // graph.js 2251-2257: the hit curve's cut [s, t], each end cleared by an opened roadmap's disc (1.08 r) or the node's
   // radius, and at least 12 px; len the drawn chord. resolvedOf(id): graph.js's resolved flag of a roadmap. Into out at
   // `at` (out[at] = s, out[at + 1] = t) when given (the pass's, every frame: no array), else a new [s, t].
-  function cut(link, k, resolvedOf, out, at) {
+  // sticky (graph-gl.js, stickyFocus; coarse: the pointer): each end is cut only by its dot (pick.js), never by an area:
+  // a roadmap drawn as a point by its hit's least radius (11 px, coarse 14) or its radius, a layer by its dot (its
+  // radius, at least 10 px, coarse 14), a resolved roadmap and a paper's end not at all.
+  function cut(link, k, resolvedOf, out, at, sticky, coarse) {
     const e0 = link.ends[0], e1 = link.ends[1], least = 12 / k;
-    const c0 = Math.max(e0.roadmap && resolvedOf(link.source) ? e0.r * 1.08 : e0.r, least), c1 = Math.max(e1.roadmap && resolvedOf(link.target) ? e1.r * 1.08 : e1.r, least);
+    const dot = (e, id) => e.roadmap ? (resolvedOf(id) ? 0 : Math.max(e.r, (coarse ? 14 : 11) / k)) : e.star ? Math.max(e.r, (coarse ? 14 : 10) / k) : 0;
+    const c0 = sticky ? dot(e0, link.source) : Math.max(e0.roadmap && resolvedOf(link.source) ? e0.r * 1.08 : e0.r, least);
+    const c1 = sticky ? dot(e1, link.target) : Math.max(e1.roadmap && resolvedOf(link.target) ? e1.r * 1.08 : e1.r, least);
     const s = Math.min(.45, c0 / link.chord), t = Math.max(.55, 1 - c1 / link.chord);
     if (!out) return [s, t];
     out[at] = s; out[at + 1] = t;

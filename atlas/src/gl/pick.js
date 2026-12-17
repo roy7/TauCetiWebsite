@@ -44,26 +44,23 @@
     const t = input.camera, fit = input.fit, test = input.test || {};
     const mx = ((x - fit.x) / fit.fit - t.x) / t.k, my = ((y - fit.y) / fit.fit - t.y) / t.k;
     // test.order (a control): the tiers named first, in the order given there.
-    const tiers = test.order ? test.order.concat(TIERS.filter(n => !test.order.includes(n))) : TIERS;
+    const order = input.sticky ? TIERS_STICKY : TIERS, tiers = test.order ? test.order.concat(order.filter(n => !test.order.includes(n))) : order;
     for (let i = 0; i < tiers.length; i++) {
       const fn = TESTS[tiers[i]];
       if (!fn) continue;
       const hit = fn(input, mx, my, x, y, test);
-      // Sticky focus (graph-gl.js, stickyFocus): the object whose links are held open yields to its own links, which
-      // are drawn from its centre, round its mark (its hit area beyond the mark as drawn; on the mark itself it keeps
-      // the pointer, so that it can still be clicked); every other mark keeps its place above them.
-      if (hit && input.linkOpen != null && hit.id === input.linkOpen && YIELDS.has(hit.tier) && !onMark(input, hit, mx, my)) { const link = TESTS.link(input, mx, my, x, y, test); if (link) return link; }
       if (hit) return hit;
     }
     return null;
   }
-  const YIELDS = new Set(['star', 'artefact']);
-  // Whether a map point lies on the mark as drawn: a layer's disc (its radius), a paper's diamond (6 px to its points).
-  function onMark(input, hit, mx, my) {
-    if (hit.tier === 'star') { const s = input.stars; return Math.hypot(s.x[hit.index] - mx, s.y[hit.index] - my) <= s.r[hit.index]; }
-    const a = input.artefacts, f = input.camera.k * input.fit.fit;
-    return (Math.abs(a.x[hit.index] - mx) + Math.abs(a.y[hit.index] - my)) * f <= 6;
-  }
+  // Sticky focus (graph-gl.js, stickyFocus; input.sticky): what is drawn as a dot is picked before the links, what is
+  // drawn as an area after them. Dots: a layer within its dot radius (starDotR: its disc, at least DOT px, within its
+  // hit), a roadmap drawn as a point (not resolved: its whole hit, at least 11 px as before), papers, open pull requests'
+  // stars and names (above links already). Areas: a resolved roadmap's disc, and a layer's hit beyond its dot.
+  const TIERS_STICKY = ['card', 'name', 'live', 'artefact', 'planet', 'starDot', 'roadmapDot', 'link', 'star', 'roadmap', 'core', 'disk'];
+  // A dot's least hit radius for sticky focus, CSS px (fine, coarse pointer).
+  const DOT = 10, DOT_COARSE = 14;
+  const starDotR = (r, nearest, k, coarse) => Math.min(Math.max(r, (coarse ? DOT_COARSE : DOT) / k), starHitR(r, nearest, k, coarse));
 
   // Scans a list from its end (drawn last wins), or from its start (test.firstWins, a control).
   function scan(list, test, fn) {
@@ -104,6 +101,21 @@
       });
       return i < 0 ? null : { id: input.ids.roadmaps[i], kind: 'constellation', tier: 'roadmap', index: i };
     },
+    // Sticky focus: a layer's dot (starDotR) and a roadmap drawn as a point (unresolved), before the links.
+    starDot(input, mx, my, x, y, test) {
+      const s = input.stars, k = input.camera.k, g = grow(test);
+      const i = scan(input.lists.stars, test, j => Math.hypot(s.x[j] - mx, s.y[j] - my) <= starDotR(s.r[j], s.nearest[j], k, input.coarse) * g);
+      return i < 0 ? null : { id: input.ids.stars[i], kind: 'star', tier: 'star', index: i };
+    },
+    roadmapDot(input, mx, my, x, y, test) {
+      const m = input.roadmaps, k = input.camera.k, flags = input.flags, base = input.offsets.roadmaps, g = grow(test), b = band(test);
+      const i = scan(input.lists.roadmaps, test, j => {
+        if (flags[(base + j) * 2] & RESOLVED) return false;
+        const r = m.r[j], unmapped = !!m.unmapped[j], beacon = roadmapBeaconR(r, unmapped, false, k) * g + (unmapped ? 1 : 1.1) / k / 2;
+        return Math.hypot(m.x[j] - mx, m.y[j] - my) <= Math.max(roadmapHitR(r, m.spacing[j], false, k, input.coarse) * g + b, beacon);
+      });
+      return i < 0 ? null : { id: input.ids.roadmaps[i], kind: 'constellation', tier: 'roadmap', index: i };
+    },
     // An open pull request's star (DESIGN-V2-G3.md 8.4): within its halo's nominal radius (5.5 grow fit px; the nova's
     // scale not applied, 7.10) and showing something at the time of the pick (its look then, not the last frame's);
     // the star placed last wins. No band: a painted fill, no stroke.
@@ -124,22 +136,13 @@
       if (!links || !links.length) return null;
       const r = (test.linkBand || 7) / (input.camera.k * input.fit.fit), r2 = r * r, butt = !test.roundEnds;
       for (let n = links.length - 1; n >= 0; n--) {
-        const l = links[n], c = l.c, open = input.linkOpen, os = open != null && l.source === open, ot = open != null && l.target === open;
-        let b = l.box;
-        // An end at the object held open (sticky focus) is not cut: the hit runs on to its centre. The box grows by the
-        // hull of the uncut piece (its end and the blossom's control point).
-        if (os || ot) {
-          b = [b[0], b[1], b[2], b[3]];
-          const add = (x, y) => { if (x < b[0]) b[0] = x; if (x > b[2]) b[2] = x; if (y < b[1]) b[1] = y; if (y > b[3]) b[3] = y; };
-          if (os) { const s = l.cut[0]; add(c[0], c[1]); add((1 - s) * c[0] + s * c[2], (1 - s) * c[1] + s * c[3]); }
-          if (ot) { const t = l.cut[1]; add(c[4], c[5]); add((1 - t) * c[2] + t * c[4], (1 - t) * c[3] + t * c[5]); }
-        }
+        const l = links[n], b = l.box;
         if (mx < b[0] - r || mx > b[2] + r || my < b[1] - r || my > b[3] + r) continue;
         // The hit polyline: given (poly, ts), or made on first need (line(): graph-gl.js, linkLine), possibly only the
         // part in the frame's region (ts from its first to its last parameter there).
         const line = l.poly ? l : l.line(), ts = line.ts, poly = line.poly;
         if (ts.length < 2) continue;
-        const s0 = test.untrimmed || os ? 0 : l.cut[0], t0 = test.untrimmed || ot ? 1 : l.cut[1];
+        const c = l.c, s0 = test.untrimmed ? 0 : l.cut[0], t0 = test.untrimmed ? 1 : l.cut[1];
         // (Scalars only: this runs per link in reach on every pointer move.)
         // Butt ends: a point behind either end's cap line (across the curve's tangent there, the quadratic's exact
         // derivative 2((1 - u)(c1 - c0) + u(c2 - c1))) is not on this link.
@@ -273,5 +276,5 @@
   const SUN_TITLE = 'Mathlib: click to open its key definitions and theorems, each as far from the centre as the Mathlib needed to state and prove it. Click again to close.';
   const sunLabel = open => open ? 'Close the Mathlib disk' : 'Open the Mathlib disk';
 
-  window.TauGLPick = { at, adjust, TOUCH, present, TIERS, KIND, BAND, roadmapHitR, roadmapBeaconR, starHitR, progressDescription, labelOf, titleOf, SUN_TITLE, sunLabel };
+  window.TauGLPick = { starDotR, DOT, DOT_COARSE, TIERS_STICKY, at, adjust, TOUCH, present, TIERS, KIND, BAND, roadmapHitR, roadmapBeaconR, starHitR, progressDescription, labelOf, titleOf, SUN_TITLE, sunLabel };
 })();

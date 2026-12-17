@@ -58,7 +58,7 @@ PLAN = """(id) => { const g = TauExplorer.graph, b = g.chartBox(), u = g.univers
     const hp = g.linkPoints(d.id, [.02, .1, .3]) || [];
     const outside = hp.map(([x, y]) => [b.left + x, b.top + y]).filter(([x, y]) => inBox(x, y) && Math.hypot(x - cx, y - cy) > R * 1.02);
     // the drawn line just outside the disc (between R and the hit path's start)
-    const rim = [1.03, 1.1, 1.2].map(fr => { let best = null; for (const p of pts) if (!best || Math.abs(p[2] - fr * R) < Math.abs(best[2] - fr * R)) best = p; return [best[0], best[1]]; }).filter(([x, y]) => inBox(x, y));
+    const rim = [1.1, 1.2, 1.35].map(fr => { let best = null; for (const p of pts) if (!best || Math.abs(p[2] - fr * R) < Math.abs(best[2] - fr * R)) best = p; return [best[0], best[1]]; }).filter(([x, y]) => inBox(x, y));
     links.push({ id: d.id, source: d.source, target: d.target, inside, rim, outside }); }
   const ring = []; for (const fr of [1.5, 2, 2.6]) for (let a = 0; a < 12; a++) { const x = cx + Math.cos(a * Math.PI / 6) * R * fr, y = cy + Math.sin(a * Math.PI / 6) * R * fr; if (inBox(x, y)) ring.push([x, y]); }
   const scr = c => { const s = g.screenOf(c.id); return s ? [b.left + s.x, b.top + s.y, c.r * t.k * f.fit] : null; };
@@ -82,8 +82,8 @@ def serve(root):
     return s, f'http://127.0.0.1:{s.server_address[1]}'
 
 
-def open_page(browser, origin, vp, renderer, sticky=True):
-    ctx = browser.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=1, reduced_motion='reduce')
+def open_page(browser, origin, vp, renderer, sticky=True, touch=False):
+    ctx = browser.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=1, reduced_motion='reduce', has_touch=touch, is_mobile=touch)
     if not sticky: ctx.add_init_script('window.TauGLStickyFocus = false;')
     ctx.route(lambda url: not url.startswith(origin), lambda route: route.abort())
     ctx.add_init_script(INFLIGHT)
@@ -322,6 +322,80 @@ def check_ride(r, layer):
     return bad
 
 
+# Busy roadmaps at the default zoom (the owner's P1-P3; sticky focus: dots before links, areas after them). On a fresh
+# page: the roadmap X clicked; a roadmap Z whose dot lies under one of X's links clicked (P2); X clicked twice (P1: the
+# second click travels); then, X selected, the camera on a roadmap Y at the other end of one of X's links (Y drawn as an
+# area): the mouse on that link inside Y's disc (P3). Fine pointer, or touch (taps; no hover, so no P3).
+BUSY = """(title) => { const g = TauExplorer.graph, u = g.universe, idx = g.edgeIndex || null;
+  const count = c => (u.constellationEdges || []).filter(e => e.source === c.id || e.target === c.id).length;
+  const a = u.byId.get(title) || u.constellations.find(c => (c.label || '').startsWith(title));
+  const b = u.byId.get('tauceti:TauCetiRoadmap/SchemeAndStackFoundations') || u.constellations.filter(c => c !== a && g.screenOf(c.id)).sort((p, q) => count(q) - count(p))[0];
+  return [a, b].filter(Boolean).map(c => ({ id: c.id, label: c.label, links: count(c) })); }"""
+UNDER = """(x) => { const g = TauExplorer.graph, b = g.chartBox(), ids = (g.debugState().links || []).map(l => l.id), fr = Array.from({ length: 400 }, (_, i) => i / 399);
+  const pts = []; for (const id of ids) for (const p of g.linkPoints(id, fr) || []) pts.push(p);
+  for (const c of g.universe.constellations) { if (c.id === x) continue; const s = g.screenOf(c.id); if (!s || s.x < 40 || s.y < 40 || s.x > b.width - 40 || s.y > b.height - 40) continue;
+    if (pts.some(([px, py]) => Math.hypot(px - s.x, py - s.y) < 4)) return { id: c.id, at: [b.left + s.x, b.top + s.y] }; }
+  return null; }"""
+INSIDE = """(x) => { const g = TauExplorer.graph, b = g.chartBox(), u = g.universe, links = (g.debugState().links || []);
+  for (const l of links) { const y = l.source === x ? l.target : l.source, n = u.byId.get(y); if (!n || !(n.starIds || []).length) continue;
+    g.zoomToView({ id: y }, false); g.render && g.render();
+    const s = g.screenOf(y); if (!s) continue; const R = n.r * g.transform.k * g.boxFit().fit;
+    const pts = (g.linkPoints(l.id, Array.from({ length: 400 }, (_, i) => i / 399)) || []).filter(([px, py]) => { const d = Math.hypot(px - s.x, py - s.y); return d > R * .25 && d < R * .9; });
+    const pick = pts.filter(([px, py]) => { const p = g.pick(px, py); return p && (p.tier === 'link' || p.tier === 'roadmap'); });
+    return { y, link: l.id, R, points: [pick[0], pick[Math.floor(pick.length / 2)], pick[pick.length - 1]].filter(Boolean).map(([px, py]) => [b.left + px, b.top + py]), all: pts.length }; }
+  return null; }"""
+# A point of a roadmap's disc that picks the roadmap itself (its area away from links and layers), else its centre.
+AREA = """(x) => { const g = TauExplorer.graph, b = g.chartBox(), s = g.screenOf(x); if (!s) return null;
+  for (const f of [.5, .7, .35, .85]) for (let a = 0; a < 24; a++) { const px = s.x + Math.cos(a * Math.PI / 12) * s.r * f, py = s.y + Math.sin(a * Math.PI / 12) * s.r * f;
+    if (px < 10 || py < 10 || px > b.width - 10 || py > b.height - 10) continue; const p = g.pick(px, py); if (p && p.id === x) return [b.left + px, b.top + py]; }
+  return [b.left + s.x, b.top + s.y]; }"""
+STATE_Q = """([x, y]) => { const g = TauExplorer.graph, b = g.chartBox(), s = TauExplorer.getState(), p = g.pick(x - b.left, y - b.top);
+  return { sel: g.selectedId, view: [s.view, s.id || null], cam: [g.transform.x, g.transform.y, g.transform.k].map(v => +v.toFixed(2)), pick: p ? p.id + '/' + p.tier : null, hovLink: g.hoveredLinkId || null, links: (g.debugState().links || []).length }; }"""
+
+
+def busy(page, x, touch):
+    rec = []
+    def act(label, pt):
+        if not pt: rec.append({'label': label, 'missing': True}); return
+        if touch: page.touchscreen.tap(pt[0], pt[1])
+        else: page.mouse.move(pt[0], pt[1], steps=3); page.evaluate(SETTLE); page.mouse.click(pt[0], pt[1])
+        page.evaluate(IDLE); page.evaluate(SETTLE); rec.append({'label': label, 'xy': pt, **page.evaluate(STATE_Q, pt)})
+    at = lambda: page.evaluate(AT, x)
+    act('X 1st', at())
+    z = page.evaluate(UNDER, x); act('Z under X\'s links' + ('' if z else ' (none)'), z and z['at'])
+    if z: rec[-1]['z'] = z['id']
+    act('X again 1st', at())
+    act('X 2nd', at())
+    if not touch:
+        # X selected again where the camera is (a first click), then the camera on Y.
+        page.keyboard.press('Escape'); page.evaluate(IDLE)
+        act('X reselect', page.evaluate(AREA, x))
+        if page.evaluate('() => TauExplorer.graph.selectedId') == x:
+            ins = page.evaluate(INSIDE, x); page.evaluate(IDLE)
+            if not ins or not ins['points']: rec.append({'label': 'P3 (no point)', 'missing': True, 'ins': ins})
+            for i, pt in enumerate((ins or {}).get('points') or []):
+                page.mouse.move(pt[0], pt[1], steps=4); page.evaluate(SETTLE)
+                rec.append({'label': f'P3 inside {i}', 'xy': pt, 'y': ins['y'], 'link': ins['link'], **page.evaluate(STATE_Q, pt)})
+    return rec
+
+
+def check_busy(rec, x, touch):
+    bad, by = [], {r['label']: r for r in rec}
+    first = by.get('X 1st')
+    if not first or first.get('missing') or first['sel'] != x: return [f'Q: X not selected by its first click {first}']
+    z = next((r for r in rec if r['label'].startswith('Z')), None)
+    if z and not z.get('missing'):
+        if z['sel'] != z['z'] or z['cam'] != first['cam']: bad.append(f"Q P2: a click on {z['z']} under X's links: selected {z['sel']}, camera {z['cam']} (was {first['cam']})")
+    a1, a2 = by.get('X again 1st'), by.get('X 2nd')
+    if a1 and (a1['sel'] != x or a1['cam'] != first['cam']): bad.append(f'Q: X clicked again after Z: {a1["sel"]}, camera moved')
+    if a2 and (a2['sel'] != x or a2['cam'] == a1['cam'] or a2['view'][1] != x): bad.append(f'Q P1: the second click on the selected X did not travel to it: {a2}')
+    if not touch:
+        ins = [r for r in rec if r['label'].startswith('P3')]
+        if not ins or any(r.get('missing') for r in ins): bad.append(f'Q P3: no point on the link inside the area {ins[:1]}')
+        elif sum(1 for r in ins if r['hovLink'] == r['link']) < 2: bad.append(f'Q P3: the link ending at {ins[0]["y"]} not picked out inside its area: {[(r["pick"], r["hovLink"]) for r in ins]}')
+    return bad
+
+
 def check_two(rec):
     """The rules with the option on: a deselection and a first choice keep the camera; the second choice travels."""
     bad, by = [], {}
@@ -379,6 +453,19 @@ def main():
                 res[mode + 'Live'] = {'at': at, 'under': page.evaluate("([x, y]) => { const g = TauExplorer.graph, b = g.chartBox(), p = g.pick(x - b.left, y - b.top); return p ? p.tier : null; }", at) if at else None, 'ring': page.evaluate(LIVE_RING)}
                 res[mode + 'Errors'] = list(errs)
                 ctx.close(); b.close()
+            # P1-P3 on busy roadmaps at the default zoom: fresh pages, fine pointer and touch.
+            for touch in (False, True):
+                for xi in (0, 1):
+                    for mode in ('svg', 'off', 'on'):
+                        # A fresh page for each roadmap: the default zoom.
+                        b = p.chromium.launch(args=BASE + ((GL_GPU if CHROME else GL_SW) if mode != 'svg' else []), **({'executable_path': CHROME} if CHROME and mode != 'svg' else {}))
+                        ctx, page, errs = open_page(b, origin, vp, 'svg' if mode == 'svg' else 'gl', sticky=mode != 'off', touch=touch)
+                        xo = page.evaluate(BUSY, 'tauceti:TauCetiRoadmap/DifferentialGeometry')[xi]
+                        name = f"{'touch' if touch else 'fine'} {xo['label'][:40]}"
+                        res.setdefault('busy', {}).setdefault(name, {})[mode] = busy(page, xo['id'], touch)
+                        res['busy'][name]['x'] = xo
+                        if errs: res.setdefault('busyErrors', []).append([mode, touch, errs[:3]])
+                        ctx.close(); b.close()
             if REPORT: json.dump(report, open(REPORT, 'w'), indent=1)
             diff = [(a['group'], a['label'], {f: (a.get(f), c.get(f)) for f in fields if a.get(f) != c.get(f)}) for a, c in zip(res['svg'], res['off']) if any(a.get(f) != c.get(f) for f in fields)]
             bad = check_on(plan, res['svg'], res['on'])
@@ -402,6 +489,20 @@ def main():
             if res['offLive']['ring']: bad.append(f'(4) off: a ring was drawn {res["offLive"]}')
             for e in ('svgErrors', 'offErrors', 'onErrors'):
                 if res[e]: bad.append(f'{e}: {res[e][:3]}')
+            for name, q in res.get('busy', {}).items():
+                x = q['x']['id']
+                bad += [f'{name}: {e}' for e in check_busy(q.get('on', []), x, name.startswith('touch'))]
+                strip = lambda rs: [{k: v for k, v in r.items() if k not in ('z',)} for r in rs]
+                if strip(q.get('svg', [])) != strip(q.get('off', [])):
+                    d = next(((a, c) for a, c in zip(q['svg'], q['off']) if a != c), None)
+                    bad.append(f'{name}: option off differs from SVG at {d}')
+                print(f"\n-- {name} ({q['x']['links']} links)")
+                for a, c, o in zip(q.get('svg', []), q.get('off', []), q.get('on', [])):
+                    t = lambda r: f"sel={(r.get('sel') or '-')[-24:]} pick={(r.get('pick') or '-')[-30:]} link={r.get('hovLink') or '-'} cam={r.get('cam')}"
+                    print(f"Q {a['label']:<22} {t(a):<90}{'' if a == c else ' OFF DIFFERS'}  ||  {o['label']:<14} {t(o)}")
+                for o in q.get('on', [])[len(q.get('svg', [])):]:
+                    print(f"Q {'':<22} {'':<90}  ||  {o['label']:<14} sel={(o.get('sel') or '-')[-24:]} pick={(o.get('pick') or '-')[-30:]} link={o.get('hovLink') or '-'} cam={o.get('cam')}")
+            if res.get('busyErrors'): bad.append(f"busy pages' errors: {res['busyErrors']}")
             res['problems'] = bad; problems += [key + ': ' + x for x in bad]
             sel = rid['id']
             s = lambda v: '-' if v is None else ('SEL' + v[len(sel):] if isinstance(v, str) and v.startswith(sel) else str(v)[-24:])

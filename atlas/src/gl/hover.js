@@ -25,7 +25,7 @@
   function create(test) { return { under: null, lastMouse: null, down: undefined, up: undefined, test: test || {} }; }
 
   // g: the graph's state as the handlers read it: { hoveredId, hoveredLinkId, diskState, isCoarse, pointerAtTravel,
-  // dragging, stale (the drawn frame's camera is not the camera now), overHovered(x, y) (G3), linkOpen (sticky focus: the object held open, or null) }. A working copy is changed by the rules and returned:
+  // dragging, stale (the drawn frame's camera is not the camera now), overHovered(x, y) (G3), sticky (sticky focus) }. A working copy is changed by the rules and returned:
   // { hoveredId, hoveredLinkId, disk: the state setDisk is asked for, or null, changed }.
   function begin(g) { return { hoveredId: g.hoveredId, hoveredLinkId: g.hoveredLinkId === undefined ? null : g.hoveredLinkId, diskState: g.diskState, disk: null, changed: false }; }
   function finish(g, w) { w.changed = w.hoveredId !== g.hoveredId || w.hoveredLinkId !== (g.hoveredLinkId === undefined ? null : g.hoveredLinkId) || w.disk !== null; return w; }
@@ -87,8 +87,9 @@
     // the mouse's place). A frame in step with the camera is what the SVG page's DOM shows at the move: picked as usual
     // (so a press that does not pan, as on a name, moves on as before).
     if (!(g.dragging && g.stale) || m.test.dragRepick) transition(m, g, w, pick, x, y);
-    // Sticky focus (g.linkOpen: the object held open, graph-gl.js): over that object its links are picked out too.
-    if (pick && pick.tier === 'link' && !g.dragging && !g.isCoarse && !resting(m, g, x, y)) w.hoveredLinkId = g.overHovered && !(g.linkOpen != null && g.linkOpen === g.hoveredId) && g.overHovered(x, y) ? null : pick.id;
+    // Sticky focus (g.sticky): a link under the pointer is picked out wherever it is; the dots it passes are picked
+    // before it (pick.js), so no rule round the hovered object's centre (overHovered) is needed.
+    if (pick && pick.tier === 'link' && !g.dragging && !g.isCoarse && !resting(m, g, x, y)) w.hoveredLinkId = !g.sticky && g.overHovered && g.overHovered(x, y) ? null : pick.id;
     return finish(g, w);
   }
   // The mouse left the chart (the box, or onto something over it): what was under it is left. outside: it left the
@@ -166,17 +167,9 @@
     if (s.selectedLinkId && s.linkPin != null) return s.linkPin;
     return s.selectedId || s.hoveredId;
   }
-  // The object held open (its links uncut at it and taking the pointer over it, pick.js): the pinned owner while a link
-  // is selected, else the selected object; null without sticky focus.
-  function linkOpen(s) {
-    if (!s.stickyFocus) return null;
-    if (s.selectedLinkId && s.linkPin != null) return s.linkPin;
-    return s.selectedId || null;
-  }
-
   // An object chosen on the map (graph-gl.js, choose): 'pick' (select it where the camera is: sticky focus, the page
   // offering onPick, and not the object already selected) or 'select' (open it: graph.js's onSelect).
   function chooseAction(sticky, id, selectedId, canPick) { return sticky && canPick && id !== selectedId ? 'pick' : 'select'; }
 
-  window.TauGLHover = { chooseAction, linkOwner, linkOpen, create, move, out, frame, reset, press, release, cancel, click, boxClick, clickAction, pressFocus, cursorOf, key, owner, keepsHover, NODE, STOP };
+  window.TauGLHover = { chooseAction, linkOwner, create, move, out, frame, reset, press, release, cancel, click, boxClick, clickAction, pressFocus, cursorOf, key, owner, keepsHover, NODE, STOP };
 })();
