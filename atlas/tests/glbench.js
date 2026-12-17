@@ -85,6 +85,8 @@
   const WARM = [SCENARIOS[0][1], SCENARIOS[0][2], SCENARIOS[0][3], SCENARIOS[2][2]];
   // window.glbenchOnly = 'D' (or 'A,D') before the import: only those scenarios.
   if (window.glbenchOnly) { const keep = String(window.glbenchOnly).split(',').map(x => x.trim().toUpperCase()); for (let i = SCENARIOS.length - 1; i >= 0; i--) if (!keep.includes(SCENARIOS[i][0][0])) SCENARIOS.splice(i, 1); }
+  // window.glbenchQuick = true before the import: only the baseline and 'panel off' configurations.
+  if (window.glbenchQuick) for (let i = CONFIGS.length - 1; i >= 0; i--) if (!['baseline', 'panel off'].includes(CONFIGS[i][0])) CONFIGS.splice(i, 1);
   const place = start => {
     const t = start ? d3.zoomIdentity.translate(g.width / 2 - start.x * start.k, g.height / 2 - start.y * start.k).scale(start.k) : over;
     g.travel(t, false); g.render();
