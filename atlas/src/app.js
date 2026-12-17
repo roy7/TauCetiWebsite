@@ -319,10 +319,12 @@ function renderContext(titleLater=false){
  const actions=$('view-actions'),name=viewName();
  setText($('view-title'),name||'Tau Ceti Atlas');const title=pageTitle(name);if(!titleLater&&document.title!==title)document.title=title;
  if(!contextNodes||actions.contains(document.activeElement))contextNodes=makeContextNodes();const {nav,back,full,label,input}=contextNodes;
- const shown=[];if(!['all','subjects'].includes(state.view)){setText(back,state.layer?'← Roadmap':state.view==='group'?'← Atlas':'← Area');shown.push(nav);}
- if(['roadmap','collection'].includes(state.view)&&maps.has(state.id)&&!state.layer)shown.push(full);
- if(input.checked!==state.references)input.checked=state.references;shown.push(label);
- if(shown.length!==actions.children.length||shown.some((n,i)=>actions.children[i]!==n))actions.replaceChildren(...shown);
+ const showNav=!['all','subjects'].includes(state.view),showFull=['roadmap','collection'].includes(state.view)&&maps.has(state.id)&&!state.layer;
+ if(showNav)setText(back,state.layer?'← Roadmap':state.view==='group'?'← Atlas':'← Area');if(input.checked!==state.references)input.checked=state.references;
+ // The toggle stays in the page while the buttons before it come and go: a form control put in or taken out has
+ // password managers look through the whole page again.
+ if(label.parentNode!==actions)actions.replaceChildren(...[showNav&&nav,showFull&&full].filter(Boolean),label);
+ else{if(!showNav)nav.remove();else if(nav.parentNode!==actions)actions.prepend(nav);if(!showFull)full.remove();else if(full.parentNode!==actions)actions.insertBefore(full,label);}
  const legendHTML=state.layer&&PLANETS,legend=legendHTML?'<span class="kind-legend"><span><svg class="kind-icon" viewBox="-7 -7 14 14" aria-hidden="true"><circle r="5" fill="#6f9fcf"/><path d="M-2.75,-1.75Q-1.5,-3.75 .25,-2.75Q1.5,-2 .5,-.75Q-.5,.25 -1.75,-.25Q-3.5,0 -2.75,-1.75ZM1,1.25Q2.75,.5 3.25,1.75Q3,3.25 1.5,3.5Q.25,3 1,1.25Z" fill="#9cc59a"/></svg>Definition or construction</span><span><svg class="kind-icon" viewBox="-9 -7 18 14" aria-hidden="true"><g transform="rotate(-18)"><path d="M-8.2,0A8.2,2 0 0,1 8.2,0" fill="none" stroke="#ece0bf" stroke-width="1.1"/></g><circle r="4.7" fill="#d9c391"/><g transform="rotate(-18)"><path d="M-8.2,0A8.2,2 0 0,0 8.2,0" fill="none" stroke="#ece0bf" stroke-width="1.1"/></g></svg>Theorem or result</span></span>':state.layer?(PLANETS?'':'The layer\'s definitions and results are listed in its panel'):state.view==='roadmap'?'Select a star to see its prerequisites and consumers, and a link to see what it joins':'Select an object to see its links, and a link to see what it joins';
  if(legend!==legendShown){legendShown=legend;if(legendHTML)$('edge-legend').innerHTML=legend;else $('edge-legend').textContent=legend;}
  setText($('graph-hint'),state.layer?(PLANETS?'Click a planet to read it · zoom out to return':'Zoom out to return'):'Scroll or pinch to zoom · drag to pan · click to open');
