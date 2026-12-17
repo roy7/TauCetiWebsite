@@ -340,30 +340,35 @@
     const near = (dx, dy, r) => { if (r <= 0) return false; const d2 = dx * dx + dy * dy, r2 = r * r; return d2 < r2 * (1 - 1e-9) ? true : d2 > r2 * (1 + 1e-9) ? false : Math.hypot(dx, dy) < r; };
     const hitsSolid = (box, own, label, i) => so.owner[i] !== own && !(so.disk[i] && (label.kind === 'core' || label.kind === 'disksector' || label.chosen || (label.landmark && so.tier[i] !== 1)))
       && near(Math.max(box[0], Math.min(so.x[i], box[0] + box[2])) - so.x[i], Math.max(box[1], Math.min(so.y[i], box[1] + box[3])) - so.y[i], so.r[i] - 1);
-    // Visits the solids filed in the cells a box covers, each once (stamp): visit returns true to stop.
-    const solidsUnder = (box, visit) => {
+    // The solids filed in the cells a box covers, each visited once (stamp), in the cells' order: the roadmap points
+    // among those the box hits (hitsSolid), or -1 as soon as it hits anything else solid or `limit` points or more
+    // (limit 0: any solid hit). One loop, no callback per solid (the solve's inner loop; perf pass).
+    const solidsUnder = (box, own, label, limit) => {
       const stamp = ++out.stamp;
       if (stamp > 4e9) { seenSolid.fill(0); out.stamp = 1; }
+      const mark = out.stamp;
       range(box[0], box[0] + box[2], box[1], box[1] + box[3], span);
       const c0 = span[0], c1 = span[1], r0 = span[2], r1 = span[3];
+      let points = 0;
       for (let row = r0; row <= r1; row++) for (let col = c0; col <= c1; col++) {
         const cell = row * columns + col;
-        for (let j = start[cell], end = start[cell + 1]; j < end; j++) { const i = list[j]; if (seenSolid[i] === out.stamp) continue; seenSolid[i] = out.stamp; if (visit(i)) return; }
+        for (let j = start[cell], end = start[cell + 1]; j < end; j++) {
+          const i = list[j];
+          if (seenSolid[i] === mark) continue;
+          seenSolid[i] = mark;
+          if (hitsSolid(box, own, label, i) && (!so.point[i] || ++points >= limit)) return -1;
+        }
       }
+      return points;
     };
-    const onSolid = (box, own, label) => { let hit = false; solidsUnder(box, i => (hit = hitsSolid(box, own, label, i))); return hit || onOverlay(box); };
+    const onSolid = (box, own, label) => solidsUnder(box, own, label, 0) < 0 || onOverlay(box);
     const placed = out.placed;
     const nearName = box => { for (let i = 0; i < placed.length; i += 4) if (Math.min(box[0] + box[2], placed[i] + placed[i + 2]) - Math.max(box[0], placed[i]) > -2 && Math.min(box[1] + box[3], placed[i + 1] + placed[i + 3]) - Math.max(box[1], placed[i + 1]) > -1) return true; return false; };
     const onOtherDisc = (box, label) => (label.kind === 'galaxy' && onDisc(box, label.area, null)) || (label.kind === 'field' && onDisc(box, -1, label.members));
     // The tests in another order than graph.js's (the cheaper first): pure, so the same answer.
     const collides = (box, label) => nearName(box) || onSolid(box, label.own, label) || onOtherDisc(box, label);
     // The roadmap points under a box, or -1 when anything else solid is there, or `limit` points or more.
-    const pointsUnder = (box, own, label, limit) => {
-      if (onOverlay(box)) return -1;
-      let points = 0, blocked = false;
-      solidsUnder(box, i => { if (hitsSolid(box, own, label, i) && (!so.point[i] || ++points >= limit)) blocked = true; return blocked; });
-      return blocked ? -1 : points;
-    };
+    const pointsUnder = (box, own, label, limit) => onOverlay(box) ? -1 : solidsUnder(box, own, label, limit);
     // A name is drawn only when the whole of it fits the chart.
     const onScreen = box => box[0] >= 2 && box[0] + box[2] <= W - 2 && box[1] >= 2 && box[1] + box[3] <= H - 2;
     // A spot: (record, j) for its j-th spot (0 its own; screen spots of a follower: j < 0, -1 to -6). Its box on screen
