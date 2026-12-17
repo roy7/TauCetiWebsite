@@ -11,7 +11,7 @@
   const ANCHOR = ['start', 'middle', 'end'], START = 0, MIDDLE = 1, END = 2;
   // Edge spots' sides, in the order of their codes (an edge spot's code: side * 5 + row; graph.js names it side + row).
   const SIDES = ['left', 'right', 'top', 'bottom'];
-  const KINDS = ['core', 'field', 'emptysector', 'galaxy', 'constellation', 'artefact', 'star'];
+  const KINDS = ['core', 'field', 'emptysector', 'galaxy', 'constellation', 'artefact', 'star', 'disksector', 'mathlib'];
 
   // ----- collect (graph.js, collectScene: the names) --------------------------------------------------------------------
   // The state that outlives a frame: the flags graph.js writes onto the universe's objects (labelVisible on fields,
@@ -191,7 +191,54 @@
         }
       }
     }
-    for (let i = 0; i < st.count; i++) { const r = st.records[i]; r.row = S.rowOf(r.kind, r.field, false); }
+    // The Mathlib disk's names (graph.js, collectDisk; DESIGN-V2-G4.md 3), after every other kind: only while it is open
+    // and still.
+    const D = view.disk;
+    if (D && D.open && !D.animating) {
+      const disk = D.packed, outer = disk.outer;
+      // Its areas with items, along their middle, at the first of five spots on the chart.
+      disk.sectors.forEach((s, j) => {
+        if (!s.items) return;
+        const middle = (s.a0 + s.a1) / 2;
+        if ((s.a1 - s.a0) * outer * .9 * k < (T.small ? 30 : 48)) return;
+        const r = record();
+        for (const f of [.95, .88, .8, .7, .6]) { const x = Math.cos(middle) * outer * f, y = Math.sin(middle) * outer * f + 3.5 / k; if (centred(x, y)) spot(r, x, y, false, MIDDLE, -1); }
+        if (!r.spots) { st.count--; st.spotCount = r.spot; return; }
+        r.kind = 'disksector'; r.id = s.labelId; r.nodeId = s.id; r.node = j; r.font = T.small ? 9 : 10; r.priority = 95 + Math.min(20, s.items / 50);
+        all(r, D.sectorLines[j]);
+        first(r);
+      });
+      // The items drawn whose centres are on the chart: the selected and the highlighted first, then by the disk's
+      // ranking (packDisk), 180 at most (as sorting them would give: collectDisk).
+      const listed = D.list, count = D.count, X = disk.x, Y = disk.y, T1 = disk.tier, I = disk.importance, sel = D.selected, act = D.active;
+      const chosen = i => i === sel ? 2 : i === act ? 1 : 0, named = D.named;
+      let n = 0;
+      if (disk.ranking) {
+        const stamp = D.stamp, mark = ++D.stamped[0], firstOf = [-1, -1];
+        for (let p = 0; p < count; p++) { const i = listed[p]; if (!centred(X[i], Y[i])) continue; const c = chosen(i); if (c) firstOf[2 - c] = i; else stamp[i] = mark; }
+        if (firstOf[0] >= 0) named[n++] = firstOf[0];
+        if (firstOf[1] >= 0) named[n++] = firstOf[1];
+        const R = disk.ranking;
+        for (let q = 0; q < R.length && n < 180; q++) if (stamp[R[q]] === mark) named[n++] = R[q];
+      } else {
+        const pool = [];
+        for (let p = 0; p < count; p++) { const i = listed[p]; if (centred(X[i], Y[i])) pool.push(i); }
+        pool.sort((a, b) => chosen(b) - chosen(a) || T1[a] - T1[b] || I[b] - I[a]);
+        for (let q = 0; q < pool.length && q < 180; q++) named[n++] = pool[q];
+      }
+      const gap = 5 / k;
+      for (let q = 0; q < n; q++) {
+        const i = named[q], landmark = T1[i] === 1, c = chosen(i), x = X[i], y = Y[i], r = record();
+        r.kind = 'mathlib'; r.id = D.labelIds[i] || (D.labelIds[i] = 'mathlib:' + disk.ids[i]); r.nodeId = disk.ids[i]; r.node = i; r.own = D.ownBase + i;
+        r.font = landmark ? 10.5 : 9.5; r.landmark = landmark; r.chosen = c; r.active = i === act;
+        r.priority = (landmark ? 30 : 10) + Math.min(9, I[i]) + 150 * c;
+        all(r, D.linesOf(i));
+        spot(r, x + gap, y + 3.5 / k, false, START, -1); spot(r, x - gap, y + 3.5 / k, false, END, -1);
+        spot(r, x, y + 14 / k, false, MIDDLE, -1); spot(r, x, y - 6 / k, true, MIDDLE, -1);
+        first(r);
+      }
+    }
+    for (let i = 0; i < st.count; i++) { const r = st.records[i]; r.row = S.rowOf(r.kind, r.field, r.landmark); }
     return st;
   }
 
@@ -202,7 +249,8 @@
     const alternatives = [];
     for (let i = 1; i < r.spots; i++) alternatives.push(spotOf(i));
     return { id: r.id, nodeId: r.nodeId, kind: r.kind, x: r.x, y: r.y, lines: r.lines.map(id => texts[id]), font: r.font, anchor: ANCHOR[r.anchor], above: r.above, priority: r.priority,
-      active: r.active, field: r.kind === 'galaxy' ? r.field : undefined, sector: r.kind === 'galaxy' || r.kind === 'field' ? r.sector : undefined, edge: r.edge >= 0 ? SIDES[Math.floor(r.edge / 5)] + (r.edge % 5) : undefined, alternatives };
+      active: r.active, field: r.kind === 'galaxy' ? r.field : undefined, sector: r.kind === 'galaxy' || r.kind === 'field' ? r.sector : undefined, edge: r.edge >= 0 ? SIDES[Math.floor(r.edge / 5)] + (r.edge % 5) : undefined, alternatives,
+      landmark: r.kind === 'mathlib' ? r.landmark : undefined, chosen: r.kind === 'mathlib' ? r.chosen > 0 : undefined };
   }
 
   // ----- place (graph.js, renderLabels' solver; 3.1) ------------------------------------------------------------------
@@ -267,7 +315,9 @@
       solid(R.x[c] * k + tx, R.y[c] * k + ty, r + 1.5, 1 + nStars + c, true);
     }
     if (names.core) solid(names.core.x * k + tx, names.core.y * k + ty, names.core.r * k * 1.2 + 1, 0, false);
-    (inputs.disk || []).forEach(d => solid(d.x * k + tx, d.y * k + ty, d.tier === 1 ? 4 : 3, d.owner, false, true, d.tier));
+    // The open disk's drawn items ({ x, y, tier, owner, n }: typed arrays, map units; each item's owner is its name's own).
+    const dk = inputs.disk;
+    if (dk) for (let i = 0; i < dk.n; i++) solid(dk.x[i] * k + tx, dk.y[i] * k + ty, dk.tier[i] === 1 ? 4 : 3, dk.owner[i], false, true, dk.tier[i]);
     // The 48 px grid: each solid filed in the cells its square covers (a counting sort into one list), kept across solves.
     const CELL = 48, columns = Math.max(1, Math.ceil(W / CELL)), rows = Math.max(1, Math.ceil(H / CELL)), cells = columns * rows;
     out.cellStart = grow(out.cellStart, cells + 1);
