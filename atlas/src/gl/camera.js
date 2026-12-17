@@ -147,6 +147,24 @@
     return t => (1 - w) * (1 - Math.pow(1 - t, 3)) + w * (t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
   };
 
+  // ----- a tapped item kept in sight (graph-gl.js, tapReveal) -----
+  // The pan (client px, along y; 0 for none) that keeps an item selected by the pointer in sight of a panel opened below
+  // the map (a phone's lower sheet, which takes the map's lower part, or one laid over it): canvas and panel are client
+  // rectangles { left, top, right, bottom } (panel null: none shown), y the item's client y. Only a panel across the
+  // map's whole width whose top is under the map's top counts (one beside the map, as on wide screens, does not). The
+  // map's uncovered part ends at edge (the panel's top or the canvas's bottom, the higher); an item within
+  // REVEAL_MARGIN of it or past it is brought to the middle of the band along that edge: REVEAL_BAND of the uncovered
+  // height above it (at least twice the margin, at most half the height). An item higher up stays where it is. Pure.
+  const REVEAL_MARGIN = 24, REVEAL_BAND = .25;
+  function revealShift(y, canvas, panel) {
+    if (!panel || !canvas || !(panel.bottom > panel.top) || !(panel.right > panel.left)) return 0;
+    if (panel.left > canvas.left + 1 || panel.right < canvas.right - 1 || panel.top <= canvas.top) return 0;
+    const edge = Math.min(canvas.bottom, panel.top), open = edge - canvas.top;
+    if (!(open >= 4 * REVEAL_MARGIN) || !(y > edge - REVEAL_MARGIN)) return 0;
+    const band = Math.min(open / 2, Math.max(2 * REVEAL_MARGIN, open * REVEAL_BAND));
+    return edge - band - y;
+  }
+
   // A key that stops a timed travel or a ride (review S5): not a held key's repeat (the Enter that started it), not a
   // modifier alone, not one composing text, and not typing in a field (the search box). Pure (Node-tested).
   const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Fn', 'FnLock', 'Hyper', 'Super', 'NumLock', 'ScrollLock', 'OS']);
@@ -352,5 +370,5 @@
   };
 
   window.TauGLCamera = { bindZoom, unbindZoom, methods, DISK_PEEK, DISK_TIMES, isNotch, ease, easeAt, easeTime, wheelCamera, NOTCH_PX, WHEEL_EASE_MS, WHEEL_FAST_MS,
-    zoomPathLength, travelTime, travelEase, TRAVEL_MS, TRAVEL_MAX_MS, QUICK_FOCUS_MS, stopsTravel };
+    zoomPathLength, travelTime, travelEase, TRAVEL_MS, TRAVEL_MAX_MS, QUICK_FOCUS_MS, stopsTravel, revealShift, REVEAL_MARGIN, REVEAL_BAND };
 })();

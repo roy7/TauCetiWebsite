@@ -110,6 +110,11 @@
       // meanwhile, then one map frame puts them back in their places among the others. None under a test clock or
       // reduced motion (no opening tween). Off: all at once, as graph.js. nameFadeAt: the fade's start, or null.
       this.diskNameFade = window.TauGLDiskNameFade !== false; this.nameFadeAt = null;
+      // Tap reveal (on unless window.TauGLTapReveal = false; the comparing checks switch it off): an object selected
+      // where the camera is by a click or tap (sticky focus's onPick) and then under a panel opened below the map (panelRect:
+      // the page's details panel; a phone's lower sheet) or within 24 px of its edge is brought just above it, the camera panned (no zoom)
+      // by travel (camera.js, revealShift; reveal). Keyboard, panel and catalogue selections are not. Off: as before.
+      this.tapReveal = window.TauGLTapReveal !== false; this.revealJob = 0; this.revealed = null;
       // focusHover: the hover was set by a keyboard stop's focus (stopFocus), not the mouse: the keyboard's path keeps
       // graph.js's rule (the focused object's links, so that Tab reaches them) with or without sticky focus.
       this.focusHover = false;
@@ -726,10 +731,47 @@
     // An object chosen on the map (a click, a tap, Enter on its stop; not the card's ends, which open theirs at once):
     // with sticky focus one not yet selected is only selected where the camera is (the page's onPick), the selected one
     // opened (onSelect: the page travels to it); without, onSelect as graph.js (hover.js, chooseAction).
-    choose(node) {
+    // pointer: chosen by a click or tap (tapReveal).
+    choose(node, pointer) {
       if (!node) return;
       const how = TauGLHover.chooseAction(this.stickyFocus, node.id, this.selectedId, !!this.options.onPick);
-      if (how === 'pick') this.options.onPick(node); else if (this.options.onSelect) this.options.onSelect(node);
+      if (how === 'pick') {
+        const reveal = pointer && this.tapReveal ? this.revealFrom(node.id) : null;
+        this.options.onPick(node);
+        if (reveal) this.revealLater(reveal);
+      } else if (this.options.onSelect) this.options.onSelect(node);
+    }
+    // Tap reveal (tapReveal): the object's map point where it was drawn when chosen; two frames later (the panel laid out,
+    // the box's new size taken: fitBox, from its observer) its place against the panel's (panelRect), and the
+    // camera panned by camera.js's revealShift when it is under it or near its edge. Not when the selection changed, the
+    // camera moves or a travel is under way by then.
+    revealFrom(id) {
+      const p = this.screenOf(id);
+      return p ? { id, map: this.mapPoint(p.x, p.y) } : null;
+    }
+    revealLater(r) {
+      cancelAnimationFrame(this.revealJob);
+      this.revealJob = requestAnimationFrame(() => { this.revealJob = requestAnimationFrame(() => { this.revealJob = 0; this.reveal(r); }); });
+    }
+    // The page's details panel while shown (as overlayBoxes, the page's class: .inspector), or the page's own
+    // options.panelRect; null when none is shown.
+    panelRect() {
+      if (this.options.panelRect) return this.options.panelRect();
+      const panel = document.querySelector('.inspector');
+      if (!panel || panel.hidden) return null;
+      const r = panel.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 ? r : null;
+    }
+    reveal(r) {
+      if (this.destroyed || !this.universe || this.selectedId !== r.id || this.busy || this.moving()) return;
+      const panel = this.panelRect();
+      if (!panel) return;
+      const box = this.container.getBoundingClientRect(), fit = this.boxFit(), t = this.transform;
+      const y = box.top + fit.y + (r.map[1] * t.k + t.y) * fit.fit;
+      const dy = TauGLCamera.revealShift(y, { left: box.left, top: box.top, right: box.right, bottom: box.bottom }, panel);
+      if (!dy) return;
+      this.revealed = { id: r.id, dy };
+      this.travel(d3.zoomIdentity.translate(t.x, t.y + dy / fit.fit).scale(t.k), true);
     }
     // Sticky focus: a ride along a link (the owner's hop from roadmap to roadmap): the camera eases out a little, moves to
     // the link's far end (links.js, rideEnd) and eases back in to the scale it had (ridePath, as d3-zoom's interpolator
@@ -770,7 +812,7 @@
     // A click's action (hover.js, clickAction), as graph.js's handlers act.
     clicked(action) {
       if (!action || !this.universe) return;
-      if (action.select !== undefined) this.choose(this.universe.byId.get(action.select));
+      if (action.select !== undefined) this.choose(this.universe.byId.get(action.select), true);
       else if (action.zoomTo !== undefined) this.zoomTo(action.zoomTo);
       else if (action.toggleDisk) this.toggleDisk();
       else if (action.toggleLink !== undefined) {
@@ -2440,7 +2482,7 @@
     // Also undoes a constructor that failed part-way: each step is undone only if it was made.
     destroy() {
       if (this.destroyed) return;
-      this.destroyed = true; this.loop.stop();
+      this.destroyed = true; this.loop.stop(); cancelAnimationFrame(this.revealJob);
       if (this.timingState) this.timing(false);
       clearTimeout(this.focusTimer); clearTimeout(this.lostTimer); clearTimeout(this.diskTimer); clearTimeout(this.pressTimer); clearTimeout(this.stopsTimer); clearTimeout(this.liveTimer);
       if (this.stopsIdle && window.cancelIdleCallback) window.cancelIdleCallback(this.stopsIdle);
