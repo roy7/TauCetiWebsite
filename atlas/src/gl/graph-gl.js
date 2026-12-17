@@ -22,6 +22,8 @@
   // it follows each change, in a batch after the slice's frame; a thousand changes at once made a task of 50-130 ms
   // (rh-b, Chrome with accessibility forced on), a hundred keep it under the 50 ms of a long task.
   const STOPS_SLICE_CHANGES = 100;
+  // A refresh run whole (Tab, tabStops) with more stops than this leaves their boxes to idle slices (refreshStops).
+  const STOPS_PLACE_LATER = 1500;
   // A context lost for longer than this is given up for the SVG renderer (D1).
   const LOSS_GRACE_MS = 2000;
   // The links' lists kept for the last active objects (linkPass).
@@ -1850,17 +1852,33 @@
       return TauGLStops.order({ disk: this.diskStops(), sun, ids: base.ids, lists: this.visibleMarks, links, textsOf: id => this.textsOf(id), boxOf: id => this.screenOf(id), test });
     }
     // The refresh (stops.js) whole, now: the stops of the last drawn frame.
+    // Thousands of stops (the open disk's items at a fine scale, G4; DESIGN-V2-G4.md 10.3): the flush makes, names and
+    // orders them, and their boxes are placed in idle slices after it (placeStops), so that a Tab or tabStops() is not
+    // one long task. Fewer: placed at once, as before.
     refreshStops() {
       if (!this.pickInput || !this.universe || this.destroyed) return;
-      const started = performance.now(), entries = this.stopEntries();
+      const started = performance.now(), entries = this.stopEntries(), later = entries.length > STOPS_PLACE_LATER;
       this.stopsJob = null;
-      this.stops.refresh(entries, (this.testStops || {}).reorder === 'rebuild');
+      this.stops.refresh(entries, (this.testStops || {}).reorder === 'rebuild', later);
       this.stopsDone(entries.length, performance.now() - started);
+      if (later) this.placeStops(entries);
+    }
+    placeStops(entries) {
+      const job = this.stopsPlacing = { entries, next: 0 };
+      const slice = deadline => {
+        if (this.destroyed || this.stopsPlacing !== job) return;
+        const from = performance.now(), budget = Math.max(3, Math.min(8, deadline && deadline.timeRemaining ? deadline.timeRemaining() : 8));
+        while (job.next < entries.length && performance.now() - from < budget) for (let n = 0; n < 200 && job.next < entries.length; n++, job.next++) this.stops.place(entries[job.next].id, entries[job.next].box);
+        if (job.next < entries.length) { if (window.requestIdleCallback) window.requestIdleCallback(slice, { timeout: 100 }); else setTimeout(slice, 0); }
+        else this.stopsPlacing = null;
+      };
+      if (window.requestIdleCallback) window.requestIdleCallback(slice, { timeout: 100 }); else setTimeout(slice, 0);
     }
     // The refresh in slices of idle time (scheduleStops): each slice works until the idle period's time is used (3 to 8
     // ms) or it has changed STOPS_SLICE_CHANGES elements, then asks for the next; without requestIdleCallback, whole.
     sliceStops() {
       if (!this.pickInput || !this.universe || this.destroyed) return;
+      this.stopsPlacing = null;
       if (!window.requestIdleCallback) { this.refreshStops(); return; }
       const started = performance.now(), entries = this.stopEntries();
       const job = this.stopsJob = { steps: this.stops.steps(entries, (this.testStops || {}).reorder === 'rebuild'), count: entries.length, ms: performance.now() - started };

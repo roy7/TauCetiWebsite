@@ -93,12 +93,13 @@
       layer, elements,
       // The stops made to be entries (order): reused by id, made or removed, written where changed, ordered (plan).
       // rebuild (checks only): every element removed and made again.
-      refresh(entries, rebuild) { const steps = this.steps(entries, rebuild); let step; while (!(step = steps.next()).done); return step.value; },
+      // unplaced: the boxes are left for the caller to place later (place), as the flush of thousands of stops does (G4).
+      refresh(entries, rebuild, unplaced) { const steps = this.steps(entries, rebuild, unplaced); let step; while (!(step = steps.next()).done); return step.value; },
       // The same refresh in steps (a generator): each element made, written, removed or moved is a step, so that a caller
       // may spread the work over idle time and drop it for a newer one. The layer between steps is part old, part new;
       // a later refresh, whole or in steps, brings it to its entries from whatever state it is in. The focused element
       // is read again before the order is planned, so that focus survives a refresh spread over time.
-      *steps(entries, rebuild) {
+      *steps(entries, rebuild, unplaced) {
         const want = new Set(entries.map(e => e.id));
         if (rebuild) { elements.forEach(el => el.remove()); elements.clear(); }
         // Each step yields whether it changed the layer's elements (made, removed, moved in the order, a name or state
@@ -108,7 +109,7 @@
           let el = elements.get(entry.id), changed = !el;
           if (!el) { el = make(entry); elements.set(entry.id, el); }
           changed = attr(el, 'aria-label', entry.label) | attr(el, 'title', entry.title) | attr(el, 'aria-expanded', entry.expanded) | changed;
-          place(el, boxOf(entry.box));
+          if (!unplaced) place(el, boxOf(entry.box));
           yield !!changed;
         }
         const focused = document.activeElement, focusedId = focused && focused.__stop && elements.get(focused.__stop.id) === focused ? focused.__stop.id : null;
