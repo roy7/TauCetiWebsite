@@ -1945,6 +1945,9 @@
     // A stop's focus: the object hovered (graph.js, bindInteractions), on coarse pointers too; the sun's shows its ring
     // while its focus is visible (by the keyboard, or by script where :focus-visible matches; not by a press).
     stopFocus(id, el) {
+      // Its box at once (review S4): a stop of a refresh whose boxes are still being placed in idle slices (placeStops)
+      // may have none yet; stopsFrame keeps it in place from the next frame on, as before.
+      if (el && el.__stop && this.stops.elements.get(id) === el) this.stops.place(id, el.__stop.kind === 'link' ? this.linkBox(id) : this.screenOf(id));
       // A link's stop (7): no hover; its focus band while its focus shows (by the keyboard, as :focus-visible).
       if (el && el.__stop && el.__stop.kind === 'link') {
         let visible = false;
