@@ -1505,6 +1505,10 @@
       // No disk drawn (a universe without one, or without the sun it is packed round): no tween either, so none is left
       // under way (review D2: a switch mid-animation kept diskAnimating, which hides the names).
       if (!disk) { this.diskCount = 0; this.diskTween = null; this.diskAnimating = false; if (this.programs && this.programs.disk) this.programs.disk.layerRelease(); return; }
+      // Closed and at rest (review D4): nothing drawn, no list; the last such frame's look is used again (scale 0), with no
+      // key, list or look made each frame.
+      const rest = this.diskRest;
+      if (rest && this.diskState === 'closed' && !this.diskTween && !this.diskCount && rest.test === this.testDisk && rest.disk === disk) { frame.disk = rest.look; return; }
       const look = TauGLDisk.at(this.diskState || 'closed', this.diskTween, this.now(), this.diskLook || (this.diskLook = {}));
       if (look.done) { this.diskTween = null; if (this.diskAnimating) this.diskAnimating = false; }
       else if (this.testClock == null) this.loop.request();
@@ -1530,6 +1534,7 @@
       }
       const test = this.testDisk || {};
       frame.disk = { s: look.s, o: look.o, grow: TauGLDisk.grow(t.k, this.diskScale()), active: ai, selected: si, base: test.base === false ? 0 : 1, rules: test.rules || 1, dust: test.dust !== false, core: test.core || 1, ring: test.ring !== false, hidden: !!test.hidden };
+      this.diskRest = this.diskState === 'closed' && look.done && !this.diskCount && !(look.s > 0) ? { look: frame.disk, test: this.testDisk, disk } : null;
     }
     // The disk drawn (DESIGN-V2-G4.md rows 2-6): base and rules (polar), dust, then the items in the list's order with the
     // ring of the active and the selected item each right after its own item.
