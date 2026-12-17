@@ -14,6 +14,8 @@
 (function () {
   'use strict';
   const { DISK_PEEK, DISK_TIMES } = window.TauGLCamera;
+  // Idle names: the longest slice of idle time taken at once, ms.
+  const IDLE_NAMES_MS = 6;
   const BACKGROUND = [11 / 255, 16 / 255, 22 / 255];
   const LABEL = 'Interactive mathematics universe. Tab to an object and press Enter to open it.';
   const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -99,6 +101,9 @@
       // landed clouds' specks drawn at a width spread evenly in area about their class's (context.js, SPREAD_GLSL), hashed
       // from each speck's place, the mean light unchanged; no draw and no CPU added. Off: the classes' widths, as graph.js.
       this.speckSpread = window.TauGLSpeckSpread !== false;
+      // Idle names (on unless window.TauGLIdleNames = false; the comparing checks switch it off): the open disk's item
+      // names measured in idle time after it opens (idleNamesSlice), not in the first frame at a fine scale.
+      this.idleNames = window.TauGLIdleNames !== false; this.idleNamesFor = null; this.idleNamesJob = null; this.idleNamesQueue = null; this.idleNamesDone = 0;
       // focusHover: the hover was set by a keyboard stop's focus (stopFocus), not the mouse: the keyboard's path keeps
       // graph.js's rule (the focused object's links, so that Tab reaches them) with or without sticky focus.
       this.focusHover = false;
@@ -591,7 +596,7 @@
       listen(this.reducedMotion, this.onMotion, true);
       document.addEventListener('visibilitychange', this.onVisibility);
       // Fonts loaded (2.1): every width measured again, every cell rasterised again, the names placed again.
-      this.onFonts = () => { if (this.destroyed) return; this.measure.clear(); this.fontsVersion++; if (this.textAtlas) this.textAtlas.reset(); this.atlasGeneration++; this.scheduleRender(); };
+      this.onFonts = () => { if (this.destroyed) return; this.measure.clear(); this.idleNamesFor = null; this.idleNamesQueue = null; this.fontsVersion++; if (this.textAtlas) this.textAtlas.reset(); this.atlasGeneration++; this.scheduleRender(); };
       if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', this.onFonts);
       window.addEventListener('beforeprint', this.onBeforePrint); window.addEventListener('afterprint', this.onAfterPrint);
       // Where the pointer last moved over the box, of any kind (graph.js, 395-398): a travel records it (pointerResting).
@@ -1534,6 +1539,8 @@
       const look = TauGLDisk.at(this.diskState || 'closed', this.diskTween, this.now(), this.diskLook || (this.diskLook = {}));
       if (look.done) { this.diskTween = null; if (this.diskAnimating) this.diskAnimating = false; }
       else if (this.testClock == null) this.loop.request();
+      // Idle names: once the disk is open and still, its items' names measured in idle time (idleNamesSlice).
+      if (this.idleNames && this.diskState === 'open' && look.done && this.idleNamesFor !== disk && !this.idleNamesJob) this.scheduleIdleNames();
       this.diskDrawn = { s: look.s, o: look.o };
       const t = this.transform, active = this.activeId(), ai = active != null && disk.index.has(active) ? disk.index.get(active) : -1;
       const si = this.selectedId != null && disk.index.has(this.selectedId) ? disk.index.get(this.selectedId) : -1;
@@ -1660,6 +1667,34 @@
       let named = 0;
       for (let q = 0; q < R.length && named < 180; q++) { const i = R[q]; if (disk.tier[i] !== 1) break; named++; this.diskLinesOf(i).forEach(line => out.push([face, line, fill])); }
       return { pairs: out, next: 0 };
+    }
+    // Idle names (idleNames): the open disk's item names (landmarks, then the header items, most important first: the
+    // order the solver names them in) wrapped, interned and measured in idle slices of at most IDLE_NAMES_MS, so that
+    // the first frame at a fine scale (its 180 candidates) finds their widths ready. Waits while the camera moves or a
+    // frame is due; stops when the disk closes (and starts again at the next opening). The rasters stay per frame.
+    scheduleIdleNames() {
+      if (!window.requestIdleCallback) return;
+      this.idleNamesJob = window.requestIdleCallback(deadline => this.idleNamesSlice(deadline), { timeout: 1000 });
+    }
+    idleNamesSlice(deadline) {
+      this.idleNamesJob = null;
+      const disk = this.scene && this.scene.disk;
+      if (this.destroyed || !disk || this.diskState !== 'open' || !this.idleNames || this.idleNamesFor === disk) return;
+      if (this.gesturing() || this.busy || this.renderScheduled || this.diskAnimating) { this.scheduleIdleNames(); return; }
+      let job = this.idleNamesQueue;
+      if (!job || job.disk !== disk) {
+        const S = TauGLNameStyles, order = Array.from({ length: disk.n }, (_, i) => i), T1 = disk.tier, I = disk.importance;
+        order.sort((a, b) => (T1[a] === 1 ? 0 : 1) - (T1[b] === 1 ? 0 : 1) || I[b] - I[a] || a - b);
+        job = this.idleNamesQueue = { disk, order, next: 0, ms: 0, landmark: this.measure.faceOf(S.ROW.mathlibLandmark, 10.5), item: this.measure.faceOf(S.ROW.mathlib, 9.5) };
+      }
+      const started = performance.now(), until = started + Math.min(IDLE_NAMES_MS, Math.max(1, deadline.timeRemaining() - 1));
+      while (job.next < job.order.length && performance.now() < until) {
+        const i = job.order[job.next++], face = disk.tier[i] === 1 ? job.landmark : job.item;
+        this.diskLinesOf(i).forEach(line => this.measure.width(face, line));
+      }
+      job.ms += performance.now() - started; this.idleNamesDone = job.next;
+      if (job.next >= job.order.length) { this.idleNamesFor = disk; this.idleNamesQueue = null; this.idleNamesStats = { items: job.order.length, ms: job.ms }; }
+      else this.scheduleIdleNames();
     }
     toggleDisk() {
       if (this.diskState === 'open') {
@@ -2374,6 +2409,7 @@
       if (this.timingState) this.timing(false);
       clearTimeout(this.focusTimer); clearTimeout(this.lostTimer); clearTimeout(this.diskTimer); clearTimeout(this.pressTimer); clearTimeout(this.stopsTimer); clearTimeout(this.liveTimer);
       if (this.stopsIdle && window.cancelIdleCallback) window.cancelIdleCallback(this.stopsIdle);
+      if (this.idleNamesJob && window.cancelIdleCallback) window.cancelIdleCallback(this.idleNamesJob);
       if (this.observer) this.observer.disconnect();
       if (this.pixelObserver) this.pixelObserver.disconnect();
       if (this.overlayWatch) this.overlayWatch.disconnect();
