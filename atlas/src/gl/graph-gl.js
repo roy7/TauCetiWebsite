@@ -1855,7 +1855,9 @@
     stopsFrame() {
       const t = this.transform, fit = this.boxFit(), test = this.testStops || {};
       const key = [this.listsVersion, this.linksVersion, this.progressVersion, this.diskState, this.universe, test.key === 'pickVersion' ? this.pickVersion : 0, this.diskVersion];
-      const placement = [t.x, t.y, t.k, this.width, this.height, fit.fit, fit.x, fit.y];
+      // The disk's scale as drawn (its items' boxes move with it while it opens or closes): a refresh is due again after
+      // its tween, so that no box of a mid-tween frame is kept (review S2).
+      const placement = [t.x, t.y, t.k, this.width, this.height, fit.fit, fit.x, fit.y, this.diskDrawn ? this.diskDrawn.s : 0];
       const same = (a, b) => !!a && a.length === b.length && a.every((v, i) => v === b[i]);
       if (!same(this.stopsKey, key) || !same(this.stopsPlacement, placement)) { this.stopsWanted = [key, placement]; this.scheduleStops(); }
       const focused = document.activeElement;
@@ -1874,7 +1876,7 @@
       this.stopsIdle = null;
       this.stopsTimer = setTimeout(() => {
         if (this.destroyed) return;
-        const run = () => { this.stopsIdle = null; if (this.destroyed || !this.stopsPending) return; if (this.gesturing() || this.busy || this.renderScheduled) { this.scheduleStops(); return; } this.sliceStops(); };
+        const run = () => { this.stopsIdle = null; if (this.destroyed || !this.stopsPending) return; if (this.gesturing() || this.busy || this.renderScheduled || this.diskAnimating) { this.scheduleStops(); return; } this.sliceStops(); };
         if (window.requestIdleCallback) this.stopsIdle = window.requestIdleCallback(run, { timeout: 200 }); else run();
       }, 90);
     }
