@@ -5023,7 +5023,7 @@ def disk_pointer(browser):
 
 # A phone's taps over the open disk (checkpoint 2.2): on the SVG page each tap's click target (Blink's touch adjustment
 # included; the page's handlers kept from acting: TAP_HOOK, as record_gl_touch_fixture.py), against GL's eventPick for a
-# tap (pick.js at, else adjust and at there) at the same point of the same frame.
+# tap (pick.js tap: at, else, or on a disk item, adjust and at there) at the same point of the same frame.
 TAP_HOOK = """(() => { window.__clicks = []; const keep = e => { e.stopPropagation(); if (e.type === 'mousedown') e.preventDefault(); };
   for (const t of ['touchstart','touchend','touchmove','pointerdown','pointerup','pointermove','mousedown','mouseup','mousemove','mouseover','mouseout','mouseenter','mouseleave','dblclick'])
     window.addEventListener(t, keep, true);
@@ -5033,7 +5033,7 @@ TAP_HOOK = """(() => { window.__clicks = []; const keep = e => { e.stopPropagati
     window.__clicks.push({ x: e.clientX, y: e.clientY, id: idOf(r) }); keep(e); e.preventDefault(); }, true); })();"""
 GL_TAPS = """points => { const g = TauExplorer.graph, I = g.pickInput, P = TauGLPick, b = g.chartBox(), core = g.universe.core.id;
   const name = h => !h ? null : h.tier === 'name' ? 'name:' + h.kind + ':' + h.id : h.tier === 'core' ? 'core' : h.id;
-  return points.map(([x, y]) => { const bx = x - b.left, by = y - b.top; let h = P.at(I, bx, by); if (!h) { const a = P.adjust(I, bx, by); if (a) h = P.at(I, a.x, a.y); } return name(h); }); }"""
+  return points.map(([x, y]) => name(P.tap(I, x - b.left, y - b.top).hit)); }"""
 
 
 def disk_taps(browser):

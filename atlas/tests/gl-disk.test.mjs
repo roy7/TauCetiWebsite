@@ -264,3 +264,20 @@ test('sticky: an item\'s click selects it where the camera is (onPick), a second
   w = H.move(m, { ...g, hoveredId: 'mathlib:X' }, null, 40, 10, () => true); assert.equal(w.hoveredId, null);
   H.move(m, g, sun, 5, 5, () => true); w = H.move(m, g, null, 90, 90, () => true); assert.equal(w.disk, 'closed');
 });
+
+// ----- a phone's taps over the open disk (fixtures/gl/disk-taps.json: 926 taps recorded on the SVG page) ------------------
+const TAPS = join(ROOT, 'atlas/tests/fixtures/gl/disk-taps.json');
+const taps = existsSync(TAPS) ? JSON.parse(readFileSync(TAPS, 'utf8')) : null;
+test('a phone\'s taps over the open disk land where Blink\'s touch adjustment put them on the SVG page (fixture)', { skip: !taps && 'no fixture' }, () => {
+  const items = taps.items, n = items.length, top = taps.top;
+  const input = { camera: { x: 0, y: 0, k: 1 }, fit: { fit: 1, x: 0, y: 0 }, box: [390, 734], coarse: true, lists: { roadmaps: [], stars: [], artefacts: [] }, flags: new Uint8Array(0), offsets: { roadmaps: 0, stars: 0, artefacts: 0 },
+    roadmaps: { x: [], y: [], r: [], unmapped: [], spacing: [] }, stars: { x: [], y: [], r: [], nearest: [], progress: [] }, artefacts: { x: [], y: [] }, ids: { roadmaps: [], stars: [], artefacts: [] },
+    sun: { id: 'core', x: taps.sun[0], y: taps.sun[1] - top, r: taps.sun[2] / 2.1 }, disk: true, names: [], links: null, live: null,
+    diskItems: { list: Int32Array.from(items.map((d, i) => i)), count: n, x: Float64Array.from(items, d => d[1]), y: Float64Array.from(items, d => d[2] - top), s: 1, ids: items.map(d => d[0]),
+      where: Int32Array.from(items.map((d, i) => i + 1)), width: Float64Array.from(items, d => d[3] * 2), grow: 1, active: -1 } };
+  const run = test => { let ids = 0, points = 0; for (const [tap, svg, click] of taps.taps) { const t = PK.tap({ ...input, test }, tap[0], tap[1] - top), id = t.hit ? (t.hit.tier === 'core' ? 'core' : t.hit.id) : null;
+    ids += id === svg; points += !!click && t.x === click[0] && t.y + top === click[1]; } return [ids, points]; };
+  assert.deepEqual(run(undefined), [taps.taps.length, taps.taps.length], 'every tap: its object and the point its click landed on');
+  // Controls: each change loses taps.
+  for (const test of [{ touchNoDisk: true }, { touchNearest: true }, { touchSize: 22 }]) assert.ok(run(test)[0] < taps.taps.length * .97, JSON.stringify(test));
+});

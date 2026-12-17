@@ -119,7 +119,9 @@ test('the layer: gone stops removed from the DOM, aria-expanded dropped when not
   layer.refresh([entry('r1')]);
   assert.equal(r1.hasAttribute('aria-expanded'), false, 'dropped');
   assert.deepEqual(layer.layer.children.map(c => c.__stop.id), ['r1'], 'r2 removed from the layer');
-  r1.on.focus(); r1.on.blur();
+  // The layer listens for its stops' focus and blur (focusin, focusout bubble from a stop to it).
+  layer.layer.on.focusin({target: r1}); layer.layer.on.focusout({target: r1});
+  layer.layer.on.focusin({target: container});  // not a stop: nothing
   assert.deepEqual(seen, [['focus', 'r1'], ['blur', 'r1']]);
   layer.destroy();
   assert.equal(container.children.length, 0, 'the layer is gone');

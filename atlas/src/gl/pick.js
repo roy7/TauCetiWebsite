@@ -262,11 +262,32 @@
     }
     const sun = input.sun;
     if (sun && input.disk) circle('core', -1, sun.x, sun.y, sun.r * 2.1 * k * f);
-    // G4: the disk's items (their groups have click handlers), under the sun: their hit's circle (DISK_HIT px).
+    // G4: the disk's items, under the sun (the lowest layer), each item's paths from the top: its core, glow, halo and
+    // hit, each a subtarget of its own, met where its painted disc meets the square, its box the disc's square enclosed in
+    // whole pixels; a tap inside such a box stays, else it goes to the middle of the box's part in the square (whole
+    // pixels, rounded down). Fitted on the SVG phone page (G4 checkpoint 2: 926 taps over the open disk, every one landing
+    // where this puts it).
     const D = input.diskItems;
     if (D && D.count && !test.touchNoDisk) {
       const dr = (test.diskRadius || DISK_HIT) * (test.diskFit ? f : 1), W = D.width, g = D.grow || 1;
-      for (let p = D.count - 1; p >= 0; p--) { const i = D.list[p]; circle('disk', i, D.x[i] * D.s, D.y[i] * D.s, Math.max(dr, W ? 1.7 * W[i] * g * (i === D.active ? 1.25 : 1) : 0)); }
+      for (let p = D.count - 1; p >= 0; p--) {
+        const i = D.list[p], cx = sx(D.x[i] * D.s), cy = sy(D.y[i] * D.s), c = W ? W[i] * g * (i === D.active ? 1.25 : 1) : 0;
+        if (cx + 1.7 * c + dr < L - 1 || cx - 1.7 * c - dr > R + 1 || cy + 1.7 * c + dr < T - 1 || cy - 1.7 * c - dr > B + 1) continue;
+        for (const rad of [.5 * c, c, 1.7 * c, dr]) {
+          if (!(rad > 0)) continue;
+          const ex = Math.max(L - cx, 0, cx - R), ey = Math.max(T - cy, 0, cy - B);
+          if (ex * ex + ey * ey > rad * rad) continue;
+          const l = Math.floor(cx - rad), tp = Math.floor(cy - rad), r = Math.ceil(cx + rad), b = Math.ceil(cy + rad);
+          const il = Math.max(L, l), it = Math.max(T, tp), ir = Math.min(R, r), ib = Math.min(B, b);
+          if (!(ir > il && ib > it)) continue;
+          const dx = Math.max(l - x, 0, x - r), dy = Math.max(tp - y, 0, y - b);
+          const score = (nearest ? 0 : 1 - (ir - il) * (ib - it) / Math.max(Math.min(2 * h, r - l) * Math.min(2 * h, b - tp), 1)) + (dx * dx + dy * dy) / (.25 * 8 * h * h);
+          if (score < bestScore) {
+            const inside = x >= l && x < r && y >= tp && y < b;
+            bestScore = score; bestTier = 'disk'; bestIndex = i; bestX = inside ? x : il + Math.floor((ir - il) / 2); bestY = inside ? y : it + Math.floor((ib - it) / 2);
+          }
+        }
+      }
     }
     if (bestTier === null) return null;
     if (bestTier === 'disk') return { hit: { id: D.ids[bestIndex], kind: 'mathlib', tier: 'disk', index: bestIndex }, x: bestX, y: bestY };
@@ -274,6 +295,16 @@
     if (bestTier === 'link') { const link = links[bestIndex]; return { hit: { id: link.id, kind: 'link', tier: 'link', index: bestIndex, source: link.source, target: link.target }, x: bestX, y: bestY }; }
     const ids = bestTier === 'roadmap' ? input.ids.roadmaps : bestTier === 'star' ? input.ids.stars : bestTier === 'artefact' ? input.ids.artefacts : null;
     return { hit: { id: ids ? ids[bestIndex] : sun.id, kind: KIND[bestTier], tier: bestTier, index: bestIndex }, x: bestX, y: bestY };
+  }
+
+  // A tap's pick (graph-gl.js, eventPick): what is at the tap, unless that is nothing or a disk item: then Blink moves
+  // the tap (adjust: it adjusts every tap; on the marks the tap stays on what it picks, measured in G2c, but the disk's
+  // items' paths are boxes that are small next to their hits, G4) and the pick is made where it lands. { hit, x, y }.
+  function tap(input, x, y) {
+    const hit = at(input, x, y);
+    if (hit && hit.tier !== 'disk') return { hit, x, y };
+    const adj = adjust(input, x, y);
+    return adj ? { hit: at(input, adj.x, adj.y), x: adj.x, y: adj.y } : { hit, x, y };
   }
 
   // Whether a pick's object is still in the frame described by input (the hover machine's removal rule, 3.1): a mark
@@ -324,5 +355,5 @@
   // A disk item's name to assistive technology (graph.js 1003): its title and what it is.
   const diskLabel = (d, normalize) => normalize(d.title) + (d.theorem ? '. Mathlib theorem' : '. Mathlib definition');
 
-  window.TauGLPick = { diskLabel, DISK_HIT, starDotR, DOT, DOT_COARSE, TIERS_STICKY, at, adjust, TOUCH, present, TIERS, KIND, BAND, roadmapHitR, roadmapBeaconR, starHitR, progressDescription, labelOf, titleOf, SUN_TITLE, sunLabel };
+  window.TauGLPick = { tap, diskLabel, DISK_HIT, starDotR, DOT, DOT_COARSE, TIERS_STICKY, at, adjust, TOUCH, present, TIERS, KIND, BAND, roadmapHitR, roadmapBeaconR, starHitR, progressDescription, labelOf, titleOf, SUN_TITLE, sunLabel };
 })();

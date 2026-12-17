@@ -742,8 +742,9 @@
     eventPick(event) {
       const at = this.exactOf(event), hit = this.pickClient(at[0], at[1], event.target !== this.canvas);
       const caps = event.sourceCapabilities, input = this.pickInput;
-      // Blink adjusts every tap, but one that picks something stayed on it in all but 1 of 1370 measured taps.
-      if (hit || !(caps && caps.firesTouchEvents) || !input || (this.testPick && this.testPick.noTouchAdjust)) return { at, hit };
+      // Blink adjusts every tap, but one that picks something stayed on it in all but 1 of 1370 measured taps; one on a
+      // disk item is moved as often as not (pick.js, tap, adjust: G4).
+      if ((hit && hit.tier !== 'disk') || !(caps && caps.firesTouchEvents) || !input || (this.testPick && this.testPick.noTouchAdjust)) return { at, hit };
       const rect = this.frameRect || this.container.getBoundingClientRect(), adj = TauGLPick.adjust(input, at[0] - rect.left, at[1] - rect.top);
       if (!adj) return { at, hit };
       return { at: [adj.x + rect.left, adj.y + rect.top], hit: this.pickAt(adj.x, adj.y) };

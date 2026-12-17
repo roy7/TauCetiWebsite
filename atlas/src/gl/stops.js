@@ -69,14 +69,17 @@
     layer.className = 'tau-gl-stops'; layer.id = 'tau-gl-stops-' + (++serial);
     Object.assign(layer.style, { position: 'absolute', inset: '0', pointerEvents: 'none', opacity: '0', overflow: 'clip', contain: 'strict' });
     container.appendChild(layer);
+    // The stops' focus, blur and keys, listened for once on the layer (focusin, focusout and keydown bubble from a stop to
+    // it): a refresh that makes thousands of stops (the open disk's items, G4) adds no listeners.
+    const stopOf = event => { const el = event.target; return el && el.__stop && el.parentNode === layer ? el : null; };
+    layer.addEventListener('focusin', event => { const el = stopOf(event); if (el) handlers.focus(el.__stop.id, el); });
+    layer.addEventListener('focusout', event => { const el = stopOf(event); if (el) handlers.blur(el.__stop.id, el); });
+    layer.addEventListener('keydown', event => { const el = stopOf(event); if (el) handlers.key(el.__stop.id, event); });
     const elements = new Map();
     const make = entry => {
       const el = document.createElement('div');
       el.className = 'tau-gl-stop'; el.tabIndex = 0; el.setAttribute('role', 'button'); el.setAttribute('data-node-id', entry.id); el.setAttribute('data-kind', entry.kind);
       Object.assign(el.style, { position: 'absolute', outline: 'none', contain: 'strict', margin: '0', padding: '0' });
-      el.addEventListener('focus', () => handlers.focus(el.__stop.id, el));
-      el.addEventListener('blur', () => handlers.blur(el.__stop.id, el));
-      el.addEventListener('keydown', event => handlers.key(el.__stop.id, event));
       el.__stop = { id: entry.id, kind: entry.kind };
       return el;
     };
