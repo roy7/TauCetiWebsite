@@ -232,16 +232,16 @@ LIMITS = {'Sector zoom highlighted': {'mean': .2, 'share24': .0012}, 'Deep zoom'
           # (First software run, ripper: roadmap ring at the overview light 1.02 of the SVG's, mean 17.6 over its own 103
           # pixels: a ring 1.4 px wide, antialiased differently pixel by pixel; its light is what is held.)
           'Highlight': {'light': .1, 'mean': 32},
-          # Step G4, the Mathlib disk (disk_part): about twice what the first GPU run measured (rh-b, RTX 2080 Ti,
-          # 2026-12-17), each control over (measured: control/limit in disk_part's records). The rings' squares are
+          # Step G4, the Mathlib disk (disk_part): about twice the larger of the first GPU run's and the software run's
+          # measures (rh-b, RTX 2080 Ti and SwiftShader, 2026-12-17), each control over (measured: control/limit in disk_part's records). The rings' squares are
           # 30-34 px: a ring 1.5 px wide antialiased differently pixel by pixel (as Highlight's).
-          'Disk peek over the overview': {'mean': 1.9, 'share24': .0016}, 'Disk peek, its square': {'mean': 4.8, 'share24': .009},
-          'Disk open framed, phone': {'mean': 3.2, 'share24': .01}, 'Disk open framed, ratio 2': {'mean': .8, 'share24': .004},
-          'Disk open framed, under 160 px': {'mean': 4.4, 'share24': .055}, 'Disk open framed': {'mean': 1.1, 'share24': .0041},
-          'Disk dust': {'mean': .34, 'share8': .0031},
+          'Disk peek over the overview': {'mean': 2.4, 'share24': .004}, 'Disk peek, its square': {'mean': 4.8, 'share24': .009},
+          'Disk open framed, phone': {'mean': 3.8, 'share24': .016}, 'Disk open framed, ratio 2': {'mean': .8, 'share24': .004},
+          'Disk open framed, under 160 px': {'mean': 4.4, 'share24': .055}, 'Disk open framed': {'mean': 1.3, 'share24': .0064},
+          'Disk dust': {'mean': .46, 'share8': .0055},
           'Disk open fine, 3 times': {'mean': 1.3, 'share24': .011}, 'Disk open fine, 12 times': {'mean': .24, 'share24': .0026},
           'Disk rule close up': {'mean': .033, 'share24': .00026}, 'Disk ring': {'mean': 12., 'share24': .16},
-          'Disk mid-animation, closed to open': {'mean': 1., 'share24': .0035}, 'Disk mid-animation, closed to peek': {'mean': 1.9, 'share24': .0016},
+          'Disk mid-animation, closed to open': {'mean': 1.2, 'share24': .0056}, 'Disk mid-animation, closed to peek': {'mean': 2.4, 'share24': .004},
           }
 
 # Every layer of the SVG renderer that the GL renderer does not draw in this step, and the page's own controls over the
