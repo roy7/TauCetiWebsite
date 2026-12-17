@@ -3223,6 +3223,9 @@ def fallback(browser):
     page.evaluate("id => { TauExplorer.graph.hoveredId = id; }", roadmap)
     b = page.evaluate("() => TauExplorer.graph.chartBox()")
     page.mouse.move(b['left'] + 400, b['top'] + 300); page.mouse.down(); page.mouse.move(b['left'] + 200, b['top'] + 150, steps=6); page.mouse.move(b['left'] + 10, b['top'] + 10, steps=6)
+    # (G4: GL draws the open disk, whose items the drag's path may cross, entering and leaving them as the SVG page's
+    # DOM would: the hover to hand over is set again where the drag rests.)
+    page.evaluate("id => { TauExplorer.graph.hoveredId = id; }", roadmap)
     page.emulate_media(forced_colors='active'); page.wait_for_timeout(400)
     during = page.evaluate(SNAP, roadmap)
     record('Forced colours turned on during a drag: GL until the drag ends', during['drawing'] == 'gl' and page.evaluate("() => TauExplorer.graph.failed") == 'forced colours', during)
