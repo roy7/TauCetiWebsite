@@ -66,6 +66,11 @@
     return out;
   }
 
+  // The disk's names' fade in (graph-gl.js, diskNameFade): their opacity NAME_FADE_MS after the opening's end (start),
+  // linear from 0 to 1; 1 with no fade (start null).
+  const NAME_FADE_MS = 180;
+  const nameFade = (start, now) => start == null ? 1 : Math.min(1, Math.max(0, (now - start) / NAME_FADE_MS));
+
   // A Lean name as a map label (graph.js, leanLabel), copied: verbatim, its last components, as many as say what it is.
   const leanLabel = name => {
     const parts = String(name).split('.');
@@ -74,5 +79,5 @@
     return label.length > 34 ? '…' + label.slice(-33) : label;
   };
 
-  window.TauGLDisk = { leanLabel,  DISK_PEEK, DISK_TIMES, look, tween, at, ruleAt, list, grow, rings, cubicOut, cubicInOut };
+  window.TauGLDisk = { leanLabel,  DISK_PEEK, DISK_TIMES, look, tween, at, ruleAt, list, grow, rings, cubicOut, cubicInOut, NAME_FADE_MS, nameFade };
 })();

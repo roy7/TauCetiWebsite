@@ -104,6 +104,12 @@
       // Idle names (on unless window.TauGLIdleNames = false; the comparing checks switch it off): the open disk's item
       // names measured in idle time after it opens (idleNamesSlice), not in the first frame at a fine scale.
       this.idleNames = window.TauGLIdleNames !== false; this.idleNamesFor = null; this.idleNamesJob = null; this.idleNamesQueue = null; this.idleNamesDone = 0;
+      // Disk name fade (on unless window.TauGLDiskNameFade = false; the comparing checks switch it off): the open disk's
+      // names, which appear when its opening ends, fade in over 180 ms from then (disk.js, nameFade): for that time they
+      // are drawn as their own group after the other names at one opacity (namesPass, topPass), top-only frames asked for
+      // meanwhile, then one map frame puts them back in their places among the others. None under a test clock or
+      // reduced motion (no opening tween). Off: all at once, as graph.js. nameFadeAt: the fade's start, or null.
+      this.diskNameFade = window.TauGLDiskNameFade !== false; this.nameFadeAt = null;
       // focusHover: the hover was set by a keyboard stop's focus (stopFocus), not the mouse: the keyboard's path keeps
       // graph.js's rule (the focused object's links, so that Tab reaches them) with or without sticky focus.
       this.focusHover = false;
@@ -1090,7 +1096,12 @@
     // SVG), then the names (its names' SVG over that). The names' quads were made by the last map part; nothing is
     // solved or rasterised here. testLive.namesFirst (a control): the names before the stars.
     topPass(frame) {
-      const p = this.programs, names = () => p.names.draw(frame, 'names', this.textAtlas.textures), test = this.testLive || {};
+      // The disk's names fading in (diskNameFade): their group at its opacity, a top frame asked for until it reaches 1,
+      // then a map frame, which puts them back among the others (namesPass).
+      const fade = TauGLDisk.nameFade(this.nameFadeAt, this.now());
+      if (this.nameFadeAt != null) { if (fade >= 1) { this.nameFadeAt = null; this.loop.request(); } else this.loop.request('top'); }
+      const p = this.programs, test = this.testLive || {};
+      const names = () => p.names.draw(frame, 'names', this.textAtlas.textures) + (p.names.groups.disk.count ? p.names.draw(frame, 'disk', this.textAtlas.textures, fade) : 0);
       let draws = test.namesFirst ? names() : 0;
       draws += this.livePass(frame);
       if (!test.namesFirst) draws += names();
@@ -1201,10 +1212,12 @@
         this.ringQuadsKey = ringQuadsKey;
         programs.names.fill('rings', this.nameQuads(frame, rings, cells, 0, this.ringQuads || (this.ringQuads = [])));
       }
-      const quadsKey = [this.solveVersion, entries.length, haloLook, ...shared];
+      // While the disk's names fade in (diskNameFade) they are their own group, drawn after the others (topPass).
+      const fading = this.nameFadeAt != null, quadsKey = [this.solveVersion, entries.length, haloLook, ...shared, fading];
       if (!same(quadsKey, this.quadsKey)) {
         this.quadsKey = quadsKey;
-        programs.names.fill('names', this.nameQuads(frame, entries, cells, rings.length, this.nameQuadList || (this.nameQuadList = [])));
+        programs.names.fill('names', this.nameQuads(frame, entries, cells, rings.length, this.nameQuadList || (this.nameQuadList = []), fading ? false : undefined));
+        if (fading || programs.names.groups.disk.count) programs.names.fill('disk', fading ? this.nameQuads(frame, entries, cells, rings.length, this.diskNameQuads || (this.diskNameQuads = []), true) : []);
       }
       const st = this.nameState, a = atlas.alloc;
       this.nameStats = { ms: performance.now() - started - (atlas.stats.rasterMs - raster) - (atlas.stats.uploadMs - upload) - (this.measure.ms - measured), measureMs: this.measure.ms - measured,
@@ -1269,6 +1282,7 @@
         const rface = atlas.rfaceOf(r.face, fill), rgba = premultiplied(fill, row.opacity === undefined ? 1 : row.opacity), halo = row.halo && !(looks && looks.halo === 0) ? HALO_RGBA : NO_HALO;
         for (let l = 0; l < n; l++) {
           const e = put(); e.rface = rface; e.line = r.lines[l]; e.face = r.face; e.x = x; e.y = y; e.a = a; e.dy = above ? -(n - 1 - l) * (r.font + 3) : l * (r.font + 3); e.fill = rgba; e.halo = halo;
+          e.disk = r.kind === 'mathlib' || r.kind === 'disksector';
         }
       });
       out.length = n0;
@@ -1360,11 +1374,13 @@
     // Quads for entries (each a line: rface, line, face, its pen x, y in chart CSS px, anchor share a, baseline offset dy
     // in CSS px, fill and halo colours) whose cells are cells[from + i]: snapped to whole device pixels (2.6). The pen is
     // rounded once per name, each line derived from it (the entries of one name share x, y).
-    nameQuads(frame, entries, cells, from, out) {
+    // only (diskNameFade): true the disk's names alone, false all but them, undefined all.
+    nameQuads(frame, entries, cells, from, out, only) {
       const fit = this.boxFit(), box = this.canvasBox || { x: 0, y: 0 }, px = frame.px, sx = px[0] * fit.fit, sy = px[1] * fit.fit;
       const slide = this.testNameLooks && this.testNameLooks.shift || 0;
       let n = 0;
       entries.forEach((e, i) => {
+        if (only !== undefined && !!e.disk !== only) return;
         const cell = cells[from + i];
         if (!cell) return;
         const LX = Math.round((fit.x + e.x * fit.fit - box.x) * px[0]), LY = Math.round((fit.y + e.y * fit.fit - box.y) * px[1]);
@@ -1536,6 +1552,8 @@
     diskPass(frame) {
       const disk = this.scene && this.scene.disk;
       frame.disk = null;
+      // A fade of the names (diskNameFade) only while the disk stays open and still.
+      if (this.nameFadeAt != null && (this.diskState !== 'open' || this.diskAnimating || !disk)) this.nameFadeAt = null;
       // No disk drawn (a universe without one, or without the sun it is packed round): no tween either, so none is left
       // under way (review D2: a switch mid-animation kept diskAnimating, which hides the names).
       if (!disk) { this.diskCount = 0; this.diskTween = null; this.diskAnimating = false; if (this.programs && this.programs.disk) this.programs.disk.layerRelease(); return; }
@@ -1544,8 +1562,14 @@
       const rest = this.diskRest;
       if (rest && this.diskState === 'closed' && !this.diskTween && !this.diskCount && rest.test === this.testDisk && rest.disk === disk) { frame.disk = rest.look; return; }
       const look = TauGLDisk.at(this.diskState || 'closed', this.diskTween, this.now(), this.diskLook || (this.diskLook = {}));
-      if (look.done) { this.diskTween = null; if (this.diskAnimating) this.diskAnimating = false; }
-      else if (this.testClock == null) this.loop.request();
+      if (look.done) {
+        this.diskTween = null;
+        if (this.diskAnimating) {
+          this.diskAnimating = false;
+          // The names appear from this frame: faded in from here (diskNameFade; topPass asks for the frames).
+          if (this.diskNameFade && this.diskState === 'open' && this.testClock == null) this.nameFadeAt = this.now();
+        }
+      } else if (this.testClock == null) this.loop.request();
       // Idle names: once the disk is open and still, its items' names measured in idle time (idleNamesSlice).
       if (this.idleNames && this.diskState === 'open' && look.done && this.idleNamesFor !== disk && !this.idleNamesJob) this.scheduleIdleNames();
       this.diskDrawn = { s: look.s, o: look.o };

@@ -2,7 +2,8 @@
    (text-atlas.js) texel for texel. Per instance (32 bytes): the quad's corner and size in drawing-buffer pixels and its
    place on its page (float32 × 6), then its fill and halo colours, premultiplied (RGBA8, normalised). Each group of
    quads (the ring labels, drawn in the field pass; the names, drawn last) is drawn with one call per page it uses.
-   Fragment: fill · coverage + halo · halo coverage · (1 − coverage), the SVG's paint order (halo under fill). */
+   Fragment: fill · coverage + halo · halo coverage · (1 − coverage), the SVG's paint order (halo under fill), times the
+   group's alpha (1 but for the disk's names fading in). */
 (function () {
   'use strict';
   const VERTEX = `#version 300 es
@@ -24,19 +25,20 @@ void main() {
   const FRAGMENT = `#version 300 es
 precision highp float;
 uniform sampler2D u_page;
+uniform float u_alpha;
 in vec2 v_uv;
 in vec4 v_fill;
 in vec4 v_halo;
 out vec4 colour;
 void main() {
   vec2 t = texelFetch(u_page, ivec2(floor(v_uv)), 0).rg;
-  colour = v_fill * t.r + v_halo * t.g * (1. - t.r);
+  colour = (v_fill * t.r + v_halo * t.g * (1. - t.r)) * u_alpha;
   if (colour.a <= 0.) discard;
 }`;
   const STRIDE = 32;
 
   function create(gl) {
-    const prog = TauGL.program(gl, 'names', VERTEX, FRAGMENT, ['a_corner', 'a_rect', 'a_uv', 'a_fill', 'a_halo'], ['u_buffer', 'u_page']);
+    const prog = TauGL.program(gl, 'names', VERTEX, FRAGMENT, ['a_corner', 'a_rect', 'a_uv', 'a_fill', 'a_halo'], ['u_buffer', 'u_page', 'u_alpha']);
     // A group: its vertex array and buffer, its instances' bytes (grown as needed) and how many of them are on each page.
     function group() {
       const vao = gl.createVertexArray(), buffers = [], buffer = gl.createBuffer();
@@ -52,7 +54,8 @@ void main() {
       const bytes = new ArrayBuffer(STRIDE * 64);
       return { vao, buffer, buffers, bytes, f: new Float32Array(bytes), b: new Uint8Array(bytes), count: 0, pages: [0, 0], sent: 0 };
     }
-    const groups = { rings: group(), names: group() };
+    // disk: the open disk's names while they fade in (graph-gl.js, diskNameFade), drawn after the others at an opacity.
+    const groups = { rings: group(), names: group(), disk: group() };
     return {
       groups,
       // Fills a group from quads: { page, x, y, w, h, u, v, fill: [r, g, b, a] premultiplied 0-255, halo: [...] } in
@@ -77,14 +80,14 @@ void main() {
         if ((g.capacity || 0) < g.bytes.byteLength) { g.capacity = g.bytes.byteLength; gl.bufferData(gl.ARRAY_BUFFER, b, gl.DYNAMIC_DRAW); }
         else gl.bufferSubData(gl.ARRAY_BUFFER, 0, b, 0, i * STRIDE);
       },
-      // Draws a group: textures, the pages.
-      draw(frame, name, textures) {
+      // Draws a group: textures, the pages; alpha (default 1) scales the whole group (premultiplied).
+      draw(frame, name, textures, alpha) {
         const g = groups[name];
         if (!g.count) return 0;
         const u = prog.uniforms;
         gl.useProgram(prog.program);
         gl.uniform2f(u.u_buffer, frame.buffer[0], frame.buffer[1]);
-        gl.uniform1i(u.u_page, 0); gl.activeTexture(gl.TEXTURE0);
+        gl.uniform1i(u.u_page, 0); gl.uniform1f(u.u_alpha, alpha === undefined ? 1 : alpha); gl.activeTexture(gl.TEXTURE0);
         gl.bindVertexArray(g.vao); gl.bindBuffer(gl.ARRAY_BUFFER, g.buffer);
         let first = 0, draws = 0;
         for (let p = 0; p < 2; p++) {
