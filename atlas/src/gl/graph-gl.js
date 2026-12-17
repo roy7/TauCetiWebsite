@@ -927,6 +927,15 @@
     // (camera.js, stepWheel). The page's swap to SVG (app.js, fallBack) waits on gesturing() alone, as it waits for
     // d3-zoom's end event (review N4).
     moving() { return !!this.container.__zooming || !!this.wheelEase; }
+    // Whether the keyboard stops wait (DESIGN-V2-G2C.md 5.2: a drag gives no refresh until it ends): a wheel's ease, or a
+    // gesture that has moved the camera since it started. A press held still (the button down on the bare map, a click
+    // under way) moves nothing, so a refresh due then is done as at rest, not left pending until the release.
+    stopsHeld() {
+      if (this.wheelEase) return true;
+      if (!this.container.__zooming) return false;
+      const f = this.gestureFrom, t = this.transform;
+      return !f || f.x !== t.x || f.y !== t.y || f.k !== t.k;
+    }
 
     // ----- size ------------------------------------------------------------------
     // The chart's size, as the SVG renderer takes it (graph.js, resize): at least 160 by 160 (a smaller box shows the map
@@ -1541,7 +1550,13 @@
       this.scheduleRender();
       return this;
     }
-    setLive(items) { this.liveItems = items || []; this.placeLive(); this.scheduleRender(); return this; }
+    // An empty list after an empty list changes nothing drawn: no frame (live.js publishes on its timers, a pull request's
+    // linger and prune, whether or not anything changed; with no stars a quiet map stays without frames).
+    setLive(items) {
+      items = items || [];
+      if (!items.length && Array.isArray(this.liveItems) && !this.liveItems.length) return this;
+      this.liveItems = items; this.placeLive(); this.scheduleRender(); return this;
+    }
 
     // The roadmaps that carry landed pull requests and how many (graph.js, drawLanded): an umbrella with no layers
     // spreads its count over its sub-roadmaps with layers. The clouds' specks (scene.js, packLanded) and, in a later
@@ -2057,7 +2072,7 @@
       this.stopsIdle = null;
       this.stopsTimer = setTimeout(() => {
         if (this.destroyed) return;
-        const run = () => { this.stopsIdle = null; if (this.destroyed || !this.stopsPending) return; if (this.moving() || this.busy || this.renderScheduled || this.diskAnimating) { this.scheduleStops(); return; } this.sliceStops(); };
+        const run = () => { this.stopsIdle = null; if (this.destroyed || !this.stopsPending) return; if (this.stopsHeld() || this.busy || this.renderScheduled || this.diskAnimating) { this.scheduleStops(); return; } this.sliceStops(); };
         if (window.requestIdleCallback) this.stopsIdle = window.requestIdleCallback(run, { timeout: 200 }); else run();
       }, 90);
     }
@@ -2087,7 +2102,7 @@
         if (this.destroyed || this.stopsPlacing !== job) return;
         // As sliceStops: nothing placed during a gesture or a travel; the slice asked for again (a camera moved by it asks
         // for a new refresh, which drops this job).
-        if (this.moving() || this.busy) { if (window.requestIdleCallback) window.requestIdleCallback(slice, { timeout: 100 }); else setTimeout(slice, 50); return; }
+        if (this.stopsHeld() || this.busy) { if (window.requestIdleCallback) window.requestIdleCallback(slice, { timeout: 100 }); else setTimeout(slice, 50); return; }
         const from = performance.now(), budget = Math.max(3, Math.min(8, deadline && deadline.timeRemaining ? deadline.timeRemaining() : 8));
         while (job.next < entries.length && performance.now() - from < budget) for (let n = 0; n < 200 && job.next < entries.length; n++, job.next++) this.stops.place(entries[job.next].id, entries[job.next].box);
         if (job.next < entries.length) { if (window.requestIdleCallback) window.requestIdleCallback(slice, { timeout: 100 }); else setTimeout(slice, 0); }
@@ -2106,7 +2121,7 @@
       const slice = deadline => {
         this.stopsIdle = null;
         if (this.destroyed || this.stopsJob !== job) return;
-        if (this.moving() || this.busy) { this.scheduleStops(); return; }
+        if (this.stopsHeld() || this.busy) { this.scheduleStops(); return; }
         const from = performance.now(), budget = Math.max(3, Math.min(8, deadline && deadline.timeRemaining ? deadline.timeRemaining() : 0));
         let step, changes = 0;
         do { step = job.steps.next(); if (step.value === true) changes++; } while (!step.done && changes < STOPS_SLICE_CHANGES && performance.now() - from < budget);
@@ -2174,7 +2189,7 @@
     // A due refresh run now (Tab, tabStops), outside a gesture: a frame still to come (a camera, a progress or a disk set
     // since the last) is drawn first, so that the stops are those of the present camera, not of the last frame.
     flushStops() {
-      if (this.destroyed || this.moving()) return;
+      if (this.destroyed || this.stopsHeld()) return;
       if (this.renderScheduled) this.render();
       if (this.stopsPending) this.refreshStops();
     }

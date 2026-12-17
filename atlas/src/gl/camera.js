@@ -57,7 +57,8 @@
     // Not cleared by a blur or a hidden tab (letGo): graph.js has no such flag; what it matches is d3-zoom's own mouse
     // gesture, whose window listeners stop every mousemove until a mouseup comes, blur or not (d3 v5 zoom, mousedowned),
     // so the SVG page's element rules stay off for exactly as long. end.drag comes with that mouseup.
-    graph.zoom.on('start.drag', () => { const source = d3.event.sourceEvent; graph.dragging = !!source && (source.type === 'mousedown' || source.type === 'touchstart'); })
+    // The camera at the gesture's start (graph-gl.js, stopsHeld): a press that has not moved it holds no stops back.
+    graph.zoom.on('start.drag', () => { const source = d3.event.sourceEvent, t = graph.transform; graph.dragging = !!source && (source.type === 'mousedown' || source.type === 'touchstart'); graph.gestureFrom = { x: t.x, y: t.y, k: t.k }; })
       .on('end.drag', () => { graph.dragging = false; });
     // A gesture cut off by the window losing focus or the tab being hidden lets go too (graph.js, panLost).
     window.addEventListener('blur', graph.letGo); document.addEventListener('visibilitychange', graph.letGo);
