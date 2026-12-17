@@ -61,6 +61,9 @@ PROBE = """() => { const g = TauExplorer.graph; window.__cams = []; window.__lon
 TAKE = """() => { const out = { cams: window.__cams, long: window.__long, p: window.__p }; window.__cams = []; window.__long = []; return out; }"""
 CAM = """() => { const g = TauExplorer.graph, t = g.transform, z = g.container.__zoom; return { t: [t.x, t.y, t.k], zoom: [z.x, z.y, z.k] }; }"""
 SET = """([x, y, k]) => { const g = TauExplorer.graph; g.zoomHost.interrupt(); g.zoomHost.call(g.zoom.transform, d3.zoomIdentity.translate(x, y).scale(k)); }"""
+# A wheel event dispatched on the box at 55%, 45% (whole client pixels), its fields from a JS object literal.
+WHEEL_EVENT = """(src) => { const o = (new Function('return ' + src))(), g = TauExplorer.graph, b = g.container.getBoundingClientRect();
+  g.container.dispatchEvent(new WheelEvent('wheel', Object.assign({ deltaMode: 0, clientX: Math.round(b.left + b.width * .55), clientY: Math.round(b.top + b.height * .45), bubbles: true, cancelable: true, view: window }, o))); }"""
 BOX = """() => { const b = TauExplorer.graph.chartBox(); return [b.left, b.top, b.width, b.height]; }"""
 
 # The GL feel options off (graph-gl.js; validate_gl_browser.py, FEEL_OFF): the same switches.
@@ -151,6 +154,20 @@ def check_wheel(b, origin):
         cams[page is onp] = (taken, page.evaluate(CAM))
     record('wheel: a trackpad\'s stream (deltaY 4 every 16 ms) is not eased and ends where the option off does',
            not any(c[4] for c in cams[True][0]['cams']) and cams[True][1]['t'] == cams[False][1]['t'], {'eased frames': sum(c[4] for c in cams[True][0]['cams']), 'on': cams[True][1], 'off': cams[False][1]})
+    # Review N1: a ctrl+wheel pinch with a notch-sized step, and a fractional trackpad flick, dispatched as such (Chrome's
+    # own ctrl+wheel would zoom the page): no ease, the option off's camera.
+    for name, init in (('a ctrl+wheel pinch (deltaY -100, ctrlKey)', "{ deltaY: -100, ctrlKey: true }"), ('a fractional trackpad flick (deltaY -57.5 then -31.25)', None)):
+        cams = {}
+        for page in (onp, offp):
+            page.evaluate(SET, home); page.evaluate(IDLE); page.evaluate(TAKE)
+            steps = [init] * 3 if init else ["{ deltaY: -57.5 }", "{ deltaY: -31.25 }"]
+            for st in steps:
+                page.evaluate(WHEEL_EVENT, st)
+                page.wait_for_timeout(40)
+            page.evaluate(IDLE)
+            cams[page is onp] = (page.evaluate(TAKE), page.evaluate(CAM))
+        record('wheel: %s is not eased and ends where the option off does' % name, not any(c[4] for c in cams[True][0]['cams']) and cams[True][1]['t'] == cams[False][1]['t'] and cams[True][1]['t'] != home,
+               {'eased frames': sum(c[4] for c in cams[True][0]['cams']), 'on': cams[True][1], 'off': cams[False][1]})
     # A press during an ease: the drag starts from the camera drawn (no jump to the target).
     onp.evaluate(SET, home); onp.evaluate(IDLE)
     left, top, w, h = onp.evaluate(BOX)
@@ -204,6 +221,16 @@ def check_travel(b, origin):
     print(json.dumps(rows), flush=True)
     record('travel: the shortest stays at 240 ms, the longest at most 1 s', rows[0]['planned'] == 240 and rows[-1]['planned'] <= 1000 and rows[-1]['planned'] >= 800, rows)
     left, top, w, h = onp.evaluate(BOX)
+    # Review S5: a held key's repeat and a modifier alone do not stop a travel; it ends on its target.
+    for how in ('repeat', 'modifier'):
+        onp.mouse.move(left + w * .4, top + h * .55)
+        planned = onp.evaluate(START, [home, 1, 200])
+        onp.wait_for_timeout(250)
+        if how == 'repeat': onp.evaluate("() => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', repeat: true, bubbles: true }))")
+        else: onp.keyboard.press('Shift')
+        got = onp.evaluate(AFTER); onp.evaluate(IDLE); end = onp.evaluate(CAM)['t']
+        record('travel: a %s during a long travel (%d ms) does not stop it; it ends on its target' % ('held Enter\'s repeat' if how == 'repeat' else 'modifier alone (Shift)', planned),
+               got['busy'] and abs(end[2] / got['target'][2] - 1) < 1e-9 and abs(end[0] - got['target'][0]) < 1e-6, {'after': got, 'end': end})
     for how in ('wheel', 'key', 'press'):
         for page, opt in ((onp, True), (offp, False)):
             if how != 'wheel' and not opt: continue
@@ -211,7 +238,7 @@ def check_travel(b, origin):
             planned = page.evaluate(START, [home, 1, 200])
             page.wait_for_timeout(250 if opt else 80)
             if how == 'wheel': page.mouse.wheel(0, -100)
-            elif how == 'key': page.keyboard.press('Shift')
+            elif how == 'key': page.keyboard.press('ArrowRight')
             else: page.mouse.down()
             got = page.evaluate(AFTER)
             if how == 'press': page.mouse.up()
