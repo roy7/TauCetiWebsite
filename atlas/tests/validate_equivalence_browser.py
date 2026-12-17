@@ -365,15 +365,24 @@ EMPTY = """() => { const svg = TauExplorer.graph.svg.node(), r = svg.getBounding
   return null; }"""
 
 SUN = """() => { const el = document.querySelector('#graph .tau-core-hit'); if (!el) return null; const b = el.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; }"""
+# A point of the sun where the pointer reaches the sun itself (its centre first, then rings at .3 and .6 of its radius):
+# a link or name over its centre leaves another point.
+SUN_FREE = """() => { const el = document.querySelector('#graph .tau-core-hit'); if (!el) return null; const b = el.getBoundingClientRect(), cx = b.left + b.width / 2, cy = b.top + b.height / 2, r = Math.min(b.width, b.height) / 2;
+  const pts = [[cx, cy]]; [.3, .6].forEach(f => { for (let i = 0; i < 8; i++) pts.push([cx + Math.cos(i * Math.PI / 4) * r * f, cy + Math.sin(i * Math.PI / 4) * r * f]); });
+  const p = pts.find(([x, y]) => { const e = document.elementFromPoint(x, y); return e && (e === el || e.closest('.tau-core-hit') === el); });
+  return p ? [Math.round(p[0] * 100) / 100, Math.round(p[1] * 100) / 100] : null; }"""
 # The probes that read the page's DOM: in GL mode they run on the base page only (Run.ev).
 # G4: the disk's probes read the SVG page's DOM too (its items' groups): the base's only, the head's pick() checked there.
-PROBES = {PICK, POINT, NAMES, BARE, EMPTY, SUN, DISK_PICK, DISK_POINT}
+PROBES = {PICK, POINT, NAMES, BARE, EMPTY, SUN, SUN_FREE, DISK_PICK, DISK_POINT}
 FOCUS_ID = """(id) => { const el = document.querySelector('#graph [data-node-id="' + CSS.escape(id) + '"][tabindex]'); if (el) el.focus(); return !!el; }"""
 BLUR = "() => document.activeElement && document.activeElement.blur()"
 # The roadmap with the most links among those with at least four layers (ties by id).
 BIG_ROADMAP = """() => { const u = TauExplorer.getUniverse(), deg = new Map(); u.starEdges.forEach(e => deg.set(e.source, (deg.get(e.source) || 0) + 1));
   const c = u.constellations.filter(c => !c.unmapped && c.starIds.length >= 4).map(c => [c, c.starIds.reduce((s, id) => s + (deg.get(id) || 0), 0)]).sort((a, b) => b[1] - a[1] || (a[0].id < b[0].id ? -1 : 1));
   return c.length ? c[0][0].id : null; }"""
+# The first n such roadmaps, in that order.
+BIG_ROADMAPS = """(n) => { const u = TauExplorer.getUniverse(), deg = new Map(); u.starEdges.forEach(e => deg.set(e.source, (deg.get(e.source) || 0) + 1));
+  return u.constellations.filter(c => !c.unmapped && c.starIds.length >= 4).map(c => [c, c.starIds.reduce((s, id) => s + (deg.get(id) || 0), 0)]).sort((a, b) => b[1] - a[1] || (a[0].id < b[0].id ? -1 : 1)).slice(0, n).map(x => x[0].id); }"""
 # The progress record's id for a map object (the layer a star stands for), or null.
 STAGE_OF = """(id) => { const P = TauExplorer.progress, n = TauExplorer.getUniverse().byId.get(id);
   return [id, id.replace(/^[a-z]+:/, ''), n && n.stageId, n && n.stage && n.stage.id, n && n.layerId, n && n.sourceId].filter(Boolean).find(x => P.stages.has(x)) || null; }"""
@@ -690,6 +699,14 @@ KNIFE = """(rows) => { const g = TauExplorer.graph, st = g.linkState, t = g.tran
     const at = u - s <= 1e-6 ? s : e, p = L.point(l, at), q = L.point(l, at + (at === s ? 1e-4 : -1e-4)), tx = p[0] - q[0], ty = p[1] - q[1], tl = Math.hypot(tx, ty) || 1;
     const px = (x - f.x) / f.fit / t.k - t.x / t.k, py = (y - f.y) / f.fit / t.k - t.y / t.k;
     return Math.min(side, Math.abs(((px - p[0]) * tx + (py - p[1]) * ty) / tl * t.k * f.fit)); })); }); }"""
+
+
+# Scope g4, GL mode: how far each point (client px) is from the 7 px hit circle of the named Mathlib disk items, at the
+# GL page's exact places, less what the SVG page's centres may be off: its hit path is written to hundredths of a map
+# unit (graph.js, tau-disk-hit: toFixed(2)), up to .005 * sqrt 2 map units, so many px as the camera's scale makes them
+# (min over the ids; Infinity for an item not drawn).
+DISK_KNIFE = """(rows) => { const g = TauExplorer.graph, b = g.chartBox(), items = (g.debugState({ disk: true }).disk || {}).items || [], at = new Map(items.map(i => [i.id, i])), slack = .005 * Math.SQRT2 * g.transform.k * g.boxFit().fit;
+  return rows.map(([cx, cy, ids]) => Math.min(...ids.map(id => { const i = at.get(id); return i ? Math.max(0, Math.abs(Math.hypot(cx - b.left - i.x, cy - b.top - i.y) - 7) - slack) : Infinity; }))); }"""
 
 
 def points_of(answer):
@@ -1111,6 +1128,7 @@ class Run:
         # Steps whose records are all equal, and (--past-structure) those where only the structure differs (STRUCTURE).
         self.equal, self.structure = 0, []
         self.reseeded = 0  # steps passed by Run.measured (names re-placed with the GL page's widths)
+        self.seeded = False  # the SVG page holds the GL page's widths (Run.measured passed a step)
         self.seq = None  # the sequence's name (KNOWN_DIFFERENCES)
         self.known = []  # declared differences met: [step, name, why]
 
@@ -1227,41 +1245,52 @@ class Run:
         self.where = f'after step {self.count}, "{name}"'
 
     def knife(self, a, b, problems, tip, focus_head, drag):
-        """Scope g3: grid points where the pages pick apart and a link is either's answer, within .06 px of that link's
-        band edge or cap line on the GL page's exact curve (KNIFE), are knife-edge: taken as equal (noted). Returns the
-        problems left."""
+        """Scopes g3, g4: grid points where the pages pick apart and a link is either's answer, within .06 px of that
+        link's band edge or cap line on the GL page's exact curve (KNIFE), are knife-edge: taken as equal (noted). Scope
+        g4, the same for a Mathlib disk item either page answers whose 7 px hit circle (at the GL page's exact place) the
+        point lies within .06 px of, plus what the SVG path's centre, written to hundredths of a map unit (graph.js,
+        tau-disk-hit), may be off on screen (DISK_KNIFE); validate_gl_browser.py's disk picking skips .5 px there.
+        Returns (the problems left, the head's record with the knife-edge points put to the base's answers): the record so
+        mended goes on to the next rule (Run.measured), so that a knife-edge point does not keep a step whose names differ
+        by text measurement from being re-placed."""
         ra, rb = a['reach'], b['reach']
         # The grid point's exact place (its key is rounded to whole client px): box + grid/2 + n grid.
         bx, by = b['box']
         exact = lambda key: [o + HIT_GRID / 2 + round((int(v) - o - HIT_GRID / 2) / HIT_GRID) * HIT_GRID for v, o in zip(key.split(','), (bx, by))]
-        rows = [[*exact(x[0]), [p[1] for p in (x, y) if p[2] == 'link']] for x, y in zip(ra, rb) if x != y and 'link' in (x[2], y[2])]
-        if not rows: return problems
-        box = self.head.submit(lambda side: side.page.evaluate(KNIFE, rows))
-        if not box['done'].wait(600) or 'error' in box: return problems
-        keys = [x[0] for x, y in zip(ra, rb) if x != y and 'link' in (x[2], y[2])]
-        near = {key for key, k in zip(keys, box['value']) if k < .06}
-        if not near: return problems
-        # A cap, so that the rule cannot excuse a moved link: at most 5 such points a step (measured: 2 at most).
+        def ask(js, rows):
+            box = self.head.submit(lambda side: side.page.evaluate(js, rows))
+            if not box['done'].wait(600) or 'error' in box: return None
+            return box['value']
+        near, kinds = set(), []
+        for tier, js in (('link', KNIFE), ('disk', DISK_KNIFE)):
+            if tier == 'disk' and SCOPE != 'g4': continue
+            pairs = [(x, y) for x, y in zip(ra, rb) if x != y and tier in (x[2], y[2])]
+            if not pairs: continue
+            got = ask(js, [[*exact(x[0]), [p[1] for p in (x, y) if p[2] == tier]] for x, y in pairs])
+            if got is None: continue
+            these = {x[0] for (x, _), k in zip(pairs, got) if k < .06}
+            what = "a link's band" if tier == 'link' else "a disk item's hit circle"
+            if these: near |= these; kinds.append(f'{len(these)} on {what}')
+        if not near: return problems, b
+        # A cap, so that the rule cannot excuse a moved link or item: at most 5 such points a step (measured: 2 at most).
         if len(near) > 5:
-            self.notes.append(f'{len(near)} grid points knife-edge on a link\'s band: over the cap of 5, not excused')
-            return problems
+            self.notes.append(f'{len(near)} grid points knife-edge ({", ".join(kinds)}): over the cap of 5, not excused')
+            return problems, b
         b2 = json.loads(json.dumps(b))
         b2['reach'] = [x if y[0] in near else y for x, y in zip(ra, rb)] + rb[len(ra):]
         extra = []
         left = neutral_diff(a, b2, tip, focus_head, extra, drag)
-        if len(left) < len(problems):
-            self.notes.extend(extra)
-            self.notes.append(f'{len(near)} grid point(s) knife-edge on a link\'s band (within .06 px) taken as equal')
-            return left
-        return problems
+        self.notes.extend(extra)
+        self.notes.append(f'{len(near)} grid point(s) knife-edge ({", ".join(kinds)}; within .06 px) taken as equal')
+        return left, b2
 
     def measured(self, a, b, problems, tip, pointer, focus_head, drag):
         """Scope g2c: whether a step's differences all come from text measurement. The renderers measure names apart
         (SVG getComputedTextLength into a widthCache keyed by font and text only, GL measureText by style: widths within
         the boxes' 1.1 px, more where the SVG key held another style's width: declared, DESIGN-V2 D6, inventory 7.13), and
         a name at the edge of a free spot goes one way or the other. The SVG page is given the GL page's widths and places
-        its names again (SEED); if its record then equals the GL page's, the step passes with a note; its own widths are
-        put back (UNSEED) either way. Returns the problems left (the original ones when the seeded record differs too)."""
+        its names again (SEED); if its record then equals the GL page's, the step passes with a note; if not, its own widths
+        are put back (UNSEED); if so, the GL page's are kept for the rest of the sequence (see below). Returns the problems left (the original ones when the seeded record differs too)."""
         def one(side, js, arg=None):
             box = side.submit(lambda s_: s_.page.evaluate(js, arg))
             if not box['done'].wait(600): raise CheckError('a browser did not answer within 600 s')
@@ -1288,10 +1317,6 @@ class Run:
             except Exception as e:
                 raise CheckError(f'{first} (and putting the SVG page back failed too: {type(e).__name__}: {str(e)[:300]})') from first
             raise
-        one(self.base, UNSEED); one(self.base, SETTLE)
-        after = one(self.base, HOLD_OFF)
-        if after != hovered:
-            raise CheckError(f're-placing the SVG page\'s names changed its hoveredId ({hovered} -> {after}): the hold leaked')
         # Only what the names decide is taken from the page so placed: their boxes and count, the grid's picks, the pick
         # and cursor at the pointer, the tooltips; the rest stays as first recorded (a later read differs in timing).
         seeded, a2 = a2, json.loads(json.dumps(a))
@@ -1302,8 +1327,18 @@ class Run:
             a2['pointer'] = {**a2['pointer'], 'pick': seeded['pointer']['pick'], 'cursor': seeded['pointer']['cursor'], 'tooltip': seeded['pointer']['tooltip']}
         extra = []
         left = neutral_diff(a2, b, tip, focus_head, extra, drag)
+        # Passed: the SVG page keeps the GL page's widths for the rest of the sequence, so that what follows (a probe for
+        # a name, a hover on it) meets the names placed as the GL page placed them, as this step has just shown they are
+        # with equal widths; lines first drawn later are measured by the SVG page itself, as ever. Else its own widths
+        # are put back.
+        if left:
+            one(self.base, UNSEED); one(self.base, SETTLE)
+        after = one(self.base, HOLD_OFF)
+        if after != hovered:
+            raise CheckError(f're-placing the SVG page\'s names changed its hoveredId ({hovered} -> {after}): the hold leaked')
         if left:
             return problems
+        self.seeded = True
         self.notes.extend(extra)
         self.reseeded += 1
         self.notes.append(f'names differ by text measurement only (with the GL page\'s widths the SVG page places them as GL does): {clip(problems[0], 240)}')
@@ -1324,7 +1359,7 @@ class Run:
         before = len(self.notes)
         problems = neutral_diff(a, b, tip, focus_head, self.notes, drag)
         if problems and SCOPE in ('g3', 'g4') and RENDERERS == ('svg', 'gl'):
-            problems = self.knife(a, b, problems, tip, focus_head, drag)
+            problems, b = self.knife(a, b, problems, tip, focus_head, drag)
         if problems and SCOPE in ('g2c', 'g3', 'g4') and RENDERERS == ('svg', 'gl'):
             problems = self.measured(a, b, problems, tip, pointer, focus_head, drag)
         self.notes[before:] = [f'step {self.count}: {n}' for n in self.notes[before:]]
@@ -1542,6 +1577,11 @@ def seq_disk(r):
     need(sun, 'no Mathlib disk on this page')
     r.move(*sun); r.snap('hover the sun (the disk peeks)', 700)
     for p in r.ev(PICK, ['constellation', 2, True]): r.move(p['x'], p['y']); r.snap(f'from the sun to {p["id"]}', 600)
+    # Off the roadmap first: its links, drawn while it is hovered, may cross the sun (merge data: a link of the second
+    # roadmap took the click), and the pointer back on the sun at a point where the sun itself takes it.
+    r.off()
+    sun = r.ev(SUN_FREE)
+    need(sun, 'no point of the sun takes the pointer')
     r.move(*sun); r.page.mouse.click(*sun); r.snap('click the sun (the disk opens)', 1500)
     for o in r.ev(DISK_PICK, [3, 0]): r.move(o['x'], o['y']); r.snap(f'open disk: hover item {o["id"]}')
     r.off()
@@ -1742,7 +1782,9 @@ ACROSS = """([a, b]) => { const g = TauExplorer.graph, box = g.chartBox(), d = g
 # inside and outside it, or null.
 BOUNDARY = """([id, angle]) => { const g = TauExplorer.graph, box = g.chartBox(), s = g.screenOf(id); if (!s) return null;
   const x0 = box.left + s.x, y0 = box.top + s.y, ux = Math.cos(angle), uy = Math.sin(angle), mine = r => { const p = g.pick(x0 + ux * r - box.left, y0 + uy * r - box.top); return !!p && p.id === id; };
-  if (!mine(0)) return null; let lo = 0, hi = 1; while (mine(hi) && hi < 400) { lo = hi; hi *= 2; } if (hi >= 400) return null;
+  // From its centre, or (a roadmap whose layers lie over its centre) from the first point along the ray it takes.
+  let lo = 0; if (!mine(0)) { lo = -1; for (let r = .5; r < 400; r += .5) if (mine(r)) { lo = r; break; } if (lo < 0) return null; }
+  let hi = lo + 1; while (mine(hi) && hi < 400) { lo = hi; hi *= 2; } if (hi >= 400) return null;
   while (hi - lo > .05) { const m = (lo + hi) / 2; if (mine(m)) lo = m; else hi = m; }
   const r = (lo + hi) / 2; return [[x0 + ux * (r - .75), y0 + uy * (r - .75)], [x0 + ux * (r + .75), y0 + uy * (r + .75)]]; }"""
 # What the GL page's tooltip shows now ('' for nothing); null on a page without one.
@@ -2050,7 +2092,13 @@ PAPERS_G3 = """(id) => { const g = TauExplorer.graph, u = TauExplorer.getUnivers
   if (!u.byId.has('test:paper-0')) { u.artefacts = u.artefacts || [];
     c.artefactIds = [0, 1, 2, 3].map(index => { const angle = Math.PI / 2 + (index - 1.5) * step, a = { id: 'test:paper-' + index, label: 'Test paper ' + index, level: 'artefact', constellationId: id, x: c.x + Math.cos(angle) * ring, y: c.y + Math.sin(angle) * ring };
       u.artefacts.push(a); u.byId.set(a.id, a); return a.id; });
-    const others = u.constellations.filter(o => o.id !== id && !o.unmapped).slice(0, 3);
+    // The three other roadmaps a third of a turn apart round this one (the nearest past three of its radii in each
+    // third, from straight up), so that their links reach the paper from three sides: the first three roadmaps of the
+    // list lay side by side in one direction (merge data), and their links overlapped near the paper, one unreachable.
+    const third = o => Math.floor((((Math.atan2(o.y - c.y, o.x - c.x) + Math.PI / 2) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI)) / (2 * Math.PI / 3));
+    const far = u.constellations.filter(o => o.id !== id && !o.unmapped && Number.isFinite(o.x) && Math.hypot(o.x - c.x, o.y - c.y) > 3 * c.r)
+      .sort((a, b) => Math.hypot(a.x - c.x, a.y - c.y) - Math.hypot(b.x - c.x, b.y - c.y) || (a.id < b.id ? -1 : 1));
+    const others = [0, 1, 2].map(t => far.find(o => third(o) === t)).filter(Boolean);
     u.artefactEdges = (u.artefactEdges || []).concat(others.map((o, i) => ({ source: o.id, target: 'test:paper-0', count: i ? 0 : 2, whole: i === 1 }))); }
   g.setUniverse(u, { camera: g.captureCamera() }); }"""
 RELATED_OF = """() => { const u = TauExplorer.getUniverse(), n = new Map(); (u.relatedEdges || []).forEach(e => [e.source, e.target].forEach(id => n.set(id, (n.get(id) || 0) + 1))); return [...n.keys()]; }"""
@@ -2232,11 +2280,16 @@ def seq_live(r):
     star (the hover cleared); a click (window.open stubbed: the same page asked for on both); a click within 700 ms of a
     pinch (opens); the clock moved to 1 ms after the closed star's fade ends and pick() at its centre on both with no
     frame between."""
-    rid = r.ev(BIG_ROADMAP)
-    r.zoom_to(rid, 'roadmap')
-    r.do(LIVE_SETUP, [rid, [1500, 1500, 500, 2000, 3300]]); r.snap('open pull requests at fixed ages', 400)
-    stars = r.ev(STARS_AT)
-    need(len(stars) >= 3, 'fewer than three stars on the chart')
+    # The stars lie in their roadmap's cloud (graph.js, drawLive: cloudStar), whose size follows the landed counts, so
+    # how many of the five are in view at the roadmap's framing changes with the data: the roadmaps richest in links
+    # first (BIG_ROADMAPS), the first with three stars on the chart and the closed one among them.
+    stars = []
+    for rid in r.ev(BIG_ROADMAPS, 8):
+        r.zoom_to(rid, 'roadmap')
+        r.do(LIVE_SETUP, [rid, [1500, 1500, 500, 2000, 3300]]); r.snap(f'open pull requests at fixed ages on {rid}', 400)
+        stars = r.ev(STARS_AT)
+        if len(stars) >= 3 and any(s['state'] == 'closed' for s in stars): break
+    need(len(stars) >= 3, 'fewer than three stars on the chart (eight roadmaps tried)')
     for s in stars[:4]:
         r.move(s['x'], s['y']); r.snap(f'hover star {s["id"]} ({s["state"]}): its tooltip', 900, tip=True)
     r.off()
