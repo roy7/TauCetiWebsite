@@ -78,7 +78,7 @@
       el.__stop = { id: entry.id, kind: entry.kind };
       return el;
     };
-    const attr = (el, name, value) => { if (value == null) { if (el.hasAttribute(name)) el.removeAttribute(name); } else if (el.getAttribute(name) !== value) el.setAttribute(name, value); };
+    const attr = (el, name, value) => { if (value == null) { if (el.hasAttribute(name)) { el.removeAttribute(name); return true; } } else if (el.getAttribute(name) !== value) { el.setAttribute(name, value); return true; } return false; };
     const place = (el, box) => {
       if (!moved(el.__box, box)) return;
       el.__box = box;
@@ -88,20 +88,34 @@
       layer, elements,
       // The stops made to be entries (order): reused by id, made or removed, written where changed, ordered (plan).
       // rebuild (checks only): every element removed and made again.
-      refresh(entries, rebuild) {
-        const want = new Set(entries.map(e => e.id)), focused = document.activeElement, focusedId = focused && focused.__stop && elements.get(focused.__stop.id) === focused ? focused.__stop.id : null;
+      refresh(entries, rebuild) { const steps = this.steps(entries, rebuild); let step; while (!(step = steps.next()).done); return step.value; },
+      // The same refresh in steps (a generator): each element made, written, removed or moved is a step, so that a caller
+      // may spread the work over idle time and drop it for a newer one. The layer between steps is part old, part new;
+      // a later refresh, whole or in steps, brings it to its entries from whatever state it is in. The focused element
+      // is read again before the order is planned, so that focus survives a refresh spread over time.
+      *steps(entries, rebuild) {
+        const want = new Set(entries.map(e => e.id));
         if (rebuild) { elements.forEach(el => el.remove()); elements.clear(); }
-        elements.forEach((el, id) => { if (!want.has(id)) { el.remove(); elements.delete(id); } });
-        entries.forEach(entry => {
-          let el = elements.get(entry.id);
+        // Each step yields whether it changed the layer's elements (made, removed, moved in the order, a name or state
+        // written), which the accessibility tree must follow, or only placed one.
+        for (const [id, el] of [...elements]) if (!want.has(id)) { el.remove(); elements.delete(id); yield true; }
+        for (const entry of entries) {
+          let el = elements.get(entry.id), changed = !el;
           if (!el) { el = make(entry); elements.set(entry.id, el); }
-          attr(el, 'aria-label', entry.label); attr(el, 'title', entry.title); attr(el, 'aria-expanded', entry.expanded);
+          changed = attr(el, 'aria-label', entry.label) | attr(el, 'title', entry.title) | attr(el, 'aria-expanded', entry.expanded) | changed;
           place(el, boxOf(entry.box));
-        });
+          yield !!changed;
+        }
+        const focused = document.activeElement, focusedId = focused && focused.__stop && elements.get(focused.__stop.id) === focused ? focused.__stop.id : null;
         const old = [];
         for (let el = layer.firstElementChild; el; el = el.nextElementSibling) if (el.__stop) old.push(el.__stop.id);
         const ops = plan(old, entries.map(e => e.id), focusedId);
-        ops.forEach(([id, before]) => layer.insertBefore(elements.get(id), before == null ? null : elements.get(before)));
+        for (const [id, before] of ops) {
+          const el = elements.get(id), next = before == null ? null : elements.get(before);
+          // The layer may have changed between steps (a newer refresh run whole): an element gone is passed over.
+          if (el && (next === null || (next && next.parentNode === layer))) layer.insertBefore(el, next);
+          yield true;
+        }
         return ops.length;
       },
       // A stop's box during a camera move (the focused one: 5.2).

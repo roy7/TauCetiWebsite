@@ -152,3 +152,47 @@ test('links: the stops\' names are graph.js\'s aria-labels', () => {
   const entries = plain(S.order({...input(), links: all.map(l => ({id: l.id, label: L.label(l, name), box: null}))}));
   all.forEach(l => assert.equal(entries.find(e => e.id === l.id).label, svgLabel(l, name)));
 });
+
+// The refresh in steps (sliceStops): refreshes dropped part way, any number of them, leave a layer that the next one,
+// whole or in steps, brings to its entries; the focused element is never moved; each step says whether it changed the
+// layer's elements (made, removed, ordered, renamed) or only placed one.
+test('steps: refreshes dropped part way, then one run to its end: the layer is its entries, in order', () => {
+  const S = standIn(), container = el(), layer = S.create(container, {});
+  let seed = 11;
+  const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  const ids = Array.from({length: 60}, (_, i) => 'r' + i);
+  const pick = () => ids.filter(() => random() < .5).sort(() => random() - .5).map(id => ({id, kind: 'constellation', label: id + ' ' + Math.floor(random() * 3), title: id, expanded: null, box: {x: random() * 500, y: random() * 500, r: 4}}));
+  for (let round = 0; round < 40; round++) {
+    for (let partial = Math.floor(random() * 4); partial > 0; partial--) {
+      const steps = layer.steps(pick()), n = Math.floor(random() * 80);
+      for (let i = 0; i < n && !steps.next().done; i++);
+    }
+    const entries = pick();
+    const steps = layer.steps(entries), flags = [];
+    let step;
+    while (!(step = steps.next()).done) flags.push(step.value);
+    assert.deepEqual(layer.layer.children.map(c => c.__stop.id), entries.map(e => e.id), 'round ' + round);
+    entries.forEach(e => assert.equal(layer.elements.get(e.id).getAttribute('aria-label'), e.label));
+    assert.equal(layer.elements.size, entries.length);
+    assert.ok(flags.every(f => typeof f === 'boolean'));
+  }
+});
+
+test('steps: the focused element stays in place through a refresh in steps; a whole refresh is the steps run out', () => {
+  const ctx = vm.createContext({document: {createElement: el, activeElement: null}}); ctx.window = ctx;
+  vm.runInContext(readFileSync(join(ROOT, 'atlas/src/gl/stops.js'), 'utf8'), ctx);
+  const layer = ctx.TauGLStops.create(el(), {});
+  const entry = id => ({id, kind: 'constellation', label: id, title: id, expanded: null, box: {x: 10, y: 10, r: 4}});
+  layer.refresh(['a', 'b', 'c', 'd', 'e'].map(entry));
+  const c = layer.elements.get('c');
+  ctx.document.activeElement = c;
+  const moved = [], insert = layer.layer.insertBefore;
+  layer.layer.insertBefore = function (x, ref) { moved.push(x.__stop.id); return insert.call(this, x, ref); };
+  const steps = layer.steps(['e', 'd', 'c', 'b', 'a', 'f'].map(entry)), flags = [];
+  for (let s = steps.next(); !s.done; s = steps.next()) flags.push(s.value);
+  assert.ok(!moved.includes('c'), 'the focused stop not moved: ' + moved);
+  assert.deepEqual(layer.layer.children.map(x => x.__stop.id), ['e', 'd', 'c', 'b', 'a', 'f']);
+  // Five kept unchanged (no change), f made (a change), then the moves (each a change).
+  assert.deepEqual(flags.slice(0, 6), [false, false, false, false, false, true]);
+  assert.ok(flags.slice(6).every(f => f === true) && flags.length > 6);
+});

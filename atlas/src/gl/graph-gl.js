@@ -16,6 +16,11 @@
   const BACKGROUND = [11 / 255, 16 / 255, 22 / 255];
   const LABEL = 'Interactive mathematics universe. Tab to an object and press Enter to open it.';
   const SVG_NS = 'http://www.w3.org/2000/svg';
+  // The keyboard stops' elements changed (made, removed, reordered, renamed) in one slice of a refresh at most
+  // (sliceStops): where the browser keeps an accessibility tree (a screen reader, or a Windows tool that asks for one),
+  // it follows each change, in a batch after the slice's frame; a thousand changes at once made a task of 50-130 ms
+  // (rh-b, Chrome with accessibility forced on), a hundred keep it under the 50 ms of a long task.
+  const STOPS_SLICE_CHANGES = 100;
   // A context lost for longer than this is given up for the SVG renderer (D1).
   const LOSS_GRACE_MS = 2000;
   // The links' lists kept for the last active objects (linkPass).
@@ -1560,32 +1565,63 @@
       if (focused && focused.__stop && this.stops.elements.get(focused.__stop.id) === focused) this.stops.place(focused.__stop.id, focused.__stop.kind === 'link' ? this.linkBox(focused.__stop.id) : this.screenOf(focused.__stop.id));
     }
     // 90 ms after the last change, then when the browser is idle (at most 200 ms on), and only with no gesture, travel or
-    // frame under way.
+    // frame under way; the layer's elements are then made, written and ordered in slices of a few ms of idle time
+    // (stops.js, steps), so that a rest after a zoom over a thousand objects does not hold the page for one long task. A
+    // change, a gesture or a travel before the last slice drops the work and starts again; a refresh asked for at once
+    // (flushStops: Tab, tabStops; a stop wanted that is not there yet) is done whole, as before.
     scheduleStops() {
-      this.stopsPending = true;
+      this.stopsPending = true; this.stopsJob = null;
       clearTimeout(this.stopsTimer);
       if (this.stopsIdle && window.cancelIdleCallback) window.cancelIdleCallback(this.stopsIdle);
       this.stopsIdle = null;
       this.stopsTimer = setTimeout(() => {
         if (this.destroyed) return;
-        const run = () => { this.stopsIdle = null; if (this.destroyed || !this.stopsPending) return; if (this.gesturing() || this.busy || this.renderScheduled) { this.scheduleStops(); return; } this.refreshStops(); };
+        const run = () => { this.stopsIdle = null; if (this.destroyed || !this.stopsPending) return; if (this.gesturing() || this.busy || this.renderScheduled) { this.scheduleStops(); return; } this.sliceStops(); };
         if (window.requestIdleCallback) this.stopsIdle = window.requestIdleCallback(run, { timeout: 200 }); else run();
       }, 90);
     }
-    // The refresh (stops.js): the stops of the last drawn frame.
-    refreshStops() {
-      if (!this.pickInput || !this.universe || this.destroyed) return;
-      const started = performance.now(), u = this.universe, base = this.markBase(), test = this.testStops || {};
+    // The stops of the last drawn frame, in Tab order (stops.js, order).
+    stopEntries() {
+      const u = this.universe, base = this.markBase(), test = this.testStops || {};
       const open = this.diskState === 'open', sun = u.core && u.disk ? { id: u.core.id, label: TauGLPick.sunLabel(open), title: TauGLPick.SUN_TITLE, expanded: String(open) } : null;
       const st = this.linkState, name = id => { const n = u.byId.get(id); return (n && (n.label || n.title)) || id; };
       const links = st ? st.links.map(l => ({ id: l.id, label: TauGLLinks.label(l, name), box: this.linkBox(l.id) })) : [];
-      const entries = TauGLStops.order({ sun, ids: base.ids, lists: this.visibleMarks, links, textsOf: id => this.textsOf(id), boxOf: id => this.screenOf(id), test });
-      this.stops.refresh(entries, test.reorder === 'rebuild');
+      return TauGLStops.order({ sun, ids: base.ids, lists: this.visibleMarks, links, textsOf: id => this.textsOf(id), boxOf: id => this.screenOf(id), test });
+    }
+    // The refresh (stops.js) whole, now: the stops of the last drawn frame.
+    refreshStops() {
+      if (!this.pickInput || !this.universe || this.destroyed) return;
+      const started = performance.now(), entries = this.stopEntries();
+      this.stopsJob = null;
+      this.stops.refresh(entries, (this.testStops || {}).reorder === 'rebuild');
+      this.stopsDone(entries.length, performance.now() - started);
+    }
+    // The refresh in slices of idle time (scheduleStops): each slice works until the idle period's time is used (3 to 8
+    // ms) or it has changed STOPS_SLICE_CHANGES elements, then asks for the next; without requestIdleCallback, whole.
+    sliceStops() {
+      if (!this.pickInput || !this.universe || this.destroyed) return;
+      if (!window.requestIdleCallback) { this.refreshStops(); return; }
+      const started = performance.now(), entries = this.stopEntries();
+      const job = this.stopsJob = { steps: this.stops.steps(entries, (this.testStops || {}).reorder === 'rebuild'), count: entries.length, ms: performance.now() - started };
+      const slice = deadline => {
+        this.stopsIdle = null;
+        if (this.destroyed || this.stopsJob !== job) return;
+        if (this.gesturing() || this.busy) { this.scheduleStops(); return; }
+        const from = performance.now(), budget = Math.max(3, Math.min(8, deadline && deadline.timeRemaining ? deadline.timeRemaining() : 0));
+        let step, changes = 0;
+        do { step = job.steps.next(); if (step.value === true) changes++; } while (!step.done && changes < STOPS_SLICE_CHANGES && performance.now() - from < budget);
+        job.ms += performance.now() - from;
+        if (step.done) this.stopsDone(job.count, job.ms);
+        else this.stopsIdle = window.requestIdleCallback(slice, { timeout: 100 });
+      };
+      slice(null);
+    }
+    stopsDone(count, ms) {
       clearTimeout(this.stopsTimer);
       if (this.stopsIdle && window.cancelIdleCallback) window.cancelIdleCallback(this.stopsIdle);
-      this.stopsIdle = null; this.stopsPending = false;
+      this.stopsIdle = null; this.stopsPending = false; this.stopsJob = null;
       if (this.stopsWanted) { [this.stopsKey, this.stopsPlacement] = this.stopsWanted; this.stopsWanted = null; }
-      this.stopsStats = { count: entries.length, refreshes: this.stopsStats.refreshes + 1, ms: performance.now() - started };
+      this.stopsStats = { count, refreshes: this.stopsStats.refreshes + 1, ms };
     }
     // A stop's focus: the object hovered (graph.js, bindInteractions), on coarse pointers too; the sun's shows its ring
     // while its focus is visible (by the keyboard, or by script where :focus-visible matches; not by a press).
@@ -1720,7 +1756,7 @@
         if (this.mapCopy) wrap(this.mapCopy, 'copy', 'copy', true);
         if (this.textAtlas) wrap(this.textAtlas, 'frame', 'atlas.frame', false);
       };
-      ['frameCamera', 'galaxyTable', 'markColours', 'markPass', 'linkPass', 'cardPass', 'markHighlight', 'namesPass', 'solveNames', 'pickFrame', 'topPass', 'livePass', 'hoverFrame', 'stopsFrame', 'refreshStops', 'scheduleFocus']
+      ['frameCamera', 'galaxyTable', 'markColours', 'markPass', 'linkPass', 'cardPass', 'markHighlight', 'namesPass', 'solveNames', 'pickFrame', 'topPass', 'livePass', 'hoverFrame', 'stopsFrame', 'refreshStops', 'sliceStops', 'scheduleFocus']
         .forEach(name => wrap(this, name, name, false));
       const render = this.render;
       this.render = function (part) {
