@@ -315,3 +315,23 @@ test('G3: a press on a link focuses its stop; the cursor over an open pull reque
   assert.equal(RAW.cursorOf(L1), 'pointer');
   assert.equal(RAW.cursorOf(null), '');
 });
+
+test('a pan drag keeps the hover: its moves (picked on the last drawn frame) make no transition; the frame after re-picks; after the drag a move does', () => {
+  // The drag starts on the hovered roadmap r1; the moves pick nothing (the frame drawn before the map moved), the
+  // frames between them find r1 again under the mouse (the map moved with it), as the SVG page's DOM keeps r1 under it.
+  const drag = [['move', null, 40, 40], ['frame', R1], ['move', null, 30, 30], ['move', null, 20, 20]];
+  let {g, m} = run(drag, {g: {hoveredId: 'r1', dragging: true, stale: true}, under: R1});
+  assert.equal(g.hoveredId, 'r1'); assert.equal(m.under, R1); assert.deepEqual(plain(m.lastMouse), [20, 20]);
+  // A drag that starts on nothing stays on nothing (no enter as marks pass under the stale frame's pick).
+  ({g} = run([['move', R2, 40, 40], ['move', R2, 30, 30]], {g: {dragging: true, stale: true}}));
+  assert.equal(g.hoveredId, null);
+  // A press whose frame is in step with the camera (the map did not move: a press on a name) moves on as usual.
+  ({g} = run([['move', R2, 40, 40]], {g: {hoveredId: 'g1', dragging: true, stale: false}, under: N1}));
+  assert.equal(g.hoveredId, 'r2');
+  // Control: the moves picked as before (dragRepick) lose the hover on the last move.
+  ({g} = run(drag, {g: {hoveredId: 'r1', dragging: true, stale: true}, under: R1}, {dragRepick: true}));
+  assert.equal(g.hoveredId, null);
+  // Without a drag the same moves leave r1.
+  ({g} = run(drag, {g: {hoveredId: 'r1'}, under: R1}));
+  assert.equal(g.hoveredId, null);
+});

@@ -44,7 +44,7 @@
     const t = input.camera, fit = input.fit, test = input.test || {};
     const mx = ((x - fit.x) / fit.fit - t.x) / t.k, my = ((y - fit.y) / fit.fit - t.y) / t.k;
     // test.order (a control): the tiers named first, in the order given there.
-    const tiers = test.order ? test.order.concat(TIERS.filter(n => !test.order.includes(n))) : TIERS;
+    const order = input.sticky ? TIERS_STICKY : TIERS, tiers = test.order ? test.order.concat(order.filter(n => !test.order.includes(n))) : order;
     for (let i = 0; i < tiers.length; i++) {
       const fn = TESTS[tiers[i]];
       if (!fn) continue;
@@ -53,6 +53,16 @@
     }
     return null;
   }
+  // Sticky focus (graph-gl.js, stickyFocus; input.sticky): what is drawn as a dot is picked before the links, what is
+  // drawn as an area after them. Dots: a layer within its dot radius (starDotR: its disc, at least DOT px, within its
+  // hit), a roadmap drawn as a point (not resolved: its whole hit, at least 11 px as before), papers and names (above
+  // links already); then open pull requests' stars. Areas: a resolved roadmap's disc, and a layer's hit beyond its dot.
+  // Open pull requests' stars come after the dots (a dot under the pointer wins over a star twinkling beside it) and
+  // before links and areas.
+  const TIERS_STICKY = ['card', 'name', 'artefact', 'planet', 'starDot', 'roadmapDot', 'live', 'link', 'star', 'roadmap', 'core', 'disk'];
+  // A dot's least hit radius for sticky focus, CSS px (fine, coarse pointer).
+  const DOT = 10, DOT_COARSE = 14;
+  const starDotR = (r, nearest, k, coarse) => Math.min(Math.max(r, (coarse ? DOT_COARSE : DOT) / k), starHitR(r, nearest, k, coarse));
 
   // Scans a list from its end (drawn last wins), or from its start (test.firstWins, a control).
   function scan(list, test, fn) {
@@ -90,6 +100,21 @@
         const resolved = !!(flags[(base + j) * 2] & RESOLVED), r = m.r[j], unmapped = !!m.unmapped[j];
         const beacon = resolved ? 0 : roadmapBeaconR(r, unmapped, false, k) * g + (unmapped ? 1 : 1.1) / k / 2;
         return Math.hypot(m.x[j] - mx, m.y[j] - my) <= Math.max(roadmapHitR(r, m.spacing[j], resolved, k, input.coarse) * g + b, beacon);
+      });
+      return i < 0 ? null : { id: input.ids.roadmaps[i], kind: 'constellation', tier: 'roadmap', index: i };
+    },
+    // Sticky focus: a layer's dot (starDotR) and a roadmap drawn as a point (unresolved), before the links.
+    starDot(input, mx, my, x, y, test) {
+      const s = input.stars, k = input.camera.k, g = grow(test);
+      const i = scan(input.lists.stars, test, j => Math.hypot(s.x[j] - mx, s.y[j] - my) <= starDotR(s.r[j], s.nearest[j], k, input.coarse) * g);
+      return i < 0 ? null : { id: input.ids.stars[i], kind: 'star', tier: 'star', index: i };
+    },
+    roadmapDot(input, mx, my, x, y, test) {
+      const m = input.roadmaps, k = input.camera.k, flags = input.flags, base = input.offsets.roadmaps, g = grow(test), b = band(test);
+      const i = scan(input.lists.roadmaps, test, j => {
+        if (flags[(base + j) * 2] & RESOLVED) return false;
+        const r = m.r[j], unmapped = !!m.unmapped[j], beacon = roadmapBeaconR(r, unmapped, false, k) * g + (unmapped ? 1 : 1.1) / k / 2;
+        return Math.hypot(m.x[j] - mx, m.y[j] - my) <= Math.max(roadmapHitR(r, m.spacing[j], false, k, input.coarse) * g + b, beacon);
       });
       return i < 0 ? null : { id: input.ids.roadmaps[i], kind: 'constellation', tier: 'roadmap', index: i };
     },
@@ -253,5 +278,5 @@
   const SUN_TITLE = 'Mathlib: click to open its key definitions and theorems, each as far from the centre as the Mathlib needed to state and prove it. Click again to close.';
   const sunLabel = open => open ? 'Close the Mathlib disk' : 'Open the Mathlib disk';
 
-  window.TauGLPick = { at, adjust, TOUCH, present, TIERS, KIND, BAND, roadmapHitR, roadmapBeaconR, starHitR, progressDescription, labelOf, titleOf, SUN_TITLE, sunLabel };
+  window.TauGLPick = { starDotR, DOT, DOT_COARSE, TIERS_STICKY, at, adjust, TOUCH, present, TIERS, KIND, BAND, roadmapHitR, roadmapBeaconR, starHitR, progressDescription, labelOf, titleOf, SUN_TITLE, sunLabel };
 })();

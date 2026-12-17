@@ -21,11 +21,11 @@
   // noPeekClose (the sun's leave never closes a peek), removalLeaves (a mark removed by cull or scale gets a leave);
   // G3: linkLeaveNoKeep (a link's leave without keepsHover), liveSuppressed (an open pull request's click suppressed
   // after a pinch), cardAsOut (a move over the card taken as leaving the chart), noBoxCancel (a click on the box keeps
-  // the canvas's press).
+  // the canvas's press); dragRepick (a pan drag's moves picked against the last drawn frame, as before).
   function create(test) { return { under: null, lastMouse: null, down: undefined, up: undefined, test: test || {} }; }
 
   // g: the graph's state as the handlers read it: { hoveredId, hoveredLinkId, diskState, isCoarse, pointerAtTravel,
-  // dragging, overHovered(x, y) (G3) }. A working copy is changed by the rules and returned:
+  // dragging, stale (the drawn frame's camera is not the camera now), overHovered(x, y) (G3), sticky (sticky focus) }. A working copy is changed by the rules and returned:
   // { hoveredId, hoveredLinkId, disk: the state setDisk is asked for, or null, changed }.
   function begin(g) { return { hoveredId: g.hoveredId, hoveredLinkId: g.hoveredLinkId === undefined ? null : g.hoveredLinkId, diskState: g.diskState, disk: null, changed: false }; }
   function finish(g, w) { w.changed = w.hoveredId !== g.hoveredId || w.hoveredLinkId !== (g.hoveredLinkId === undefined ? null : g.hoveredLinkId) || w.disk !== null; return w; }
@@ -81,8 +81,15 @@
     if (m.test.cardAsOut && pick && pick.tier === 'card') pick = null;
     const w = begin(g);
     removal(m, g, w, present, pick);
-    transition(m, g, w, pick, x, y);
-    if (pick && pick.tier === 'link' && !g.dragging && !g.isCoarse && !resting(m, g, x, y)) w.hoveredLinkId = g.overHovered && g.overHovered(x, y) ? null : pick.id;
+    // During a pan drag the map moves with the pointer, so on the SVG page the element under it stays the same and no
+    // boundary event comes; here the move is picked against the last drawn frame, which lags the camera when no frame
+    // came since the last move (g.stale): then no transition (the next frame's re-pick, frame(), reads the moved map at
+    // the mouse's place). A frame in step with the camera is what the SVG page's DOM shows at the move: picked as usual
+    // (so a press that does not pan, as on a name, moves on as before).
+    if (!(g.dragging && g.stale) || m.test.dragRepick) transition(m, g, w, pick, x, y);
+    // Sticky focus (g.sticky): a link under the pointer is picked out wherever it is; the dots it passes are picked
+    // before it (pick.js), so no rule round the hovered object's centre (overHovered) is needed.
+    if (pick && pick.tier === 'link' && !g.dragging && !g.isCoarse && !resting(m, g, x, y)) w.hoveredLinkId = !g.sticky && g.overHovered && g.overHovered(x, y) ? null : pick.id;
     return finish(g, w);
   }
   // The mouse left the chart (the box, or onto something over it): what was under it is left. outside: it left the
@@ -149,5 +156,20 @@
   // The cursor over pick (7): every tier that takes the pointer in G2c shows the pointer cursor.
   function cursorOf(pick) { return pick ? 'pointer' : ''; }
 
-  window.TauGLHover = { create, move, out, frame, reset, press, release, cancel, click, boxClick, clickAction, pressFocus, cursorOf, key, owner, keepsHover, NODE, STOP };
+  // ----- sticky focus (graph-gl.js, stickyFocus) -----
+  // s (the graph itself): { stickyFocus, focusHover, isCoarse, hoveredId, selectedId, selectedLinkId, linkPin }. The
+  // object whose links are drawn: without sticky focus, or while the hover is a keyboard stop's focus (focusHover: the
+  // keyboard's path as graph.js has it), graph.js's active object; with it the pinned list's owner while a link is
+  // selected, else the selected object, else the hovered one (so the mouse passing over other objects never swaps a
+  // selected object's links).
+  function linkOwner(s) {
+    if (!s.stickyFocus || s.focusHover) return s.isCoarse ? (s.selectedId || s.hoveredId) : (s.hoveredId || s.selectedId);
+    if (s.selectedLinkId && s.linkPin != null) return s.linkPin;
+    return s.selectedId || s.hoveredId;
+  }
+  // An object chosen on the map (graph-gl.js, choose): 'pick' (select it where the camera is: sticky focus, the page
+  // offering onPick, and not the object already selected) or 'select' (open it: graph.js's onSelect).
+  function chooseAction(sticky, id, selectedId, canPick) { return sticky && canPick && id !== selectedId ? 'pick' : 'select'; }
+
+  window.TauGLHover = { chooseAction, linkOwner, create, move, out, frame, reset, press, release, cancel, click, boxClick, clickAction, pressFocus, cursorOf, key, owner, keepsHover, NODE, STOP };
 })();

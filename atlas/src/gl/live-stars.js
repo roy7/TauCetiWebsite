@@ -88,7 +88,7 @@
       const um = umbrella ? normalize(umbrella.label) : null;
       const title = `#${item.number} ${item.title}\n${item.state === 'merged' ? 'Merged just now' : item.state === 'closed' ? 'Closed' : 'Open pull request'}` +
         `${item.user ? ' by ' + item.user : ''}` + (um ? `\nLabelled for ${um} as a whole, so shown beside one of its sub-roadmaps` : '') + '\nClick to open it on GitHub';
-      out.push({ key: item.key, x, y, period: 5 + ((h >>> 8) % 4000) / 1000, phase: -((h >>> 4) % 9000) / 1000, state: liveState(item), itemState: item.state, fresh: !!item.fresh, url: item.url, title });
+      out.push({ key: item.key, roadmapId: node.id, x, y, period: 5 + ((h >>> 8) % 4000) / 1000, phase: -((h >>> 4) % 9000) / 1000, state: liveState(item), itemState: item.state, fresh: !!item.fresh, url: item.url, title });
     });
     return out;
   }

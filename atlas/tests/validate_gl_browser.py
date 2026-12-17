@@ -292,6 +292,10 @@ def settle(page, ms=400, quiet=False):
     page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
 
 
+# The page's GL graph made with sticky focus off (graph-gl.js reads window.TauGLStickyFocus in its constructor).
+NO_STICKY = 'window.TauGLStickyFocus = false;'
+
+
 @timed('load')
 def open_page(browser, renderer, record_errors=True, init=None, **context):
     # An SVG page of a part with a recorded SVG reference (svg_tape.py): opened through the part's tape (live and
@@ -304,6 +308,10 @@ def open_page(browser, renderer, record_errors=True, init=None, **context):
 
 def _open_page(browser, renderer, record_errors, init, on_error, on_request, **context):
     ctx = browser.new_context(**context)
+    # GL's sticky focus off (graph-gl.js, stickyFocus): these parts compare GL with the SVG renderer's rules. A part that
+    # checks the option itself turns it on (graph.stickyFocus = true). Not part of a tape's key (svg_tape.py): an SVG
+    # page reads nothing of it.
+    ctx.add_init_script(NO_STICKY)
     if init:
         ctx.add_init_script(init)
     page = ctx.new_page()
@@ -4258,7 +4266,7 @@ def live_clock(browser):
 
 # ----- part fboidentity (DESIGN-V2-G3.md 8.2) ------------------------------------------------------------------------------
 # The frame read back (readPixels after render()) with the map drawn straight onto the canvas (testNoMapCache) and with
-# the map texture and its copy (blit or quad): equal byte for byte. Controls: the speck passes coming back to the canvas
+# the map texture and its copy (quad, the default, or blit, a check's option): equal byte for byte. Controls: the speck passes coming back to the canvas
 # instead of M; a linear copy half a texel off.
 FBO_IDENTITY = """how => { const g = TauExplorer.graph, gl = g.gl;
   const read = () => { g.render(); const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, a = new Uint8Array(w * h * 4); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, a); return a; };
@@ -4287,13 +4295,14 @@ def fbo_identity(browser):
         gl.evaluate(LINK_STATE, [camera, roadmap, None, None, False])
         if selected_link:
             gl.evaluate("() => { const g = TauExplorer.graph, l = g.debugState().links[0]; g.selectedLinkId = l ? l.id : null; g.render(); }")
-        for how in ('blit', 'quad'):
+        for how in ('blit', 'quad', None):
             got = gl.evaluate(FBO_IDENTITY, how)
-            record('fbo-identity %s, ratio 1, %s: the frame with the map texture equals the frame drawn straight, byte for byte' % (label, how), got['diff'] == 0 and got['copy'] == how, got)
+            # The default copy is the quad on every platform (the blit copied nothing on ANGLE/Direct3D 11's top-only frames).
+            record('fbo-identity %s, ratio 1, %s: the frame with the map texture equals the frame drawn straight, byte for byte' % (label, how or 'default (quad)'), got['diff'] == 0 and got['copy'] == (how or 'quad'), got)
         gl.evaluate("() => { const g = TauExplorer.graph; g.selectedLinkId = null; g.render(); }")
     gl.evaluate(LINK_STATE, [cams['overview'], None, None, None, False])
     gl.evaluate("() => { TauExplorer.graph.testSpeckNull = true; }")
-    bad = gl.evaluate(FBO_IDENTITY, 'blit')
+    bad = gl.evaluate(FBO_IDENTITY, None)
     gl.evaluate("() => { TauExplorer.graph.testSpeckNull = false; TauExplorer.graph.render(); }")
     record('fbo-identity control, the speck passes coming back to the canvas, fails', bad['diff'] != 0, bad)
     ctx.close()

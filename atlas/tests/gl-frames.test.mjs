@@ -82,3 +82,42 @@ test('a top request then a map request while queued: one frame, the map; then a 
   tick(); assert.deepEqual(drawn, ['map']); assert.ok(!L.pending && !L.dirty);
   L.request('top'); tick(); assert.deepEqual(drawn, ['map', 'top']);
 });
+
+// The map copy (context.js, mapCopy) against a stub WebGL2 context that records its calls: the quad by default on every
+// platform (the blit onto the canvas copied nothing on ANGLE/Direct3D 11's top-only frames, with no error), the blit
+// only when a check asks for it.
+function copier(error) {
+  const calls = [], c = vm.createContext({});
+  c.window = c;
+  vm.runInContext(readFileSync(join(ROOT, 'atlas/src/gl/context.js'), 'utf8'), c);
+  const gl = new Proxy({}, {get: (o, name) => typeof name !== 'string' ? undefined
+    : /^[A-Z_0-9]+$/.test(name) ? name
+    : (...args) => { calls.push(name); return name === 'getError' ? (calls.includes('blitFramebuffer') ? error : 'NO_ERROR') : name === 'isContextLost' ? false : {}; }});
+  const copy = c.TauGL.mapCopy(gl), target = {width: 8, height: 4, fbo: {}, texture: {}};
+  calls.length = 0;
+  return {copy, target, calls};
+}
+
+test('the map copy: the quad by default, never a blit', () => {
+  const {copy, target, calls} = copier('NO_ERROR');
+  for (const how of [undefined, null, 'quad']) {
+    calls.length = 0;
+    assert.equal(copy.copy(target, how), 'quad');
+    assert.ok(calls.includes('drawArrays') && !calls.includes('blitFramebuffer'), String(how));
+  }
+  calls.length = 0;
+  assert.equal(copy.copy(target, 'linear'), 'quad');
+  assert.ok(calls.includes('texParameteri') && !calls.includes('blitFramebuffer'));
+});
+
+test('the map copy: the blit when a check asks for it; a refused blit reported, not replaced', () => {
+  let {copy, target, calls} = copier('NO_ERROR');
+  assert.equal(copy.copy(target, 'blit'), 'blit');
+  assert.ok(calls.includes('blitFramebuffer') && !calls.includes('drawArrays'));
+  ({copy, target, calls} = copier('INVALID_OPERATION'));
+  assert.equal(copy.copy(target, 'blit'), 'refused');
+  calls.length = 0;
+  assert.equal(copy.copy(target, 'blit'), 'refused');
+  assert.ok(!calls.includes('blitFramebuffer') && !calls.includes('drawArrays'));
+  assert.equal(copy.copy(target), 'quad');
+});
