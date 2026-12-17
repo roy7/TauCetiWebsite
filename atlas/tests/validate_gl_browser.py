@@ -3794,7 +3794,15 @@ CROSSING_EDGES = """id => { const g = TauExplorer.graph, u = TauExplorer.getUniv
   const mid = X => { const c = curve(null, X.x, X.y), dx = c[4] - c[2], dy = c[5] - c[3], L = Math.hypot(dx, dy) || 1; return [X.x - dx / L * 3 / k, X.y - dy / L * 3 / k]; };
   let made = (u.constellationEdges || []).filter(e => e.test === 'crossing');
   if (!made.length) {
-    const cs = u.constellations.filter(c => !c.unmapped && c.id !== id && Number.isFinite(c.x)), heads = cs.map(X => [X, mid(X)]);
+    const cs = u.constellations.filter(c => !c.unmapped && c.id !== id && Number.isFinite(c.x)), all = cs.map(X => [X, mid(X)]);
+    // Heads clear of the roadmap's own links (10 px at k: the compared 7 px round the head and 3 more), so that the
+    // crossing is the two test links alone: in a fan of the roadmap's links the overlapping strokes' antialiasing
+    // summed to 1.65% of the window's light (merge data). Its links' curves sampled both ways round (the bend's side
+    // follows the direction); all heads where none is clear.
+    const own = (u.constellationEdges || []).filter(e => e.source === id || e.target === id).map(e => u.byId.get(e.source === id ? e.target : e.source)).filter(o => o && Number.isFinite(o.x));
+    const samples = []; own.forEach(o => { const c = curve(null, o.x, o.y); for (let i = 0; i <= 60; i++) { const [px, py] = at(c, i / 60); samples.push(px, py, 2 * R.x - px + (o.x - R.x), 2 * R.y - py + (o.y - R.y)); } });
+    const clearOf = ([X, [hx, hy]]) => { const r2 = (10 / k) * (10 / k); for (let i = 0; i < samples.length; i += 2) { const dx = samples[i] - hx, dy = samples[i + 1] - hy; if (dx * dx + dy * dy < r2) return false; } return true; };
+    const clear = all.filter(clearOf), heads = clear.length ? clear : all;
     let best = null;
     for (const Y of cs) { const c = curve(null, Y.x, Y.y); for (let i = 0; i <= 40; i++) { const t = .3 + .4 * i / 40, [px, py] = at(c, t);
       for (const [X, [hx, hy]] of heads) { if (X === Y) continue; const d = Math.hypot(px - hx, py - hy); if (!best || d < best.d) best = { d, X, Y, t }; } } }
