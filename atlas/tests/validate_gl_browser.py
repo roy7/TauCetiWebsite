@@ -229,13 +229,23 @@ LIMITS = {'Sector zoom highlighted': {'mean': .2, 'share24': .0012}, 'Deep zoom 
           # Marks figure alone: mean .009 -> .0135 and Marks deep figure: .0025 -> .0035 (merge data, 2026-12-17: more
           # figure lines in view; measured .0124 and .0033 at most per channel, max 7 and 4 levels, light within .05%:
           # the figures' sub-pixel lines antialiased apart along their length, seen in the diff pictures; the 40% fainter
-          # controls .036 and .0093 still fail).
-          'Marks figure alone': {'mean': .0135, 'block8': .006}, 'Marks figure, its own pixels': {'mean': 2., 'light': .15},
+          # controls .036 and .0093 still fail). Software on that data (2026-12-20, the same on the old and the new tip):
+          # figure alone mean .0179-.0183 at most per channel, block8 .0062-.0068 (the SVG page's own light varies by
+          # .5% from run to run there); its own pixels mean up to 2.06; deep figure .0040: from GPU numbers only, the
+          # limits were under it. Now about 1.2 times the software values: .022, block8 .008, own pixels 2.5; deep
+          # figure .0048. The software controls still fail: figure 20% fainter .0257 / .0205 (own pixels 3.02), 40%
+          # .0411; deep figure 20% fainter .0063.
+          # Marks disc alone and Marks ratio 2 roadmap: in software the SVG page's small dashed layer rims start their
+          # dashes elsewhere than on a GPU (GL matches the GPU's), and a paper's diamond edges antialias apart (seen in
+          # the pictures, 2026-12-20, the old and the new tip alike): disc alone blue mean .0507, block8 .0435; ratio 2
+          # mean .0705, block8 .0532. Now about 1.2 times those: .061 / .052 and .085 / .064. Their controls still
+          # fail: GL discs 20% fainter block8 1.29; the SVG papers hidden mean .1146, block8 .0976.
+          'Marks figure alone': {'mean': .022, 'block8': .008}, 'Marks figure, its own pixels': {'mean': 2.5, 'light': .15},
           # (figure, its own pixels: measured light .928 of the SVG's, .746 with GL's 20% fainter)
           'Marks layers alone': {'mean': .13, 'share24': .002},
-          'Marks papers alone': {'mean': .005, 'block8': .003}, 'Marks disc alone': {'mean': .025, 'block8': .015},
+          'Marks papers alone': {'mean': .005, 'block8': .003}, 'Marks disc alone': {'mean': .061, 'block8': .052},
           'Marks deep dashed layer': {'mean': .03, 'share24': .0002}, 'Marks deep solid layer': {'mean': .045, 'share24': .0007},
-          'Marks deep figure': {'mean': .0035, 'block8': .0025}, 'Marks ratio 2 roadmap': {'mean': .07, 'share24': .0011, 'block8': .04},
+          'Marks deep figure': {'mean': .0048, 'block8': .0025}, 'Marks ratio 2 roadmap': {'mean': .085, 'share24': .0011, 'block8': .064},
           'Marks phone roadmap open': {'mean': .55, 'share24': .003},
           'Marks deep route': {'mean': .02, 'block8': .006}, 'Marks deep route, its level made again': {'mean': .02, 'block8': .006}, 'Marks just under the resolve size': {'mean': .1, 'share12': .0012},
           'Marks just over the resolve size': {'mean': .12, 'share24': .0005},
@@ -2511,15 +2521,22 @@ def unjudged(m, kind):
     return None
 
 
-def judged(take, kind):
-    """The metrics of take(), taken again once when not judgeable; 'not judged' set (and failing) if still not."""
+def judged(take, kind, settle_first=None):
+    """The metrics of take(), taken again up to twice when not judgeable (settle_first(), when given, before each
+    retake); 'not judged' set (and failing) if still not. In software on the merge data (2026-12-20) the ring labels'
+    pair was twice not judged on both takes (own pixels 78% outside the labels, the same on the old and the new tip)
+    and judged and passing on the next run: a page that had not yet settled, so a third take after a longer wait."""
     m = take()
     why = unjudged(m, kind)
-    if why:
-        first = why
+    first, tries = why, 1
+    while why and tries < 3:
+        if settle_first and tries == 2:
+            settle_first()
         m = take()
         why = unjudged(m, kind)
-        m['retaken'] = first
+        tries += 1
+    if first:
+        m['retaken'] = [first, tries]
         if why:
             m['not judged'] = why
     return m
@@ -2566,7 +2583,7 @@ def namepix_rings(browser):
     def take():
         held['shots'] = name_shots(svg, gl, 'svg.tau-graph text.tau-ring-label', 'rings')
         return ink_metrics(*held['shots'][:2], boxes, ratio)
-    rings = judged(take, 'rings')
+    rings = judged(take, 'rings', lambda: (settle(svg, 1500), settle(gl, 1500)))
     # The controls change one page only: the other page's pictures are the last judged pair's.
     _, _, ra, rb, rbase_svg, rbase_gl = held['shots']
     numbers['Names: ring labels at the overview'] = rings
@@ -3877,6 +3894,12 @@ def links_part(browser):
         if name == 'reference deep' and not gpu:
             # SVG software raster of a dashed path at scale 900 took over 90 s a picture on the test machine: GPU run only.
             numbers['links reference deep'] = 'GPU run only'; continue
+        if name == 'crossing' and not gpu:
+            # The crossing is judged over the 51 own pixels within 7 px of it. In software (SwiftShader against Skia's
+            # raster, merge data, 2026-12-20, the old and the new tip alike) GL has 4.8% more light there, and its two
+            # controls measure the same as the real look (mean 7.2-8.2, light alike), so software cannot tell the
+            # controls from the real look at this camera: GPU run only (there light -0.8%, both controls fail).
+            numbers['links crossing camera'] = 'GPU run only'; continue
         if camera is None:
             record('Links: a camera for %s exists in the data' % name, False); continue
         ids = [page.evaluate(LINK_STATE, [camera, active, None, None, refs]) for page in (svg, gl)]
