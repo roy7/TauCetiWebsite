@@ -1,6 +1,6 @@
 // The GL renderer's link card (atlas/src/gl/card.js) in plain Node, on a few stub DOM elements:
 //   node --test atlas/tests/gl-card.test.mjs
-// Its kept rect is relative to the box (true after a scroll or a layout shift above the box: a review found it); its content
+// Its kept rect is relative to the box (true after a scroll or a layout shift above the box); its content
 // is made again when any part of it changes, the source end's prefix included.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';

@@ -493,7 +493,7 @@
         if (this.destroyed) return;
         event.preventDefault();  // asks the browser to give the context back when it can
         this.lost = true; this.loop.stop(); this.held = null;
-        // An eased wheel stops where it is drawn (review N2): d3-zoom's camera is put back to it.
+        // An eased wheel stops where it is drawn: d3-zoom's camera is put back to it.
         if (this.wheelEase) this.settleWheel();
         clearTimeout(this.lostTimer);
         this.lostTimer = setTimeout(() => { if (this.lost && !this.destroyed) this.fail('context lost'); }, LOSS_GRACE_MS);
@@ -833,7 +833,7 @@
       if (!this.isCoarse) this.hoveredId = null;
       if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) { this.zoomHost.call(this.zoom.transform, target); arrive(); this.scheduleFocus(); return true; }
       const path = TauGLLinks.ridePath(centre, [end.x, end.y], k, Math.min(w, h)), kept = this.zoom.interpolate();
-      // A key stops the ride; with timed travel, only a key that would stop a travel (camera.js, stopsTravel; review S5).
+      // A key stops the ride; with timed travel, only a key that would stop a travel (camera.js, stopsTravel).
       const onKey = event => { if (!this.timedTravel || TauGLCamera.stopsTravel(event)) { if (this.timedTravel) this.travelStopped = true; this.zoomHost.interrupt(); } }, done = () => { document.removeEventListener('keydown', onKey, true); this.zoom.interpolate(kept); this.busy = false; this.riding = null; };
       document.addEventListener('keydown', onKey, true);
       this.busy = true; this.riding = { id, to: end.id, k, duration: path.duration, kMid: path.kMid };
@@ -923,7 +923,7 @@
     gesturing() { return !!this.container.__zooming; }
     // The camera moving by the reader's hand: a gesture, or an eased wheel still easing after d3-zoom's gesture ended
     // (camera.js, stepWheel). The page's swap to SVG (app.js, fallBack) waits on gesturing() alone, as it waits for
-    // d3-zoom's end event (review N4).
+    // d3-zoom's end event.
     moving() { return !!this.container.__zooming || !!this.wheelEase; }
     // Whether the keyboard stops wait (a drag gives no refresh until it ends): a wheel's ease, or a
     // gesture that has moved the camera since it started. A press held still (the button down on the bare map, a click
@@ -1079,7 +1079,7 @@
       // A frame that returns before drawing the map leaves M as it was: the next frame draws it (mapValid false), as a
       // map request it used up would have.
       if (this.destroyed || this.lost) { this.mapValid = false; return; }
-      // An eased wheel's camera for this frame (camera.js, stepWheel), once the frame will be drawn (review N2).
+      // An eased wheel's camera for this frame (camera.js, stepWheel), once the frame will be drawn.
       if (mapPart && this.wheelEase) this.stepWheel();
       // A top-only frame of a renderer that failed (it waits for the page to swap) draws nothing more.
       if (!mapPart && this.failed) return;
@@ -1799,7 +1799,7 @@
     // disk animates or the tab is hidden; stops when the disk closes (and starts again at the next opening). The rasters stay per frame.
     scheduleIdleNames(later) {
       if (!window.requestIdleCallback) return;
-      // Waiting (review N3): a short timer first while the camera moves or the tab is hidden, then the next idle period
+      // Waiting: a short timer first while the camera moves or the tab is hidden, then the next idle period
       // (no timeout: the work never forces itself into a busy frame).
       if (later) { this.idleNamesJob = setTimeout(() => { this.idleNamesJob = null; if (!this.destroyed) this.scheduleIdleNames(); }, later); this.idleNamesTimer = true; return; }
       this.idleNamesTimer = false;
@@ -2050,7 +2050,7 @@
       const t = this.transform, fit = this.boxFit(), test = this.testStops || {};
       const key = [this.listsVersion, this.linksVersion, this.progressVersion, this.diskState, this.universe, test.key === 'pickVersion' ? this.pickVersion : 0, this.diskVersion];
       // The disk's scale as drawn (its items' boxes move with it while it opens or closes): a refresh is due again after
-      // its tween, so that no box of a mid-tween frame is kept (review S2).
+      // its tween, so that no box of a mid-tween frame is kept.
       const placement = [t.x, t.y, t.k, this.width, this.height, fit.fit, fit.x, fit.y, this.diskDrawn ? this.diskDrawn.s : 0];
       const same = (a, b) => !!a && a.length === b.length && a.every((v, i) => v === b[i]);
       if (!same(this.stopsKey, key) || !same(this.stopsPlacement, placement)) { this.stopsWanted = [key, placement]; this.scheduleStops(); }
@@ -2139,7 +2139,7 @@
     // A stop's focus: the object hovered (graph.js, bindInteractions), on coarse pointers too; the sun's shows its ring
     // while its focus is visible (by the keyboard, or by script where :focus-visible matches; not by a press).
     stopFocus(id, el) {
-      // Its box at once (review S4): a stop of a refresh whose boxes are still being placed in idle slices (placeStops)
+      // Its box at once: a stop of a refresh whose boxes are still being placed in idle slices (placeStops)
       // may have none yet; stopsFrame keeps it in place from the next frame on, as before.
       if (el && el.__stop && this.stops.elements.get(id) === el) this.stops.place(id, el.__stop.kind === 'link' ? this.linkBox(id) : this.screenOf(id));
       // A link's stop: no hover; its focus band while its focus shows (by the keyboard, as :focus-visible).

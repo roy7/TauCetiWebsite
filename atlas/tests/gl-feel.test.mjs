@@ -163,7 +163,7 @@ test('speck spread: the hash is spread evenly, so the specks\' mean area (their 
   for (const [x, y] of sets.random.slice(0, 1000)) { const w = G.speckWidth(x, y); assert.ok(w * w >= .35 && w * w <= 1.65 && w <= G.SPREAD_MAX); }
 });
 
-test('timed travel: a key stops a travel, but not a held key\'s repeat, a modifier alone, composing, or typing in a field (review S5)', () => {
+test('timed travel: a key stops a travel, but not a held key\'s repeat, a modifier alone, composing, or typing in a field', () => {
   const k = (key, extra = {}) => ({key, repeat: false, isComposing: false, target: {tagName: 'BODY', isContentEditable: false}, ...extra});
   assert.ok(C.stopsTravel(k('Enter'))); assert.ok(C.stopsTravel(k('ArrowLeft'))); assert.ok(C.stopsTravel(k('Escape'))); assert.ok(C.stopsTravel(k('a', {target: null})));
   assert.ok(!C.stopsTravel(k('Enter', {repeat: true})));

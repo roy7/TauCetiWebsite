@@ -144,7 +144,7 @@ args = sys.argv[1:]
 shots = Path(args[args.index('--shots') + 1]) if '--shots' in args else None
 only = args[args.index('--only') + 1] if '--only' in args else None
 no_stop = '--no-stop' in args
-FIXED_SETTLE = '--fixed-settle' in args  # every settle a fixed wait, as before rank 5 (for comparing)
+FIXED_SETTLE = '--fixed-settle' in args  # every settle a fixed wait, as before the quiet settles (for comparing)
 positional = [a for i, a in enumerate(args) if not a.startswith('--') and (i == 0 or args[i - 1] not in ('--shots', '--only', '--chrome', '--svg-refs', '--svg-refs-check'))]
 SVG_REFS = args[args.index('--svg-refs') + 1] if '--svg-refs' in args else 'auto'
 if SVG_REFS not in ('auto', 'record', 'use', 'off'):
@@ -305,7 +305,7 @@ def record(name, ok, detail=None):
         raise SmokeDone(name)
 
 
-# A settle that ends when the page is at rest rather than after a fixed time (rank 5 of the test-speed review): no
+# A settle that ends when the page is at rest rather than after a fixed time: no
 # frame asked for, no labels or release due, no idle, focus, stops or disk timer, the camera not travelling, the fonts
 # loaded, for two frames in a row (those are the two frames the fixed settle ended with). At most ms, then two
 # frames (as the fixed wait). Used where the step before is synchronous (a camera set, a style tag, a test switch,
@@ -435,7 +435,7 @@ def shot(page, timeout=90000):  # 90 s: an SVG page at scale 900 with dashed lin
     than black (the SVG page's top 167 rows without their marks, seen once on area unmapped), so there the picture is
     taken until two in a row agree (no pixel apart by more than 24 in more than 1 in 10,000), up to 6 pictures.
     numbers['pictures retaken'] counts the extra pictures. The stale band was seen on SVG pages only: a page drawing with
-    GL (its canvas) is taken once if painted (rank 4 of the test-speed review)."""
+    GL (its canvas) is taken once if painted."""
     box = page.evaluate("() => { const b = TauExplorer.graph.chartBox(); return { x: b.left, y: b.top, width: b.width, height: b.height, gl: TauExplorer.renderer.drawing === 'gl' }; }")
     is_gl = box.pop('gl')
     if is_gl and READBACK_ON and not READBACK_PROOF and PROFILE['part'] in READBACK_PARTS:
@@ -2421,7 +2421,7 @@ def names_atlas(browser):
 # per kind (.044); mean 50 (29.4); dark (the light the names take from what is under them, their halo's: GL/SVG) +-.5
 # (new after the run, as the halo-off control moved neither light nor mean; .26 in the second run, the control 0). Sharpness .975 (.985): the first guess, .95, let
 # the canvas alignment control through (.966 measured; the trial's .84-.92 was on another page).
-# Tightened after review (2026-12-11) to what two machines (software, and software and GPU) allow,
+# Tightened (2026-12-11) to what two machines (software, and software and GPU) allow,
 # largest seen in brackets: offset median .6 at ratio 1 (.484; the 1 px shift control .87) and .85 at other ratios (.596;
 # the control is run at 1.25 too); offset max 2.0 (1.41; halo off 2.79); mean 40 (29.4; shift 55); dark +-.35 (1.26).
 NAME_LIMITS = {'offset median': .6, 'offset max': 2., 'sharpness': .975, 'light': .08, 'mean': 40, 'dark': .35}
@@ -3036,7 +3036,7 @@ def export_and_print(browser):
            {'before': left_before, 'after': left_after})
     record('Print: the GL renderer draws on after printing', drawing(gl) == 'gl' and gl.evaluate("() => getComputedStyle(TauExplorer.graph.canvas).display") == 'block')
     record('Print: the universe is as before', gl.evaluate(FINGERPRINT) == print_before, [print_before, gl.evaluate(FINGERPRINT)])
-    # The link card in print (GL page only; a review fix): with a link selected, the GL card (svg.tau-gl-card, DOM
+    # The link card in print (GL page only): with a link selected, the GL card (svg.tau-gl-card, DOM
     # over the canvas) is hidden under print media and the hidden SVG graph's card is the only g.tau-link-card shown.
     # Links show only round an active object: the most linked roadmap made active (hoveredId, as LINK_STATE does).
     link_roadmap = gl.evaluate(MOST_LINKED_ROADMAP)
@@ -4149,7 +4149,7 @@ def card_part(browser):
     ctx_svg.close(); ctx_gl.close()
 
 
-# The card after the page scrolls (GL page only; a review fix: the card's kept rect is relative to the box, so a
+# The card after the page scrolls (GL page only: the card's kept rect is relative to the box, so a
 # scroll that moves the box leaves it true). The chart's shell gets S px of room above and below the box and starts
 # scrolled by S (the box where it was); then it scrolls by S, up or down, whichever keeps the card in view, with S more
 # than the card's height (a rect kept from before the scroll cannot overlap the card after it). A pick at the target

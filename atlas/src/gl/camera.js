@@ -45,11 +45,11 @@
     // of small steps, and every gesture with reduced motion, follows the wheel directly, as before.
     graph.zoom.on('start.ease', () => {
       const source = d3.event.sourceEvent;
-      // Not under a test clock (review N5): the ease runs on performance.now(), the frames a check draws do not.
+      // Not under a test clock: the ease runs on performance.now(), the frames a check draws do not.
       graph.wheelEasing = !!(graph.easedWheel && graph.testClock == null && source && source.type === 'wheel' && isNotch(source) && !(graph.reducedMotion && graph.reducedMotion.matches));
     });
     // A press or a touch during an ease starts its gesture from the camera drawn, not the target (settleWheel).
-    // Only a press d3-zoom's filter would take (review S6): the main button, no ctrl; a right click leaves the ease be.
+    // Only a press d3-zoom's filter would take: the main button, no ctrl; a right click leaves the ease be.
     graph.onEasePress = event => { if (graph.wheelEase && !event.button && !event.ctrlKey) graph.settleWheel(); };
     container.addEventListener('mousedown', graph.onEasePress, true); container.addEventListener('touchstart', graph.onEasePress, { capture: true, passive: true });
     // A mouse's or a finger's gesture under way: element mousemove rules (a link's) do not run during
@@ -93,7 +93,7 @@
   // times their gap, at least WHEEL_FAST_MS, so that the camera stays about a third of an ease behind the wheel.
   const NOTCH_PX = 40, WHEEL_EASE_MS = 140, WHEEL_FAST_MS = 70;
   const easeTime = gap => Math.max(WHEEL_FAST_MS, Math.min(WHEEL_EASE_MS, 3 * gap));
-  // Not a notch (review N1): a pinch (ctrlKey: trackpads send pinches as ctrl+wheel), a scroll with a sideways part
+  // Not a notch: a pinch (ctrlKey: trackpads send pinches as ctrl+wheel), a scroll with a sideways part
   // (deltaX, two fingers), or a fractional pixel step (mouse notches come in whole pixels; trackpads in fractions). A
   // mouse wheel turned with ctrl held is direct too, as is a notch Chrome scales to fractions (page zoom): no ease.
   const isNotch = event => !event.ctrlKey && !event.deltaX && (event.deltaMode !== 0 || (Math.abs(event.deltaY) >= NOTCH_PX && Number.isInteger(event.deltaY)));
@@ -166,7 +166,7 @@
     return edge - band - y;
   }
 
-  // A key that stops a timed travel or a ride (review S5): not a held key's repeat (the Enter that started it), not a
+  // A key that stops a timed travel or a ride: not a held key's repeat (the Enter that started it), not a
   // modifier alone, not one composing text, and not typing in a field (the search box). Pure (Node-tested).
   const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Fn', 'FnLock', 'Hyper', 'Super', 'NumLock', 'ScrollLock', 'OS']);
   const stopsTravel = event => {
