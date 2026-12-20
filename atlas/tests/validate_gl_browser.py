@@ -3078,9 +3078,10 @@ def export_and_print(browser):
       window.dispatchEvent(new Event('beforeprint')); const both = document.querySelectorAll('.tau-gl-twin').length;
       g.destroy(); const one = document.querySelectorAll('.tau-gl-twin').length; window.dispatchEvent(new Event('afterprint')); box.remove();
       return [both, one, document.querySelectorAll('.tau-gl-twin').length + '/' + document.querySelectorAll('style.tau-gl-print').length, g.exportSVG()]; }""")
-    # The SVG graph's print step (graph.js: beforePrint, an own function) calls syncHidden, which is made to throw.
-    throws = gl.evaluate("""() => { const step = TauGraph.prototype.syncHidden; TauGraph.prototype.syncHidden = function () { throw new Error('test: print step fails'); };
-      let caught = null; try { TauExplorer.graph.printStart(); } catch (error) { caught = String(error.message); } finally { TauGraph.prototype.syncHidden = step; }
+    # The SVG graph's print step (graph.js: beforePrint, an own function) settles a pan at once (settlePan(true)), which is
+    # made to throw; settlePan(false), which the graph's making calls, still runs.
+    throws = gl.evaluate("""() => { const step = TauGraph.prototype.settlePan; TauGraph.prototype.settlePan = function (now) { if (now === true) throw new Error('test: print step fails'); return step.call(this, now); };
+      let caught = null; try { TauExplorer.graph.printStart(); } catch (error) { caught = String(error.message); } finally { TauGraph.prototype.settlePan = step; }
       return { caught, left: document.querySelectorAll('.tau-gl-twin').length + '/' + document.querySelectorAll('style.tau-gl-print').length, printing: !!TauExplorer.graph.printTwin }; }""")
     numbers['print lifecycle'] = {'beforeprint twice': twice, 'afterprint twice': alone, 'destroy while printing': destroyed, 'print step throws': throws}
     record('Print: beforeprint twice makes one graph, afterprint (also alone) removes it', twice == '1/1' and alone == '0/0', numbers['print lifecycle'])
