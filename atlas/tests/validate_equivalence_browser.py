@@ -625,6 +625,11 @@ GL_GPU = ['--use-gl=angle', '--use-angle=gl-egl', '--ignore-gpu-blocklist', '--e
 NO_LINKS = """(() => { let kept;
   const empty = () => ({ star: new Map(), constellation: new Map(), related: new Map(), artefact: new Map() });
   Object.defineProperty(window, 'TauGraph', { configurable: true, get: () => kept, set: cls => { kept = cls; if (cls && cls.prototype && cls.prototype.indexEdges) cls.prototype.indexEdges = empty; } }); })();"""
+# The GL page the same: its own edge index (gl/links.js, index) emptied, so that it draws, picks and stops at no link
+# either and the scope compares the marks, names and their picks with nothing drawn over them on both pages.
+NO_LINKS_GL = """(() => { let kept;
+  const empty = () => ({ star: new Map(), constellation: new Map(), related: new Map(), artefact: new Map() });
+  Object.defineProperty(window, 'TauGLLinks', { configurable: true, get: () => kept, set: links => { kept = links; if (links && links.index) links.index = empty; } }); })();"""
 # The SVG page with every shown name measured (placed again until none is due), so that its width
 # estimates move no name, hit or hover; the GL page's stops at rest. Then both settle (SETTLE). true when done.
 REST = """async (drag) => { const g = TauExplorer.graph, frame = () => new Promise(r => requestAnimationFrame(r));
@@ -1042,8 +1047,8 @@ class Side:
         # GL's sticky focus and live names off (graph-gl.js, stickyFocus, liveNames): GL must follow the SVG renderer's rules here. The SVG page
         # reads nothing of it.
         ctx.add_init_script('window.TauGLStickyFocus = false; window.TauGLLiveNames = false; ' + FEEL_OFF)
-        if SCOPE == 'picking' and self.renderer == 'svg':
-            ctx.add_init_script(NO_LINKS)
+        if SCOPE == 'picking':
+            ctx.add_init_script(NO_LINKS if self.renderer == 'svg' else NO_LINKS_GL)
         page = ctx.new_page()
         if on_request:
             page.on('request', lambda request: on_request(request.url))
