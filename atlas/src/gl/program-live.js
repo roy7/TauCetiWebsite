@@ -1,4 +1,4 @@
-/* The open pull requests' stars (DESIGN-V2-G3.md 8.2): one quad per star in view, drawn in the frame's top part over
+/* The open pull requests' stars: one quad per star in view, drawn in the frame's top part over
    the cached map and under the names. Each is the SVG's two circles at the star's opacity, a halo filled with the
    LIVE_STAR radial gradient (its stops interpolated in straight colour and alpha, then premultiplied, as an SVG
    gradient is) and a pale core over it, then the star's group opacity over both. Sizes are in the box's CSS px, times
@@ -47,8 +47,8 @@ void main() {
   }
   if (d > v_radius) h.a = 0.;
   // The core by exact area (discCover, as the other discs). The SVG page's canvas fills its arc with a ramp centred on the
-  // radius, about 7.5% more light at the overview's ~1 px core: GL keeps the exact area (better antialiasing, accepted:
-  // Roy, 2026-12-16; DESIGN-GL-LOOK-IDEAS.md).
+  // radius, about 7.5% more light at the overview's ~1 px core: GL keeps the exact area (better antialiasing,
+  // accepted as a difference).
   float op = v_look.x, group = v_look.z, c = discCover(d * s, u_core * v_look.y * s);
   vec4 halo = vec4(h.rgb * h.a, h.a) * op, core = vec4(u_coreColour, 1.) * op * c;
   vec4 both = core + halo * (1. - op * c);

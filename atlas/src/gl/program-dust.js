@@ -1,4 +1,4 @@
-/* The areas' dust on the sector map (graph.js, drawGalaxies, paintDust, paintGalaxyDust; inventory 1.13): specks of a
+/* The areas' dust on the sector map (graph.js, drawGalaxies, paintDust, paintGalaxyDust): specks of a
    fixed size on screen, far (every point) and near (every third), with fades and grain that follow the scale.
 
    Why two passes: the SVG renderer draws each brightness class of an area as one path, so where its specks overlap
@@ -73,15 +73,15 @@ flat in float v_size;
 flat in vec4 v_key;
 flat in int v_near;
 const float FAR_LIGHT = .86;
-// The disk's specks' light (DESIGN-V2-G4.md 10.2): GPU-rasterised SVG draws the disk's 1-1.9 px specks at about this
-// share of their area's light (rh-b, RTX 2080 Ti, 2026-12-17: GL/SVG 1.18 framed and 1.22 at 3 times the framing with
+// The disk's specks' light: GPU-rasterised SVG draws the disk's 1-1.9 px specks at about this
+// share of their area's light (an RTX 2080 Ti, 2026-12-17: GL/SVG 1.18 framed and 1.22 at 3 times the framing with
 // .86; .94 at the peek, where the specks overlap). May be tuned.
 const float DISK_LIGHT = .72;
 out vec4 colour;
 void main() {
   // The pixel's offset from the speck's centre, in device pixels (a point's fragments are measured from its centre).
   // A far speck's light is FAR_LIGHT of its area's: GPU-rasterised SVG gives the far dust about that much (GL/SVG
-  // 1.15 to 1.18 on a real GPU, step G1a). The near specks keep their area here; their light is cut in the
+  // 1.15 to 1.18 on a real GPU). The near specks keep their area here; their light is cut in the
   // composition (NEAR_LIGHT).
   float cover = discCover(length((gl_PointCoord - .5) * v_size), v_radius) * (v_near == 1 ? 1. : v_near == 2 ? DISK_LIGHT : FAR_LIGHT);
   if (cover <= 0.) discard;
@@ -148,7 +148,7 @@ void main() {
         disk = scene.disk && scene.disk.dust.length ? TauGL.vertexArray(gl, specks, scene.disk.dust, TauGLScene.DISK_DUST_LAYOUT, 0) : null;
         diskCount = scene.disk ? scene.disk.dust.length / 6 : 0;
       },
-      // The Mathlib disk's dust (DESIGN-V2-G4.md row 4): every speck into the speck texture, a class a channel (MAX), then
+      // The Mathlib disk's dust: every speck into the speck texture, a class a channel (MAX), then
       // one composition at the classes' opacities times the disk's; positions times the disk's scale. frame.disk: { s,
       // o, dust (checks: false draws none) }.
       drawDisk(frame) {
@@ -195,7 +195,7 @@ void main() {
           gl.useProgram(specks.program); TauGL.setCamera(gl, specks, frame); gl.uniform1i(u.u_near, nearFlag); gl.uniform1f(u.u_scale, frame.scale);
           gl.uniform2f(u.u_pad, margin / frame.px[0], margin / frame.px[1]); gl.uniform1f(u.u_maxPoint, maxPoint); gl.uniform1f(u.u_spread, frame.spread ? 1 : 0);
           gl.bindVertexArray(mesh.vao); gl.drawArrays(gl.POINTS, first, count);
-          gl.bindFramebuffer(gl.FRAMEBUFFER, frame.target || null);  // the frame's target: the map texture (G3, 8.2), or the canvas
+          gl.bindFramebuffer(gl.FRAMEBUFFER, frame.target || null);  // the frame's target: the map texture, or the canvas
           gl.viewport(0, 0, frame.buffer[0], frame.buffer[1]);
           gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
           const c = compose.uniforms;

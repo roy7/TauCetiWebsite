@@ -1,4 +1,4 @@
-/* The links (DESIGN-V2-G3.md 3.3): the active object's curves in straight pieces (links.js), their arrowheads, the
+/* The links: the active object's curves in straight pieces (links.js), their arrowheads, the
    references' dashes, the hovered and selected looks, and the focus band of a link stop showing its focus. One
    instanced draw: the instances in the order link 0's pieces, its arrowhead, link 1's pieces, ..., then the band's
    pieces, so that each arrowhead lies over its own stroke and under the later links, and the band over every link.

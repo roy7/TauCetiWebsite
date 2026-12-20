@@ -1,4 +1,4 @@
-/* The landed pull requests' clouds (graph.js, drawLanded and render; inventory 1.15): specks of a fixed size on screen
+/* The landed pull requests' clouds (graph.js, drawLanded and render): specks of a fixed size on screen
    that grow closer in, in four paths (a glow round the bright stars, then bright, medium and faint), the whole layer
    half as bright from far away.
 
@@ -118,7 +118,7 @@ void main() {
         gl.useProgram(specks.program); TauGL.setCamera(gl, specks, frame); gl.uniform1f(u.u_scale, frame.scale);
         gl.uniform2f(u.u_pad, margin / frame.px[0], margin / frame.px[1]); gl.uniform1f(u.u_maxPoint, maxPoint); gl.uniform1f(u.u_spread, frame.spread ? 1 : 0);
         gl.bindVertexArray(mesh.vao); gl.drawArrays(gl.POINTS, 0, count);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, frame.target || null);  // the frame's target: the map texture (G3, 8.2), or the canvas
+        gl.bindFramebuffer(gl.FRAMEBUFFER, frame.target || null);  // the frame's target: the map texture, or the canvas
         gl.viewport(0, 0, frame.buffer[0], frame.buffer[1]);
         gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         const c = compose.uniforms;

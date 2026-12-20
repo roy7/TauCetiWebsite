@@ -1,4 +1,4 @@
-/* The names' program (DESIGN-V2-G2B.md section 4): one instanced quad per line of a name, read from the text atlas
+/* The names' program: one instanced quad per line of a name, read from the text atlas
    (text-atlas.js) texel for texel. Per instance (32 bytes): the quad's corner and size in drawing-buffer pixels and its
    place on its page (float32 × 6), then its fill and halo colours, premultiplied (RGBA8, normalised). Each group of
    quads (the ring labels, drawn in the field pass; the names, drawn last) is drawn with one call per page it uses.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Records the fixture of the GL renderer's open pull requests' stars (DESIGN-V2-G3.md 10.4) from the SVG renderer's
+"""Records the fixture of the GL renderer's open pull requests' stars from the SVG renderer's
 page: open, new, merged, closed stars and an umbrella's, put beside the roadmap with the most links; on the real clock,
 graph.js's starLook (CSS read back for the nova, appearance and fade) sampled every 50 ms for 10 s after their entry,
 with performance.now(), the document timeline's time and each star's clock (state, since, born), its CSS animations' start and its period and phase; once with motion, once with

@@ -1,6 +1,6 @@
-/* The names' looks and lines for the GL renderer (DESIGN-V2-G2B.md 1.2, 1.4, 2.5): a table per kind of name, copied
-   from the CSS graph.js writes into its SVG (graph.js, constructor: the .tau-label-* rules), not shared with it (D13),
-   with the computed result where its selectors compete (inventory 7.11); and graph.js's wrapText and normalizeText,
+/* The names' looks and lines for the GL renderer: a table per kind of name, copied
+   from the CSS graph.js writes into its SVG (graph.js, constructor: the .tau-label-* rules), not shared with it,
+   with the computed result where its selectors compete; and graph.js's wrapText and normalizeText,
    copied, by which every name is cut into lines. A browser check (validate_gl_browser.py, names) compares this table
    with the computed style of each class combination in an SVG graph, so a CSS change not copied here fails the suite.
    Pure: no DOM, so that the Node tests read it too. */
@@ -11,7 +11,7 @@
   const HALO = '#0b1016';
   // One row per look: weight, italic, letter spacing (CSS px), upper case (text-transform), fill, fill while active (null:
   // the fill itself; graph.js's generic .is-active rule gives the rest #f0e4c8), halo width (the stroke's, CSS px; 0: none), opacity (the ring labels' group). The ring labels' halo is
-  // left out (inventory 7.4: today's is k px wide in the background's colour, a declared difference).
+  // left out (graph.js's is k px wide in the background's colour, a declared difference).
   // A row's index is its place here (ROW), kept in the names' records and the text atlas's keys.
   const ROWS = [
     { name: 'core', weight: 600, italic: false, spacing: 2.5, upper: true, fill: '#efe3c8', active: '#f0e4c8', halo: 3 },
@@ -52,7 +52,7 @@
   // The text drawn for a line in a row (text-transform: uppercase, as Canvas has none: toUpperCase, as the names trial).
   function shown(row, line) { return ROWS[row].upper ? line.toUpperCase() : line; }
 
-  // ----- lines: graph.js's normalizeText and wrapText (with wrapLines), copied (D13) -----------------------------------
+  // ----- lines: graph.js's normalizeText and wrapText (with wrapLines), copied -----------------------------------------
   const normalizeText = value => String(value == null ? '' : value).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ');
   function wrapLines(text, maxChars, maxLines) {
     const words = normalizeText(text).split(/\s+/).filter(Boolean), lines = [];

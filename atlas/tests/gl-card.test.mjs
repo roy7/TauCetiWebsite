@@ -1,6 +1,6 @@
-// The GL renderer's link card (atlas/src/gl/card.js; DESIGN-V2-G3.md 4) in plain Node, on a few stub DOM elements:
+// The GL renderer's link card (atlas/src/gl/card.js) in plain Node, on a few stub DOM elements:
 //   node --test atlas/tests/gl-card.test.mjs
-// Its kept rect is relative to the box (true after a scroll or a layout shift above the box: G3 review); its content
+// Its kept rect is relative to the box (true after a scroll or a layout shift above the box: a review found it); its content
 // is made again when any part of it changes, the source end's prefix included.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';

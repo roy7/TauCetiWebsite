@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Records the fixture of the GL renderer's per-frame pass (atlas/src/gl/pass.js; DESIGN-V2.md section 3): the pass's
+"""Records the fixture of the GL renderer's per-frame pass (atlas/src/gl/pass.js): the pass's
 inputs as the GL scene packs them (scene.js, layoutMarks) and, at a few cameras, the SVG renderer's own decisions (its
 visible areas, roadmaps, resolved roadmaps, layers and papers, by id, from collectScene), from the SVG page in a browser.
 gl-pass.test.mjs replays them through pass.js in plain Node, with no GL.

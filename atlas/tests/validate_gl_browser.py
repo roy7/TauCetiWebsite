@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Browser checks for the GL renderer's first step (DESIGN-V2.md, step G1), chosen with #renderer=gl:
+"""Browser checks for the GL renderer, chosen with #renderer=gl:
 
 - screenshots at fixed cameras against the SVG renderer of the same page with every layer GL does not draw yet hidden
   (the overview, two sector zooms, one of them with its area highlighted, a deep zoom at zone 8-10 and scale 900, the
@@ -7,11 +7,11 @@
   the near dust alone at scale 0.75, a phone held sideways whose chart is under 160 px, the overview at a device pixel
   ratio of 1.25), with a control for every layer drawn that must fail (that layer hidden on the SVG side: dust, near
   dust, the outline, the rules, the rings, the field's stars, the tints; and the GL camera moved by 3 px);
-- step G1b: the sun and the landed clouds against the SVG's (the overview, a cloud whole and close up, the sun whole,
+- the sun and the landed clouds against the SVG's (the overview, a cloud whole and close up, the sun whole,
   small, at its limb at scale 900, its granules at 25, with the disk open and peeking), each with a control that must
   fail; the light of the landed clouds and of the far dust against the SVG's; the sun's pick, tooltip, hover (also when
   the camera brings it under a pointer at rest) and click as in SVG; no frame while idle with either in view;
-- step G2a: the roadmaps' marks against the SVG's, each picture taken with and without the marks so that only the
+- the roadmaps' marks against the SVG's, each picture taken with and without the marks so that only the
   marks' own part is compared (the background's antialiasing left out): the overview (beacons), an area (beacons and
   resolved roadmaps), an area highlighted (its routes), a roadmap framed (disc, figure, layers, papers; then each kind
   alone), scale 900 on a dashed and a solid layer's rim, on a figure's line and where the most bent route bends most,
@@ -22,7 +22,7 @@
   draws the SVG renderer's areas, roadmaps, resolved roadmaps, layers and papers, id for id, and costs under 1 ms; the
   picture after the context is lost and comes back is the one before; the routes' pieces counted (the per-frame
   pass's own replay in Node, with no GL: gl-pass.test.mjs);
-- export through a hidden SVG graph (D11): the SVG renderer's file for the same state, element by element but for the
+- export through a hidden SVG graph: the SVG renderer's file for the same state, element by element but for the
   declared differences, well-formed, nothing left behind (nodes, listeners), the Download button's file; print:
   beforeprint builds the graph, print shows it and hides the canvas, afterprint removes everything;
 - the outline of a wedge wider than π (a test-only universe in a GL graph of its own), every piece of it drawn;
@@ -80,8 +80,9 @@ from playwright.sync_api import sync_playwright, Page
 # settle), screenshots, evaluate (page scripts, frames waited for in them), comparison (numpy) and the rest. Each moment
 # counts once, for the innermost of these it is in. Printed at the end ("timing") and kept in numbers['timing'].
 import time as _time
-# Step G3's parts (run_gl_parts.py PARTS_G3): their GL pages keep the links.
-G3_PARTS = ('linkmeasure', 'links', 'picking-links', 'card', 'stops-links', 'liveclock', 'fboidentity', 'live', 'livetiming', 'picking-live')
+# The parts of links, the link card and open pull requests' stars (run_gl_parts.py PARTS_LINKS): their GL pages keep
+# the links.
+LINK_PARTS = ('linkmeasure', 'links', 'picking-links', 'card', 'stops-links', 'liveclock', 'fboidentity', 'live', 'livetiming', 'picking-live')
 PROFILE = {'stack': [], 'part': 'start', 'parts': {}, 'checks': [], 'since': {}, 'last': None}
 
 
@@ -149,7 +150,7 @@ SVG_REFS = args[args.index('--svg-refs') + 1] if '--svg-refs' in args else 'auto
 if SVG_REFS not in ('auto', 'record', 'use', 'off'):
     sys.exit('--svg-refs takes auto, record, use or off')
 SVG_REFS_CHECK = int(args[args.index('--svg-refs-check') + 1]) if '--svg-refs-check' in args else 0
-# --smoke (run_gl_parts.py --smoke; test speed batch 3; not a gate): a part ends after the check whose name starts with
+# --smoke (run_gl_parts.py --smoke; not a gate): a part ends after the check whose name starts with
 # its marker here (its first camera's picture or picks); recorded SVG references are played, never recorded.
 SMOKE = '--smoke' in args
 SMOKE_UNTIL = {'screenshots': 'Screenshot Overview within', 'clouds': 'Screenshot Landed overview with the sun within',
@@ -161,11 +162,11 @@ SMOKE_UNTIL = {'screenshots': 'Screenshot Overview within', 'clouds': 'Screensho
 
 
 # GL pages' pictures read from the canvas (readback) instead of taken as screenshots, in the parts where the two were
-# shown bit-equal on GPU and in software (READBACK_PARTS; test speed batch 3, item 4). --no-readback: screenshots
+# shown bit-equal on GPU and in software (READBACK_PARTS). --no-readback: screenshots
 # everywhere; --readback-proof: screenshots, each compared with the canvas read back at once (numbers['readback proof']).
 READBACK_ON = '--no-readback' not in args
 READBACK_PROOF = '--readback-proof' in args
-# Proven bit-equal (rh-b, GPU and SwiftShader, --readback-proof, every shot): highlight 32/32, marks-core 26/26. links
+# Proven bit-equal (GPU and SwiftShader, --readback-proof, every shot): highlight 32/32, marks-core 26/26. links
 # 48 of 52: at ratio 2 and on the phone the canvas has a row more than the screenshot's box (760 vs 758, 89 vs 88 rows).
 # Switched on for highlight and marks-core it gave the same outcomes and pictures but no time back (software, jobs 4:
 # their shots' 45 s became 56 s more of evaluate: the frame drawn again, read and sent as base64; GPU shots were ~2 s
@@ -205,20 +206,20 @@ DUSTY = {'mean': 3., 'share24': .02}
 LIMITS = {'Sector zoom highlighted': {'mean': .2, 'share24': .0012}, 'Deep zoom zone': {'mean': .1, 'share24': .0002, 'share12': .0008},
           'Deep zoom across': {'mean': .1, 'share24': .0002, 'share12': .0022}, 'Deep zoom': {'mean': .1, 'share24': .0002, 'share12': .0002},
           'Field star': {'mean': .03, 'share8': .0004}, 'Inside an area': {'mean': .5}, 'Near dust': {'block8': .03, 'share12': .004},
-          # Step G1b, from the software measurements (each about 1.3 to 2 times what was measured, each control at least
+          # The sun and the landed clouds, from the software measurements (each about 1.3 to 2 times what was measured, each control at least
           # 1.5 times over): the landed clouds (whose faint .8 px specks Skia draws fainter, as the dust's), the sun.
           'Landed overview': {'mean': 1.8, 'share24': .012}, 'Landed cloud whole': {'mean': 1.5, 'share24': .02}, 'Landed cloud close': {'mean': .15, 'share24': .002},
           'Sun whole': {'mean': .3, 'share12': .0005}, 'Sun small, its square': {'mean': 2., 'share24': .03}, 'Sun small': {'mean': 3., 'share24': .02}, 'Sun limb': {'mean': .5, 'share8': .001},
           'Sun granules': {'mean': .6, 'share8': .001}, 'Sun with the disk': {'mean': 1.8, 'share24': .02},
           'Disk open, the rules at its rim': {'mean': .012, 'share12': .0002}, 'Landed sector zoom': {'mean': 2., 'share24': .02},
           'Sun at 11 px, its square': {'mean': 2., 'share24': .03},
-          # Step G2a, the marks' own part of each picture (mark_shots), from the software measurements (about 1.7 to 2
+          # The marks' own part of each picture (mark_shots), from the software measurements (about 1.7 to 2
           # times what was measured, each control at least 1.5 times over): edges antialiased alike within a level or
           # two, but for the large layers' rims (Skia's quarter steps), the beacons of 2-3 px and their dashes.
           # The unmapped beacons, within 7 px of each (2.4-3 px across, dashed 2 px on 2 px off): their dashes fall
           # differently pixel by pixel (about half the difference of a missing beacon).
           'Marks overview unmapped': {'mean': 5.5, 'share24': .09},
-          # Step G2b review: the beacons across the chart's left and top edges, within 7 px of each (measured: mean .8,
+          # The beacons across the chart's left and top edges, within 7 px of each (measured: mean .8,
           # share24 0).
           'Marks edge beacons': {'mean': 1.6, 'share24': .005}, 'Marks area unmapped': {'mean': 5.5, 'share24': .09},
           'Marks overview': {'mean': .4, 'share24': .001}, 'Marks area': {'mean': .15, 'share12': .0012},
@@ -238,19 +239,18 @@ LIMITS = {'Sector zoom highlighted': {'mean': .2, 'share24': .0012}, 'Deep zoom 
           'Marks phone roadmap open': {'mean': .55, 'share24': .003},
           'Marks deep route': {'mean': .02, 'block8': .006}, 'Marks deep route, its level made again': {'mean': .02, 'block8': .006}, 'Marks just under the resolve size': {'mean': .1, 'share12': .0012},
           'Marks just over the resolve size': {'mean': .12, 'share24': .0005},
-          # Step G2c, the active mark's own pixels (highlight): PROVISIONAL until the first software run sets them at
-          # about 1.8 times what it measures; light: GL's light against the SVG's, as a share of it.
-          # (First software run, ripper: roadmap ring at the overview light 1.02 of the SVG's, mean 17.6 over its own 103
+          # The active mark's own pixels (highlight); light: GL's light against the SVG's, as a share of it.
+          # (First software run: roadmap ring at the overview light 1.02 of the SVG's, mean 17.6 over its own 103
           # pixels: a ring 1.4 px wide, antialiased differently pixel by pixel; its light is what is held.)
           'Highlight': {'light': .1, 'mean': 32},
-          # Step G4, the Mathlib disk (disk_part): about twice the larger of the first GPU run's and the software run's
-          # measures (rh-b, RTX 2080 Ti and SwiftShader, 2026-12-17), each control over (measured: control/limit in disk_part's records). The rings' squares are
+          # The Mathlib disk (disk_part): about twice the larger of the first GPU run's and the software run's
+          # measures (RTX 2080 Ti and SwiftShader, 2026-12-17), each control over (measured: control/limit in disk_part's records). The rings' squares are
           # 30-34 px: a ring 1.5 px wide antialiased differently pixel by pixel (as Highlight's).
           'Disk peek over the overview': {'mean': 2.4, 'share24': .004}, 'Disk peek, its square': {'mean': 4.8, 'share24': .009},
           'Disk open framed, phone': {'mean': 3.8, 'share24': .016}, 'Disk open framed, ratio 2': {'mean': .8, 'share24': .004},
           'Disk open framed, under 160 px': {'mean': 4.4, 'share24': .055}, 'Disk open framed': {'mean': 1.3, 'share24': .0064},
           # Disk dust's share8 between the two runs' measures and their control's (software .0031, GPU control dust
-          # off .0054, rh-b 2026-12-17): .0055 let the GPU control pass. Its mean cannot part them (software .23, GPU
+          # off .0054, 2026-12-17): .0055 let the GPU control pass. Its mean cannot part them (software .23, GPU
           # control .21): share8 is the check.
           'Disk dust': {'mean': .46, 'share8': .0042},
           'Disk open fine, 3 times': {'mean': 1.3, 'share24': .011}, 'Disk open fine, 12 times': {'mean': .24, 'share24': .0026},
@@ -258,19 +258,19 @@ LIMITS = {'Sector zoom highlighted': {'mean': .2, 'share24': .0012}, 'Deep zoom 
           'Disk mid-animation, closed to open': {'mean': 1.2, 'share24': .0056}, 'Disk mid-animation, closed to peek': {'mean': 2.4, 'share24': .004},
           }
 
-# Every layer of the SVG renderer that the GL renderer does not draw in this step, and the page's own controls over the
-# map (on both pages, so that the whole chart is compared). The Mathlib disk is drawn by GL from step G4 on: shown on
+# Every layer of the SVG renderer that a part does not compare, and the page's own controls over the
+# map (on both pages, so that the whole chart is compared). The Mathlib disk is shown on
 # the SVG side everywhere (closed, it is display: none there anyway).
 HIDE_SVG = """.tau-layer-core, .tau-layer-landed, .tau-layer-route, .tau-layer-constellation, .tau-layer-figure,
   .tau-layer-link, .tau-layer-star, .tau-layer-planet, .tau-layer-artefact, .tau-layer-live, .tau-ring-label, canvas.tau-live-canvas,
   svg.tau-above { display: none !important; }"""
-# The sun and the landed clouds are drawn by GL from step G1b on: shown on the SVG side too.
-HIDE_SVG_G1B = HIDE_SVG.replace('.tau-layer-core, .tau-layer-landed, ', '')
+# The sun and the landed clouds: shown on the SVG side too.
+HIDE_SVG_ABOVE_CLOUDS = HIDE_SVG.replace('.tau-layer-core, .tau-layer-landed, ', '')
 HIDE_CONTROLS = """.graph-tools, .graph-hint, .atlas-progress, #graph-empty { display: none !important; }"""
-# The roadmaps' marks are drawn by GL from step G2a on: routes, roadmaps, figures, layers' stars, papers (shown on the
-# SVG side in the part that compares them, marks). The parts before it compare the background, the sun and the clouds:
+# The roadmaps' marks: routes, roadmaps, figures, layers' stars, papers (shown on the
+# SVG side in the part that compares them, marks). The parts of the background compare the background, the sun and the clouds:
 # there GL's mark programs are switched off (MARKS_GL), as the SVG's layers are hidden.
-HIDE_SVG_G2A = HIDE_SVG_G1B.replace('.tau-layer-route, .tau-layer-constellation, .tau-layer-figure,\n  .tau-layer-link, .tau-layer-star, ', '.tau-layer-link, ').replace('.tau-layer-planet, .tau-layer-artefact, ', '.tau-layer-planet, ')
+HIDE_SVG_ABOVE_MARKS = HIDE_SVG_ABOVE_CLOUDS.replace('.tau-layer-route, .tau-layer-constellation, .tau-layer-figure,\n  .tau-layer-link, .tau-layer-star, ', '.tau-layer-link, ').replace('.tau-layer-planet, .tau-layer-artefact, ', '.tau-layer-planet, ')
 MARK_LAYERS = '.tau-layer-route, .tau-layer-constellation, .tau-layer-figure, .tau-layer-star, .tau-layer-artefact'
 MARKS_GL = """arg => { const g = TauExplorer.graph, kept = g.__marks || (g.__marks = {}), [on, names] = Array.isArray(arg) ? arg : [arg, ['strokes', 'roadmaps', 'stars', 'artefacts']];
   names.forEach(n => { const p = g.programs[n]; if (!p) return; const ways = ['draw', 'drawFigures', 'drawRoutes'].filter(w => typeof p[w] === 'function' || (kept[n] && kept[n].p === p && kept[n][w]));
@@ -352,17 +352,17 @@ def _open_page(browser, renderer, record_errors, init, on_error, on_request, **c
     if url.startswith('file:'):
         page.route('http://**/*', lambda route: route.abort())
         page.route('https://**/*', lambda route: route.abort())
-    # Under load (8 browsers starting together) a load took over 30 s (G2c, G3 runs: parts rerun for a goto timeout).
+    # Under load (8 browsers starting together) a load took over 30 s (parts were rerun for a goto timeout).
     page.goto(url + ('#renderer=' + renderer if renderer else ''), wait_until='load', timeout=120000)
     page.wait_for_function('!!window.TauExplorer', timeout=60000)
     page.evaluate('() => TauExplorer.lazy.all()')
-    # GL draws names from step G2b on: the parts before it compare other layers, with the SVG's names hidden (HIDE_SVG):
+    # The parts that compare other layers than the names run with the SVG's names hidden (HIDE_SVG):
     # there GL draws none either (graph-gl.js, testNames). The names' own parts set it as they need.
     if renderer == 'gl' and PROFILE['part'] not in ('names', 'names-place', 'names-more', 'names-atlas', 'namestiming', 'namepix', 'picking', 'picking-links', 'disk-pointer'):
         page.evaluate("() => { const g = TauExplorer.graph; if (g && g.render) { g.testNames = false; g.scheduleRender(); } }")
-    # The parts of steps G1-G2c compare GL with SVG pages that draw no links (NO_LINKS, or the link layer hidden): GL
-    # draws and picks none there either (testLinks.none), as before G3. G3's own parts (PARTS_G3) have them.
-    if renderer == 'gl' and PROFILE['part'] not in G3_PARTS:
+    # The parts other than the links' compare GL with SVG pages that draw no links (NO_LINKS, or the link layer hidden):
+    # GL draws and picks none there either (testLinks.none). The links' own parts (PARTS_LINKS) have them.
+    if renderer == 'gl' and PROFILE['part'] not in LINK_PARTS:
         page.evaluate("() => { const g = TauExplorer.graph; if (g && g.render) { g.testLinks = { none: true }; g.scheduleRender(); } }")
     settle(page, 800, quiet=True)
     return ctx, page
@@ -380,9 +380,9 @@ def home(page):
 
 
 # ----- screenshots -----------------------------------------------------------------------------------------------------
-# A GL page's picture read from its canvas (test speed batch 3, item 4): the frame drawn again (render(), as the
+# A GL page's picture read from its canvas: the frame drawn again (render(), as the
 # fboidentity part reads it) and read back in the same task (preserveDrawingBuffer is off), as base64 RGBA rows, bottom
-# row first. (render('top') alone read back dark: measured on rh-b.) None if the renderer cannot draw.
+# row first. (render('top') alone read back dark.) None if the renderer cannot draw.
 READBACK = """() => { const g = TauExplorer.graph, gl = g && g.gl; if (!gl || g.lost || g.destroyed || TauExplorer.renderer.drawing !== 'gl') return null;
   g.render(); const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, px = new Uint8Array(w * h * 4);
   gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px); let s = '';
@@ -418,7 +418,7 @@ def readback_proof(page, image):
         p['differ'].append(what)
 
 
-def shot(page, timeout=90000):  # 90 s: an SVG page at scale 900 with dashed links took over 30 s to paint under load (G3)
+def shot(page, timeout=90000):  # 90 s: an SVG page at scale 900 with dashed links took over 30 s to paint under load
     """The chart's picture. The page's background is never pure black, so a full row of pure black pixels is a part of
     the page not yet painted (seen on the real GPU: the SVG page's top 167 rows black in one picture of a deep zoom): the
     picture is taken again after a frame, up to 5 times. On the real GPU a part of the page can also be stale rather
@@ -548,7 +548,7 @@ def screenshots(browser):
     ctx_svg, svg = open_page(browser, 'svg', viewport={'width': 1440, 'height': 900})
     ctx_gl, gl = open_page(browser, 'gl', viewport={'width': 1440, 'height': 900})
     record('Screenshots: the GL page draws with GL', drawing(gl) == 'gl', gl.evaluate("() => TauExplorer.renderer"))
-    svg.add_style_tag(content=HIDE_SVG_G1B + HIDE_CONTROLS); gl.add_style_tag(content=HIDE_CONTROLS); gl.evaluate(MARKS_GL, False)
+    svg.add_style_tag(content=HIDE_SVG_ABOVE_CLOUDS + HIDE_CONTROLS); gl.add_style_tag(content=HIDE_CONTROLS); gl.evaluate(MARKS_GL, False)
     # The landed clouds swamp these cameras' faint layers: none on either side here (they have their own, clouds).
     for page in (svg, gl):
         page.evaluate("() => { TauExplorer.graph.setLanded({}); }")
@@ -653,7 +653,7 @@ def screenshots(browser):
     for scale, viewport, label in ((1, {'width': 568, 'height': 320}, 'Phone landscape roadmap open'), (1.25, {'width': 1440, 'height': 900}, 'Overview at pixel ratio 1.25')):
         ctx_svg, svg = open_page(browser, 'svg', viewport=viewport, device_scale_factor=scale)
         ctx_gl, gl = open_page(browser, 'gl', viewport=viewport, device_scale_factor=scale)
-        svg.add_style_tag(content=HIDE_SVG_G1B + HIDE_CONTROLS); gl.add_style_tag(content=HIDE_CONTROLS); gl.evaluate(MARKS_GL, False)
+        svg.add_style_tag(content=HIDE_SVG_ABOVE_CLOUDS + HIDE_CONTROLS); gl.add_style_tag(content=HIDE_CONTROLS); gl.evaluate(MARKS_GL, False)
         # The landed clouds swamp these cameras' faint layers: none on either side here (they have their own, clouds).
         for page in (svg, gl):
             page.evaluate("() => { TauExplorer.graph.setLanded({}); }")
@@ -786,7 +786,7 @@ def sun_place(browser, ratio, viewport, css, label, full=False, against='svg'):
     device pixels) rather than with the SVG's, which is recorded."""
     ctx_svg, svg = open_page(browser, 'svg', viewport=viewport, device_scale_factor=ratio)
     ctx_gl, gl = open_page(browser, 'gl', viewport=viewport, device_scale_factor=ratio)
-    svg.add_style_tag(content=HIDE_SVG_G1B + HIDE_CONTROLS + css); gl.add_style_tag(content=HIDE_CONTROLS + css); gl.evaluate(MARKS_GL, False)
+    svg.add_style_tag(content=HIDE_SVG_ABOVE_CLOUDS + HIDE_CONTROLS + css); gl.add_style_tag(content=HIDE_CONTROLS + css); gl.evaluate(MARKS_GL, False)
     for page in (svg, gl):
         page.evaluate("() => { TauExplorer.graph.setLanded({}); }")
     home(svg); home(gl)
@@ -881,7 +881,7 @@ def sun_place(browser, ratio, viewport, css, label, full=False, against='svg'):
     ctx_svg.close(); ctx_gl.close()
 
 
-# ----- the sun and the landed clouds (step G1b) -----------------------------------------------------------------------------
+# ----- the sun and the landed clouds ------------------------------------------------------------------------------------------
 # The same comparison with the SVG renderer's sun (its core layer) and landed clouds shown too; every other layer GL does
 # not draw stays hidden. Each camera has a control with that layer hidden on the SVG side, which must fail.
 CLOUD_CAMERAS = """() => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), W = g.width, H = g.height, c = u.core;
@@ -928,7 +928,7 @@ def light_ratio(svg, gl, hide_css, name):
 def clouds(browser):
     ctx_svg, svg = open_page(browser, 'svg', viewport={'width': 1440, 'height': 900})
     ctx_gl, gl = open_page(browser, 'gl', viewport={'width': 1440, 'height': 900})
-    svg.add_style_tag(content=HIDE_SVG_G1B + HIDE_CONTROLS); gl.add_style_tag(content=HIDE_CONTROLS); gl.evaluate(MARKS_GL, False)
+    svg.add_style_tag(content=HIDE_SVG_ABOVE_CLOUDS + HIDE_CONTROLS); gl.add_style_tag(content=HIDE_CONTROLS); gl.evaluate(MARKS_GL, False)
     home(svg); home(gl)
     cams = svg.evaluate(CLOUD_CAMERAS)
     numbers['cloud cameras'] = cams
@@ -951,7 +951,7 @@ def clouds(browser):
     screenshot_pair(svg, gl, 'Sun at 11 px', cams['sunEleven'], pics=pics)
     result = sun_crop('Sun at 11 px, its square', svg, gl, pics=pics)
     record(within('Sun at 11 px, its square'), passes(result, 'Sun at 11 px, its square'), result)
-    # The disk opened and peeking: the sun is the same (the disk's own drawing, step G4, hidden on the SVG side).
+    # The disk opened and peeking: the sun is the same (the disk's own drawing hidden on the SVG side).
     for state in ('open', 'peek'):
         for page in (svg, gl):
             page.evaluate("s => { TauExplorer.graph.setDisk(s, false); }", state)
@@ -1069,7 +1069,7 @@ def clouds(browser):
     record('Sun: nothing picked where a page control lies over it, as in SVG', a['under the zoom button, and beside it'][0] is None and b['under the zoom button, and beside it'][0] is None
            and (a['under the zoom button, and beside it'][1] or {}).get('tier') == (b['under the zoom button, and beside it'][1] or {}).get('tier') == 'core', more)
     # A finger's move over the sun does not peek (the SVG's mouseenter does not follow a touch drag); a pen's does, by
-    # the compatibility mousemove the browser sends after its pointermove (G2c: the hover follows mouse events, as the
+    # the compatibility mousemove the browser sends after its pointermove (the hover follows mouse events, as the
     # SVG's mouseenter does; a script's pointermove brings no mousemove, so the pen's is dispatched as a browser would).
     place = gl.evaluate("() => TauExplorer.graph.screenOf(TauExplorer.getUniverse().core.id)")
     touched = gl.evaluate("""p => { const g = TauExplorer.graph, b = g.chartBox(), at = { clientX: b.left + p.x, clientY: b.top + p.y, bubbles: true };
@@ -1112,7 +1112,7 @@ def clouds(browser):
     ctx_svg.close(); ctx_gl.close()
 
 
-# ----- step G2a: the roadmaps' marks ------------------------------------------------------------------------------------------
+# ----- the roadmaps' marks ----------------------------------------------------------------------------------------------------
 # A roadmap with many layers and papers, its looks spread by progress given to both renderers alike (layers: every
 # other one 60%, the rest none, so dashed; papers: unlocked, 40%, 100%, none in turn), and the cameras: the overview
 # (beacons), its area framed (beacons and resolved discs), the same area highlighted (its routes), the roadmap framed
@@ -1225,7 +1225,7 @@ def mark_compare(name, svg, gl, svg_hide=None, keep=True, kind=ALL_MARKS, focus=
     whole = np.abs(da - db)
     near = None
     if focus is not None and own:
-        # Both: the focus' pixels among the own ones (G3 links; the focus mask made on the full picture first).
+        # Both: the focus' pixels among the own ones (links; the focus mask made on the full picture first).
         ratio = da.shape[1] / svg.evaluate("() => TauExplorer.graph.chartBox().width")
         yy, xx = np.mgrid[0:da.shape[0], 0:da.shape[1]]
         near = np.zeros(da.shape[:2], bool)
@@ -1235,7 +1235,7 @@ def mark_compare(name, svg, gl, svg_hide=None, keep=True, kind=ALL_MARKS, focus=
     if own:
         if svg_hide is None:
             own_mask = np.abs(da).max(axis=2) > 2
-            # own='union' (G3 links): the pixels either page's own layer changes, so that light GL adds where the SVG
+            # own='union' (links): the pixels either page's own layer changes, so that light GL adds where the SVG
             # has none (a dash's gap filled: the control 'dashes off') counts.
             if own == 'union':
                 own_mask = own_mask | (np.abs(db).max(axis=2) > 2)
@@ -1266,7 +1266,7 @@ def marks_page(browser, viewport, ratio=1):
     pages = []
     for renderer in ('svg', 'gl'):
         ctx, page = open_page(browser, renderer, viewport=viewport, device_scale_factor=ratio)
-        page.add_style_tag(content=HIDE_CONTROLS + (HIDE_SVG_G2A if renderer == 'svg' else ''))
+        page.add_style_tag(content=HIDE_CONTROLS + (HIDE_SVG_ABOVE_MARKS if renderer == 'svg' else ''))
         page.evaluate("() => { TauExplorer.graph.setLanded({}); }")
         home(page)
         page.mouse.move(2, 2)
@@ -1391,7 +1391,7 @@ def marks(browser, group=None):
         numbers['edge beacons in focus'] = len(svg.evaluate(at_edge))
     if want('deep'):
         # A frame with the marks: what the per-frame pass costs (its own time, the texture's upload included), under its
-        # budget of 1 ms (D7), with the camera moving a little each frame so that its flags change.
+        # budget of 1 ms, with the camera moving a little each frame so that its flags change.
         for name in ('overview', 'roadmap'):
             camera_to(gl, cams[name]); settle(gl, 300)
             cost = gl.evaluate("""c => { const g = TauExplorer.graph, out = [];
@@ -1400,7 +1400,7 @@ def marks(browser, group=None):
               return { frameMs: d.frameMs, passMsMedian: sorted[sorted.length >> 1], passMsMax: sorted[sorted.length - 1], passMsMean: out.reduce((a, b) => a + b, 0) / out.length, draws: d.draws }; }""", cams[name])
             numbers['GL frame and pass at the %s (software GL)' % name] = cost
             # The median of 30 frames (a single frame's time can take a collection or the machine's other work).
-            record('Marks: the per-frame pass at the %s stays under 2 ms (D7; median of 30 frames)' % name, cost['passMsMedian'] < 2, cost)
+            record('Marks: the per-frame pass at the %s stays under 2 ms (median of 30 frames)' % name, cost['passMsMedian'] < 2, cost)
         # The routes' pieces: those made so far (the areas highlighted here) and, for every area, what packAreaRoutes makes
         # at each level, against the 4-unit pieces made for every route at setUniverse before.
         stats = gl.evaluate("""() => { const g = TauExplorer.graph, s = g.scene.strokes, t0 = performance.now(), levels = [0, 0, 0];
@@ -1458,11 +1458,11 @@ def marks(browser, group=None):
             ctx_svg.close(); ctx_gl.close()
 
 
-# ----- highlight (step G2c, DESIGN-V2-G2C.md 4, 9.3) ---------------------------------------------------------------------
+# ----- highlight --------------------------------------------------------------------------------------------------------
 # The active mark's looks: each renderer's picture with the mark hovered (restoreState, the same hoveredId on both) less
 # its picture with nothing hovered, over the pixels within the ring's reach and 6 px (or the whole chart for the resolved
 # roadmap's disc), where either difference exceeds 2 levels: the ring's own light (and the disc's .12 against .07)
-# compared. GL's names are off on both pictures (the SVG page hides its names: HIDE_SVG_G2A).
+# compared. GL's names are off on both pictures (the SVG page hides its names: HIDE_SVG_ABOVE_MARKS).
 HOVER_STATE = """id => { const g = TauExplorer.graph, s = g.captureState(); s.hoveredId = id; g.restoreState(s); g.render(); }"""
 HIGHLIGHT_AT = """id => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), t = g.transform, n = u.byId.get(id), f = g.boxFit();
   return [f.x + (n.x * t.k + t.x) * f.fit, f.y + (n.y * t.k + t.y) * f.fit, (n.level === 'artefact' ? 11 : n.level === 'star' ? n.r * 2.2 * t.k : n.resolved ? n.r * 1.16 * t.k : Math.max(n.r * .9 * t.k, 7)) * f.fit]; }"""
@@ -1571,8 +1571,8 @@ def highlight(browser):
     ctx_svg.close(); ctx_gl.close()
 
 
-# ----- stops (step G2c, DESIGN-V2-G2C.md 5, 9.3) -----------------------------------------------------------------------
-# The SVG page without links (G3), as the equivalence checker's scope g2c has it: its Tab order is then the marks'.
+# ----- stops ----------------------------------------------------------------------------------------------------------
+# The SVG page without links, as the equivalence checker's scope picking has it: its Tab order is then the marks'.
 NO_LINKS = """(() => { let kept;
   const empty = () => ({ star: new Map(), constellation: new Map(), related: new Map(), artefact: new Map() });
   Object.defineProperty(window, 'TauGraph', { configurable: true, get: () => kept, set: cls => { kept = cls; if (cls && cls.prototype && cls.prototype.indexEdges) cls.prototype.indexEdges = empty; } }); })();"""
@@ -1797,7 +1797,7 @@ def stops(browser):
     ctx_svg.close(); ctx_gl.close()
 
 
-# ----- hovercost (step G2c, DESIGN-V2-G2C.md 9.3) -----------------------------------------------------------------------
+# ----- hovercost ------------------------------------------------------------------------------------------------------
 # What a pointer move costs (debugState().gl.pick.ms: the event's pick and hover rules) at the overview, an area and a
 # roadmap, median of 50 moves; and the script time of the frame after a hover change (its pass, the names solved again,
 # the state texture's texel), median of 50 frames. Timing: reported; the move's own cost is held under 1 ms.
@@ -1838,7 +1838,7 @@ def hovercost(browser):
     ctx.close()
 
 
-# ----- names (step G2b, DESIGN-V2-G2B.md 7.1) --------------------------------------------------------------------------
+# ----- names --------------------------------------------------------------------------------------------------------
 # Each row of GL's style table (name-styles.js) against the computed style of the same class combination in the SVG
 # graph's names (a scratch group in its name layer, active too where the row has an active colour), and the ring labels'
 # against theirs. Read from the SVG page; compared in Python, so that the control (a row changed) runs the same test.
@@ -1903,7 +1903,7 @@ def name_styles(svg, gl):
     record('Names: control, the field row\'s weight 600 -> 500 fails the style comparison', bool(name_style_differences(changed, table['family'], styles)))
 
 
-# ----- names' queries (step G2b, DESIGN-V2-G2B.md 7.1) -----------------------------------------------------------------
+# ----- names' queries -----------------------------------------------------------------------------------------------
 # The SVG page fully measured: names placed again after measuring those left out, until none is due (then its widths
 # are getComputedTextLength's for every name, as GL's are measureText's: 3.3).
 SVG_SETTLE = """() => { const g = TauExplorer.graph; g.settlePan(true); for (let i = 0; i < 16; i++) { g.settleNames = true; g.render(); if (!g.labelsDue) break; } return !g.labelsDue; }"""
@@ -1927,7 +1927,7 @@ NAME_TOL = {'y': .01, 'h': .01, 'x': 1.1, 'w': 1.1}
 
 
 def name_differences(a, b):
-    """Where two lists of labelBoxes differ (7.1): ids shown, fallback flags, and boxes past NAME_TOL. Returns (problems,
+    """Where two lists of labelBoxes differ: ids shown, fallback flags, and boxes past NAME_TOL. Returns (problems,
     the count of x or w differences over 0.1 px, the largest x or w difference)."""
     ia, ib = {x['id']: x for x in a}, {x['id']: x for x in b}
     out = []
@@ -1983,7 +1983,7 @@ NAME_GROUPS = {'names-place': 'place', 'names-more': 'more', 'names-atlas': 'atl
 
 def names(browser, group=None):
     """group: 'place' (styles, placement and widths at every ratio, the small charts), 'more' (fallbacks, drag),
-    'atlas' (the page's controls, the atlas); None: all (test speed batch 3: 'more' was fallbacks to the atlas)."""
+    'atlas' (the page's controls, the atlas); None: all ('more' was fallbacks to the atlas)."""
     if group in (None, 'place'):
         names_place(browser)
     if group in (None, 'more'):
@@ -2003,7 +2003,7 @@ def names_place(browser):
     # Widths at ratios 1, 1.25, 1.5 and 2.
     for ratio in (1, 2, 1.25, 1.5):
         # Ratio 1: the pages the styles were read on (name_styles only reads: its probe elements are removed again;
-        # test speed batch 3), not two more opened the same way.
+        # for speed), not two more opened the same way.
         if ratio != 1:
             ctx_svg, svg = names_page(browser, 'svg', {'width': 1440, 'height': 900}, ratio)
             ctx_gl, gl = names_page(browser, 'gl', {'width': 1440, 'height': 900}, ratio)
@@ -2017,7 +2017,7 @@ def names_place(browser):
                 svg.evaluate("c => { TauExplorer.graph.restoreCamera(c); }", camera); settle(svg, 250)
                 plain_svg = svg.evaluate(NAMES_STATE)
             a, b = names_at(svg, camera), names_at(gl, camera)
-            # At scale 900 on a layer only planets' names are drawn (G2b draws none: 1.1), and the SVG draws none there.
+            # At scale 900 on a layer only planets' names are drawn (GL draws none), and the SVG draws none there.
             same_names('%s ratio %g' % (label, ratio), a, b, empty=label == 'layer at 900')
             if ratio == 1:
                 numbers['names %s: the plain SVG page against GL (estimates kept)' % label] = len(name_differences(plain_svg['boxes'], b['boxes'])[0])
@@ -2049,7 +2049,7 @@ def names_place(browser):
 
 def names_fallbacks(browser):
     """Returns the pages names_drag would open (its first size, 1024x640 or else 1440x900, with a fallback at the
-    overview) when they are here as it would open them: no control run on them (test speed batch 3; else None)."""
+    overview) when they are here as it would open them: no control run on them (for speed; else None)."""
     found = {'svg': 0, 'gl': 0}
     control = None
     kept = {}
@@ -2087,7 +2087,7 @@ DRAG_SIZES = ((1024, 640), (1440, 900))
 def names_drag(browser, pages=None):
     """Real drags at a camera with a fallback, on both pages: after release both place afresh, equal to each other and to
     a fresh page at that camera; a window blur and a visibilitychange mid-drag let go as a release does. GL re-places its
-    names every frame of a drag (Roy, 2026-12-10), under the hold rules; the SVG slides them, so nothing is compared
+    names every frame of a drag, under the hold rules; the SVG slides them, so nothing is compared
     mid-drag but GL's own hold: the held fallback stays in its spot (control testNoHold). pages: (size, (ctx_svg, svg,
     ctx_gl, gl, camera)) from names_fallbacks, the pages this would open, already at the overview (names_at done)."""
     if pages:
@@ -2237,8 +2237,8 @@ GL_RASTER = """() => { const g = TauExplorer.graph, a = g.textAtlas, m = g.measu
   return { cells: out.length, largest: Math.max(0, ...out), over: out.filter(d => d > .05).length }; }"""
 
 
-# measureText's widths against getComputedTextLength's: the design expected 0.1 px; the first software run measured
-# up to 0.191 px (11 px names about 0.13% wider in the canvas, the same at every ratio), so 0.35 (G2a's practice, x1.8).
+# measureText's widths against getComputedTextLength's: 0.1 px was expected; the first software run measured
+# up to 0.191 px (11 px names about 0.13% wider in the canvas, the same at every ratio), so 0.35 (about 1.8 times, as for the marks).
 NAME_WIDTH_LIMIT = .35
 
 
@@ -2400,24 +2400,24 @@ def names_atlas(browser):
            {'generation': [gen, gen2], 'ratios': ratios, 'max': int(np.abs(changed - other).max()) if changed.shape == other.shape else ['shape', changed.shape, other.shape]})
 
 
-# ----- names' pixels (step G2b, DESIGN-V2-G2B.md 7.2) -------------------------------------------------------------------
+# ----- names' pixels ------------------------------------------------------------------------------------------------
 # Each page shot with its names and without (SVG: its names' SVG hidden, or the ring labels; GL: testNames). The names'
 # own part is the difference; it is compared over the SVG names' own pixels (those it changes by more than 2 levels).
 # Metrics: the mean absolute difference over own pixels; the light (the sum of each own part) GL/SVG; per name, the
 # offset of GL's ink centroid from the SVG's in device pixels (median and largest); the sharpness, the mean gradient over
 # the names' ink, GL/SVG. Thresholds from the first software run at about 1.7 to 2 times the measured values.
-# Set from the first software run (2026-12-10, ripper, 14 cameras; the largest seen in brackets), at about 1.7-2 times:
+# Set from the first software run (2026-12-10, 14 cameras; the largest seen in brackets), at about 1.7-2 times:
 # offset median .8 at ratio 1 (.46), 1.0 at other ratios (.594 at 1.25); offset max 2.5 (1.41); light +-.08 overall and
 # per kind (.044); mean 50 (29.4); dark (the light the names take from what is under them, their halo's: GL/SVG) +-.5
-# (new after the run, as the halo-off control moved neither light nor mean; .26 in the second run, the control 0). Sharpness .975 (.985): the design's .95 let
+# (new after the run, as the halo-off control moved neither light nor mean; .26 in the second run, the control 0). Sharpness .975 (.985): the first guess, .95, let
 # the canvas alignment control through (.966 measured; the trial's .84-.92 was on another page).
-# Tightened after the implementation review (2026-12-11) to what ripper (software) and vast-b (software and GPU) allow,
+# Tightened after review (2026-12-11) to what two machines (software, and software and GPU) allow,
 # largest seen in brackets: offset median .6 at ratio 1 (.484; the 1 px shift control .87) and .85 at other ratios (.596;
 # the control is run at 1.25 too); offset max 2.0 (1.41; halo off 2.79); mean 40 (29.4; shift 55); dark +-.35 (1.26).
 NAME_LIMITS = {'offset median': .6, 'offset max': 2., 'sharpness': .975, 'light': .08, 'mean': 40, 'dark': .35}
 NAME_LIMITS_RATIO = {'offset median': .85}
 # A pair is judged only when its own pixels are those of the names: at least this many, and at most STRAY_LIMIT of them
-# outside the names' boxes; else it is taken again once, and failed as not judged if still so. (On vast-b's software run
+# outside the names' boxes; else it is taken again once, and failed as not judged if still so. (On one software run
 # the ring labels' first pair had 1040 own pixels against 254, most outside the labels: the page had not settled, and
 # the sharpness, .919, was of that.)
 OWN_FLOOR = {'rings': 100, 'names': 1000}
@@ -2436,7 +2436,7 @@ def name_shots(svg, gl, svg_hide, gl_mode, svg_extra=None, keep_svg=None, keep_g
     if take_gl:
         gl.evaluate("m => { const g = TauExplorer.graph; g.testNames = m; g.render(); }", gl_mode)
     # Fixed settles here (not quiet): with the quiet settle the SVG page's ring labels' pair once had 76% of its own
-    # pixels outside the labels (not judged; rh-b a1 run): the page changes after it reports itself at rest.
+    # pixels outside the labels (not judged): the page changes after it reports itself at rest.
     if take_svg:
         settle(svg, 300)
     if take_gl:
@@ -2557,9 +2557,9 @@ def namepix_rings(browser):
     svg.add_style_tag(content='svg.tau-graph text.tau-ring-label { display: inline !important; } svg.tau-above { display: none !important; }')
     ratio = gl.evaluate("() => window.devicePixelRatio")
     boxes = svg.evaluate(RING_BOXES)
-    # The first pair of pictures after the page opens is taken twice: on vast-b under a 16-job run the SVG page's first
+    # The first pair of pictures after the page opens is taken twice: under a 16-job run the SVG page's first
     # pair once differed beyond the ring labels (1040 own pixels against 254; the next pair in the same run 254, its SVG
-    # light as on ripper), which looks like a page still settling, not another font.
+    # light as on another machine), which looks like a page still settling, not another font.
     name_shots(svg, gl, 'svg.tau-graph text.tau-ring-label', 'rings')
     held = {}
 
@@ -2588,7 +2588,7 @@ def namepix_rings(browser):
 
 
 # The SVG page for the names' pixels: the layers GL does not draw yet hidden, its names shown.
-HIDE_SVG_G2B = HIDE_SVG_G2A.replace(',\n  svg.tau-above {', ' {')
+HIDE_SVG_FOR_NAMES = HIDE_SVG_ABOVE_MARKS.replace(',\n  svg.tau-above {', ' {')
 SVG_NAMES = 'svg.tau-above'
 NAME_KINDS = ('emptysector', 'core', 'field', 'galaxy', 'constellation', 'star', 'artefact')
 
@@ -2597,7 +2597,7 @@ def namepix_page(browser, viewport, ratio=1):
     pages = []
     for renderer in ('svg', 'gl'):
         ctx, page = open_page(browser, renderer, viewport=viewport, device_scale_factor=ratio)
-        page.add_style_tag(content=HIDE_CONTROLS + (HIDE_SVG_G2B if renderer == 'svg' else ''))
+        page.add_style_tag(content=HIDE_CONTROLS + (HIDE_SVG_FOR_NAMES if renderer == 'svg' else ''))
         page.evaluate("() => { TauExplorer.graph.setLanded({}); }")
         home(page)
         page.mouse.move(2, 2)
@@ -2711,7 +2711,7 @@ def namepix(browser):
         ctx_svg.close(); ctx_gl.close()
 
 
-# ----- export and print through the SVG renderer (D11) ----------------------------------------------------------------------
+# ----- export and print through the SVG renderer ---------------------------------------------------------------------------
 # The same state on both pages: a roadmap with landed pull requests opened (selected, framed), references shown, the disk
 # peeking. GL's file must be the SVG renderer's but for the gradients' ids (tau-graph-N, each SVG graph's own number).
 DRESS_EXPORT = """id => { TauExplorer.openItem(id); const g = TauExplorer.graph; g.setReferences(true); g.setDisk('peek', false); }"""
@@ -2735,7 +2735,7 @@ def normalise(text):
 
 
 # The universe's objects as the page has them (each one's own fields, objects by kind only): a hidden SVG graph made for
-# export or print must leave them as it found them (D1).
+# export or print must leave them as it found them.
 FINGERPRINT = """() => { const u = TauExplorer.getUniverse(), seen = new Set(u.byId.values());
   if (u.core) seen.add(u.core); if (u.disk) (u.disk.items || []).forEach(o => seen.add(o));
   (u.planets || []).forEach(p => (p.moons || []).forEach(m => seen.add(m)));
@@ -2748,7 +2748,7 @@ FINGERPRINT = """() => { const u = TauExplorer.getUniverse(), seen = new Set(u.b
 GL_VIEW = "() => { const d = TauExplorer.graph.debugState(); delete d.gl; return JSON.stringify(d); }"
 
 
-# Name hit boxes allowed to differ in the export (same_file); re-measured with the GL renderer's widths handed over (G2b).
+# Name hit boxes allowed to differ in the export (same_file); re-measured with the GL renderer's widths handed over.
 LABEL_HIT_BOXES = 3
 
 
@@ -2758,9 +2758,9 @@ def same_file(name, a, b):
     graph.js writes onto the universe's objects only for those in its scene and leaves stale for the rest (from an
     earlier camera), so the page's long-lived SVG graph and a fresh one can cut a hit path whose end is out of view
     differently; unseen (a transparent stroke). And a name's hit box (tau-label-hit, its width and so its x): graph.js's
-    widthCache is keyed by font size and text but not style (inventory 7.13), so the page's graph, which measured that
+    widthCache is keyed by font size and text but not style, so the page's graph, which measured that
     text earlier as another kind of name, keeps that width, while a fresh graph measures it for this one; and the GL
-    renderer hands its hidden graph its own widths (measureText, DESIGN-V2-G2B.md 3.3), which differ from
+    renderer hands its hidden graph its own widths (measureText), which differ from
     getComputedTextLength's by a fraction of a pixel. A few such boxes are allowed (LABEL_HIT_BOXES, measured)."""
     import xml.etree.ElementTree as ET
     ea, eb = list(ET.fromstring(normalise(a).encode('utf-8')).iter()), list(ET.fromstring(normalise(b).encode('utf-8')).iter())
@@ -2922,7 +2922,7 @@ def export_and_print(browser):
     if not same_file('Export', a, b):
         diagnose_files('Export', svg, gl, a, b)
     numbers['export: keeping and putting back the universe\'s fields (ms, software)'] = gl.evaluate("() => TauExplorer.graph.debugState().gl.keepMs")
-    record('Export: the universe and the GL renderer\'s state are as before (D1)', gl.evaluate(FINGERPRINT) == print_before and gl.evaluate(GL_VIEW) == view_before, [print_before, gl.evaluate(FINGERPRINT)])
+    record('Export: the universe and the GL renderer\'s state are as before', gl.evaluate(FINGERPRINT) == print_before and gl.evaluate(GL_VIEW) == view_before, [print_before, gl.evaluate(FINGERPRINT)])
     record('Export: nothing left behind (no hidden graph, no nodes, no listeners)', left_before == left_after and heard_before == heard_after and left_after['twins'] == 0 and left_after['graphs'] == 0,
            {'before': left_before, 'after': left_after, 'listeners before': heard_before, 'listeners after': heard_after})
     # The page's Download button saves that file.
@@ -2952,7 +2952,7 @@ def export_and_print(browser):
     gl.mouse.up(); settle(gl, 500)
     record('Export during a drag: a file for the camera then, nothing left behind', during['gesture'] and normalise(during['file'] or '') == normalise(during['again'] or '') and 'tau-viewport' in (during['file'] or '') and gl.evaluate(LEFT)['twins'] == 0, {'gesture': during['gesture'], 'size': len(during['file'] or '')})
     camera_to(gl, camera); settle(gl, 400)
-    # Both mice off the chart: what lies under a mouse may be the sun, whose hover peeks the disk (G2c gives the GL page
+    # Both mice off the chart: what lies under a mouse may be the sun, whose hover peeks the disk (picking gives the GL page
     # the SVG page's hover rules), and the two mice were left at different places (the drag above is the GL page's).
     for page in (svg, gl):
         page.mouse.move(2, 2)
@@ -3018,12 +3018,12 @@ def export_and_print(browser):
     record('Print: afterprint removes the graph, the style and its listeners', left_before == left_after and heard_before == heard_after and left_after['twins'] == 0 and left_after['styles'] == 0,
            {'before': left_before, 'after': left_after})
     record('Print: the GL renderer draws on after printing', drawing(gl) == 'gl' and gl.evaluate("() => getComputedStyle(TauExplorer.graph.canvas).display") == 'block')
-    record('Print: the universe is as before (D1)', gl.evaluate(FINGERPRINT) == print_before, [print_before, gl.evaluate(FINGERPRINT)])
-    # The link card in print (GL page only; the G3 review fix): with a link selected, the GL card (svg.tau-gl-card, DOM
+    record('Print: the universe is as before', gl.evaluate(FINGERPRINT) == print_before, [print_before, gl.evaluate(FINGERPRINT)])
+    # The link card in print (GL page only; a review fix): with a link selected, the GL card (svg.tau-gl-card, DOM
     # over the canvas) is hidden under print media and the hidden SVG graph's card is the only g.tau-link-card shown.
     # Links show only round an active object: the most linked roadmap made active (hoveredId, as LINK_STATE does).
-    link_roadmap = gl.evaluate(G3_ROADMAP)
-    # This part's GL page draws no links (open_page: testLinks.none, G1-G2c parts): switched on for this check only.
+    link_roadmap = gl.evaluate(MOST_LINKED_ROADMAP)
+    # This part's GL page draws no links (open_page: testLinks.none): switched on for this check only.
     why = gl.evaluate("id => { const g = TauExplorer.graph; window.__ownTestLinks = g.testLinks; g.testLinks = null; g.hoveredId = id; g.render(); const l = g.debugState().links; g.selectedLinkId = l.length ? l[0].id : null; g.render();"
                       " return { id, active: g.activeId(), links: l.length, stats: g.debugState().gl.links, lost: !!g.lost, edges: (TauExplorer.getUniverse().constellationEdges || []).length, idx: !!g.edgeIndex, sel: g.selectedLinkId }; }", link_roadmap)
     numbers['print: the link card selection'] = why
@@ -3069,7 +3069,7 @@ def export_and_print(browser):
     record('Print: beforeprint twice makes one graph, afterprint (also alone) removes it', twice == '1/1' and alone == '0/0', numbers['print lifecycle'])
     record('Print: destroy() while printing removes that renderer\'s graph only; a destroyed renderer exports nothing', destroyed[0] == 2 and destroyed[1] == 1 and destroyed[2] == '0/0' and destroyed[3] is None, numbers['print lifecycle'])
     record('Print: the SVG graph\'s print step throwing leaves nothing behind', throws['caught'] == 'test: print step fails' and throws['left'] == '0/0' and not throws['printing'], throws)
-    record('Print: after all that the universe is as before (D1)', gl.evaluate(FINGERPRINT) == print_before, [print_before, gl.evaluate(FINGERPRINT)])
+    record('Print: after all that the universe is as before', gl.evaluate(FINGERPRINT) == print_before, [print_before, gl.evaluate(FINGERPRINT)])
     cdp.detach()
     ctx_svg.close(); ctx_gl.close()
 
@@ -3239,7 +3239,7 @@ def fallback(browser):
     page.evaluate("id => { TauExplorer.graph.hoveredId = id; }", roadmap)
     b = page.evaluate("() => TauExplorer.graph.chartBox()")
     page.mouse.move(b['left'] + 400, b['top'] + 300); page.mouse.down(); page.mouse.move(b['left'] + 200, b['top'] + 150, steps=6); page.mouse.move(b['left'] + 10, b['top'] + 10, steps=6)
-    # (G4: GL draws the open disk, whose items the drag's path may cross, entering and leaving them as the SVG page's
+    # (GL draws the open disk, whose items the drag's path may cross, entering and leaving them as the SVG page's
     # DOM would: the hover to hand over is set again where the drag rests.)
     page.evaluate("id => { TauExplorer.graph.hoveredId = id; }", roadmap)
     page.emulate_media(forced_colors='active'); page.wait_for_timeout(400)
@@ -3363,9 +3363,9 @@ def navigation_and_errors(browser):
 
 
 
-# ----- step G2c: picking (DESIGN-V2-G2C.md 9.3) --------------------------------------------------------------------------
+# ----- picking --------------------------------------------------------------------------------------------------------
 # The pick on a 24 px grid, at the edges of every disc tier and of the names, screenOf and tooltipOf, on both renderers at
-# the same camera; first, on the SVG page alone, the stroke band of pointer-events: all (1.2) measured by bisection.
+# the same camera; first, on the SVG page alone, the stroke band of pointer-events: all measured by bisection.
 PICK_GRID = """step => { const g = TauExplorer.graph, b = g.chartBox(), out = [];
   for (let y = step / 2; y < b.height; y += step) for (let x = step / 2; x < b.width; x += step) { const p = g.pick(x, y); out.push([x, y, p ? [p.id, p.tier] : null]); }
   return out; }"""
@@ -3389,7 +3389,7 @@ GL_DISCS = """n => { const g = TauExplorer.graph, I = g.pickInput, P = TauGLPick
   const [W, H] = I.box;
   all.filter(d => d[2] >= 0 && d[3] >= 0 && d[2] < W && d[3] < H).sort((p, q) => Math.hypot(p[2] - W / 2, p[3] - H / 2) - Math.hypot(q[2] - W / 2, q[3] - H / 2)).forEach(d => { if (out[d[0]].length < n) out[d[0]].push(d.slice(1)); });
   return { tiers: out, all: all.map(d => d.slice(1)) }; }"""
-# The stroke band measured on the SVG page (1.2): the boundary of an object's pick along a ray from its centre, by
+# The stroke band measured on the SVG page: the boundary of an object's pick along a ray from its centre, by
 # bisection between lo and hi px (pick there must be the object at lo and not at hi), to 0.01 px.
 BOUNDARY = """([id, cx, cy, dx, dy, lo, hi]) => { const g = TauExplorer.graph, is = d => { const p = g.pick(cx + dx * d, cy + dy * d); return !!p && p.id === id; };
   if (!is(lo) || is(hi)) return null;
@@ -3407,7 +3407,7 @@ SVG_HIT = """id => { const g = TauExplorer.graph, u = g.universe, n = u.byId.get
 def picking_pages(browser, viewport, coarse=False, ratio=1):
     pages = []
     for renderer in ('svg', 'gl'):
-        # The SVG page without links (G3's), as the checker's scope g2c has it.
+        # The SVG page without links, as the checker's scope picking has it.
         ctx, page = open_page(browser, renderer, init=NO_LINKS if renderer == 'svg' else None, viewport=viewport, device_scale_factor=ratio, **({'is_mobile': True, 'has_touch': True} if coarse else {}))
         page.evaluate("() => { TauExplorer.graph.setLanded({}); }")
         home(page)
@@ -3478,7 +3478,7 @@ def picking_compare(name, svg, gl, test=None, record_it=True):
     name_points = [p for p in name_points if 0 <= p[0] < W and 0 <= p[1] < H]
     got = gl.evaluate(PICKS, [[p[0], p[1]] for p in name_points]) if name_points else []
     for (px, py, inside, id_), g_ in zip(name_points, got):
-        # Inside: the name (no tier is above the names in G2c); outside: not it.
+        # Inside: the name (no tier is above the names without links and live stars); outside: not it.
         is_it = bool(g_) and g_[0] == id_ and g_[1] == 'name'
         if is_it != inside: problems.append(['name edge', px, py, id_, inside, g_])
     counts = {'grid compared': compared, 'grid skipped near a name edge': skipped, 'edge points': len(edge_points), 'edge points skipped': edge_skipped,
@@ -3574,7 +3574,7 @@ def picking(browser):
     # 1.2 first: the stroke band as the SVG page has it, which pick.js's BAND must match.
     seen = stroke_band(svg, setup, cams)
     band = gl.evaluate("() => TauGLPick.BAND")
-    record('Picking: the stroke band (1.2) measured on the SVG page matches pick.js\'s BAND (%s)' % band, bool(seen) and all(s == (band > 0) for s in seen), numbers['stroke band'])
+    record('Picking: the stroke band measured on the SVG page matches pick.js\'s BAND (%s)' % band, bool(seen) and all(s == (band > 0) for s in seen), numbers['stroke band'])
     for label, camera in (('overview', cams['overview']), ('area', cams['area']), ('roadmap', cams['roadmap']), ('scale 900 on a layer', cams['solid']), ('resolve threshold', cams['over'])):
         picking_at(svg, gl, camera)
         picking_compare(label, svg, gl)
@@ -3625,9 +3625,9 @@ def picking(browser):
         screen_and_tooltips(label, svg, gl)
         ctx_svg.close(); ctx_gl.close()
 
-# ===== step G3 (DESIGN-V2-G3.md): links, the link card, open pull requests' stars ===================================
+# ===== links, the link card, open pull requests' stars ===============================================================
 # The roadmap with the most roadmap links (its links span the chart when it is selected).
-G3_ROADMAP = """() => { const u = TauExplorer.getUniverse(), n = new Map();
+MOST_LINKED_ROADMAP = """() => { const u = TauExplorer.getUniverse(), n = new Map();
   (u.constellationEdges || []).forEach(e => [e.source, e.target].forEach(id => n.set(id, (n.get(id) || 0) + 1)));
   return u.constellations.filter(c => !c.unmapped && n.get(c.id)).sort((a, b) => n.get(b.id) - n.get(a.id) || (a.id < b.id ? -1 : 1))[0].id; }"""
 # Only the links shown, on the background (SVG page): every other layer, the names, the card and the stars' canvas hidden.
@@ -3651,14 +3651,14 @@ def lit_profile(image, centre, direction, reach, across=0):
 
 
 def link_measure(browser):
-    """Step 1 (DESIGN-V2-G3.md 1.2, 5.3), on the SVG page alone: the arrowhead's size on screen at scales 1, 60 and 900
+    """On the SVG page alone: the arrowhead's size on screen at scales 1, 60 and 900
     (believed: 5.33 sw long, 2.33 sw half-wide, the same at every scale), the dash's period and phase in px (believed:
     2 on 6 off from the path's start, in screen px), the light where a stroke at .6 passes under its arrowhead against
     the arrowhead alone (believed: equal, the path's opacity a group), and whether a press on a link's hit path focuses
     it (believed: yes). Measured numbers go to numbers['link measure']; each believed value is recorded as a check."""
     ctx, svg = open_page(browser, 'svg', viewport={'width': 1200, 'height': 800}, device_scale_factor=1)
     out = numbers.setdefault('link measure', {})
-    roadmap = svg.evaluate(G3_ROADMAP)
+    roadmap = svg.evaluate(MOST_LINKED_ROADMAP)
     svg.evaluate("id => TauExplorer.openItem(id)", roadmap)
     svg.mouse.move(2, 2)
     settle(svg, 1200)
@@ -3702,7 +3702,7 @@ def link_measure(browser):
         width = sum(1 for v in lit_profile(diff, [at['centre'][0] + at['dir'][0] * base, at['centre'][1] + at['dir'][1] * base], [-at['dir'][1], at['dir'][0]], 20) if v > 8)
         sizes[k] = {'sw': sw, 'length': (max(lit) - min(lit) + 1) if lit else 0, 'tip': max(lit) if lit else None, 'width near base': width, 'want': [round(16 / 3 * sw, 2), round(14 / 3 * sw, 2)]}
     out['arrowhead'] = sizes
-    record('Link measure: the arrowhead is 5.33 sw long on screen at scales 1, 60 and 900 (within 1.5 px; believed, 1.2)',
+    record('Link measure: the arrowhead is 5.33 sw long on screen at scales 1, 60 and 900 (within 1.5 px; believed)',
            all(abs(v['length'] - 16 / 3 * v['sw']) <= 1.5 for v in sizes.values()), sizes)
     # Group opacity: a pixel on the centre line inside the arrowhead (3 px back from the tip), with the stroke shown and
     # with it transparent: equal if the path's opacity applies to stroke and marker as one group; brighter with the
@@ -3717,7 +3717,7 @@ def link_measure(browser):
     px = int(round(c[1] - d[1] * 3)), int(round(c[0] - d[0] * 3))
     on, off = with_stroke[px].tolist(), no_stroke[px].tolist()
     out['group opacity: under the arrowhead with the stroke, without'] = [on, off]
-    record('Link measure: the stroke under its arrowhead does not add light (the path\'s opacity is a group; believed, 1.2)', max(abs(a - b) for a, b in zip(on, off)) <= 6, [on, off])
+    record('Link measure: the stroke under its arrowhead does not add light (the path\'s opacity is a group; believed)', max(abs(a - b) for a, b in zip(on, off)) <= 6, [on, off])
     # Dashes: references on, a related link through the centre at scale 1, its light sampled along it.
     svg.evaluate("() => { TauExplorer.graph.setReferences(true); }"); settle(svg, 400)
     related = svg.evaluate("() => { const p = [...document.querySelectorAll('#graph path.tau-link')].find(e => e.__data__.reference); return p ? p.__data__.id : null; }")
@@ -3737,21 +3737,21 @@ def link_measure(browser):
         distance = math.hypot(at['centre'][0] - start[0], at['centre'][1] - start[1])
         phase = round(((lit[0] + distance) % 8), 2) if lit else None
         out['dash'] = {'period': period, 'phase of the first lit pixel from the path start (mod 8)': phase}
-        record('Link measure: the reference dash repeats every 8 px on screen (believed, 1.2)', period == 8, out['dash'])
+        record('Link measure: the reference dash repeats every 8 px on screen (believed)', period == 8, out['dash'])
     else:
         record('Link measure: a related (dashed) link is drawn with the references on', False)
     ctx.close()
 
 
-# ----- part links (DESIGN-V2-G3.md 10.2) -------------------------------------------------------------------------------
+# ----- part links -------------------------------------------------------------------------------------------------------
 # Provisional limits (the links' own pixels, mark_compare own=True), to be set at about 1.8 times the first software run's.
-# From the software run on v2-g3-4 (rh-b, 2026-12-15; union own-mask), at about 1.8 times the largest measured:
+# From a software run (2026-12-15; union own-mask), at about 1.8 times the largest measured:
 # 'Links' (whole-chart cameras: overview, area, layer, paper, references, ratio 2, phone, under 160 px): mean <= 13.5,
 # light <= .007 -> mean 24, light .015; heads <= .030 -> .054. 'Near links' (the hovered or selected link, within 7 px
 # of it): mean 17.2 -> 31, light and heads as 'Links'. 'Deep links' (scale 900: the long link; the crossing within 7 px): mean
 # <= 29.4, light <= .060, heads <= .083 -> 53, .11, .15. (Were .12 / 30 and heads .15, provisional.)
 LIMITS.update({'Links': {'light': .015, 'mean': 24.}, 'Links heads': {'light': .054}, 'Near links': {'light': .015, 'mean': 31.}, 'Near links heads': {'light': .054}, 'Deep links': {'light': .11, 'mean': 53.}, 'Deep links heads': {'light': .15}})
-HIDE_SVG_G3 = HIDE_SVG_G2A.replace('.tau-layer-link, ', '') + '\n#graph svg.tau-above .tau-link-card { display: none !important; }'
+HIDE_SVG_FOR_LINKS = HIDE_SVG_ABOVE_MARKS.replace('.tau-layer-link, ', '') + '\n#graph svg.tau-above .tau-link-card { display: none !important; }'
 LINK_KIND = ('.tau-layer-link', ['links'])
 # Paper links (the published map has none): from three roadmaps to test:paper-0 (PAPERS puts the papers in), then the
 # universe given again.
@@ -3815,7 +3815,7 @@ CROSSING_EDGES = """id => { const g = TauExplorer.graph, u = TauExplorer.getUniv
   }
   const [hx, hy] = mid(u.byId.get(made[0].target));
   // The later link selected in this case (SELECTED over the first's ACCENT head at .22: the order then shows; both
-  // ACCENT, a stroke over a head of its colour changed nothing, G3 run 3).
+  // ACCENT, a stroke over a head of its colour changed nothing, measured).
   return { x: W / 2 - hx * k, y: H / 2 - hy * k, k, width: W, height: H, d: made[0].d, px: made[0].d * k, X: made[0].target, Y: made[1].target, later: 'roadmap:' + u.constellationEdges.indexOf(made[1]) }; }"""
 LINK_TESTS = [('width x1.3', {'width': 1.3}), ('arrowheads off', {'noArrows': True}), ('arrowhead size x1.15', {'headSize': 1.15}), ('arrow exclusion off', {'noExclusion': True}),
               ('dashes off', {'noDash': True}), ('dash phase +4 px', {'dashShift': 4}), ('bend x1.1', {'bend': 1.1}), ('opacity .7', {'opacity': .7}),
@@ -3852,7 +3852,7 @@ def links_part(browser):
     svg.add_style_tag(content='.tau-layer-link { display: inline !important; } #graph svg.tau-above .tau-link-card { display: none !important; }')
     # The card hidden on GL too (its own svg over the canvas: it covered part of the selected link, 23% of its light).
     gl.add_style_tag(content='svg.tau-gl-card { display: none !important; }')
-    roadmap = svg.evaluate(G3_ROADMAP)
+    roadmap = svg.evaluate(MOST_LINKED_ROADMAP)
     for page in (svg, gl):
         page.evaluate(PAPERS, roadmap); page.evaluate(PAPER_EDGES, roadmap)
     layer = svg.evaluate("id => { const u = TauExplorer.getUniverse(), n = new Map(); (u.starEdges || []).forEach(e => [e.source, e.target].forEach(i => n.set(i, (n.get(i) || 0) + 1))); return [...n].sort((a, b) => b[1] - a[1])[0][0]; }", roadmap)
@@ -3875,7 +3875,7 @@ def links_part(browser):
              ('roadmap selected', cams['roadmap'], roadmap, 'FIRST', None, False), ('roadmap hovered link', cams['roadmap'], roadmap, None, 'FIRST', False)]
     for name, camera, active, selected, hovered, refs in cases:
         if name == 'reference deep' and not gpu:
-            # SVG software raster of a dashed path at scale 900 took over 90 s a picture on the rental: GPU run only.
+            # SVG software raster of a dashed path at scale 900 took over 90 s a picture on the test machine: GPU run only.
             numbers['links reference deep'] = 'GPU run only'; continue
         if camera is None:
             record('Links: a camera for %s exists in the data' % name, False); continue
@@ -3933,7 +3933,7 @@ def links_part(browser):
         pages = []
         for renderer in ('svg', 'gl'):
             ctx, page = open_page(browser, renderer, viewport=viewport, device_scale_factor=ratio, **extra)
-            page.add_style_tag(content=HIDE_CONTROLS + (HIDE_SVG_G3 if renderer == 'svg' else ''))
+            page.add_style_tag(content=HIDE_CONTROLS + (HIDE_SVG_FOR_LINKS if renderer == 'svg' else ''))
             page.evaluate("() => { TauExplorer.graph.setLanded({}); }")
             page.evaluate("id => TauExplorer.openItem(id)", roadmap); page.mouse.move(2, 2); settle(page, 1200)
             pages.append((ctx, page))
@@ -3946,7 +3946,7 @@ def links_part(browser):
         ctx_svg.close(); ctx_gl.close()
 
 
-# ----- part picking-links (DESIGN-V2-G3.md 10.2 "picking", extended; a part of its own beside G2c's picking) -------------
+# ----- part picking-links (picking extended to the links; a part of its own beside picking) -----------------------------
 # Each link's edges, from GL's own hit polyline (linkPoints): at 3 fractions, points 7 -+ .3 px across (the normal from
 # a chord .002 of the length centred on the point: a chord .01 long from it tilted the normal enough on curved links to
 # put a 7.3 px point at 7.0); and .3 px beyond and before each butt end.
@@ -4017,7 +4017,7 @@ def picking_links(browser):
         home(page); page.mouse.move(1, 1)
         pages.append((ctx, page))
     (ctx_svg, svg), (ctx_gl, gl) = pages
-    roadmap = svg.evaluate(G3_ROADMAP)
+    roadmap = svg.evaluate(MOST_LINKED_ROADMAP)
     frame = svg.evaluate("id => { const g = TauExplorer.graph, t = g.transformWithHeadroom(g.footprint(id), 36, 8); return { x: t.x, y: t.y, k: t.k, width: g.width, height: g.height }; }", roadmap)
     overview = svg.evaluate("() => TauExplorer.graph.captureCamera()")
     for label, camera in (('overview', overview), ('roadmap framed', frame), ('roadmap framed, 1.8 k (one level)', {**frame, 'k': frame['k'] * 1.8, 'x': frame['x'] * 1.8 - frame['width'] / 2 * .8, 'y': frame['y'] * 1.8 - frame['height'] / 2 * .8})):
@@ -4044,12 +4044,12 @@ def picking_links(browser):
     ctx_svg.close(); ctx_gl.close()
 
 
-# ----- part card (DESIGN-V2-G3.md 10.2) ----------------------------------------------------------------------------------
+# ----- part card --------------------------------------------------------------------------------------------------------
 CARD_STATE = "() => TauExplorer.graph.debugState().card"
 
 
-# The card's picture: mean per-channel difference over its crop. The design said 1 level; measured 4.4-4.5 on three
-# cards with boxes 0 px apart and texts equal (software rental, G3 run 2026-12-15: the same text rasterised a fraction
+# The card's picture: mean per-channel difference over its crop. 1 level was expected; measured 4.4-4.5 on three
+# cards with boxes 0 px apart and texts equal (software run, 2026-12-15: the same text rasterised a fraction
 # of a pixel apart, antialiasing level), the GL card moved 1 px (a control) 15.0: at about 1.8 times the measured, 8.
 CARD_MEAN = 8.
 
@@ -4092,7 +4092,7 @@ def card_part(browser):
         home(page); page.mouse.move(1, 1)
         pages.append((ctx, page))
     (ctx_svg, svg), (ctx_gl, gl) = pages
-    roadmap = svg.evaluate(G3_ROADMAP)
+    roadmap = svg.evaluate(MOST_LINKED_ROADMAP)
     for page in (svg, gl):
         page.evaluate(PAPERS, roadmap); page.evaluate(PAPER_EDGES, roadmap)
     cams = svg.evaluate(LINK_CAMERAS, [roadmap, None])
@@ -4126,7 +4126,7 @@ def card_part(browser):
     ctx_svg.close(); ctx_gl.close()
 
 
-# The card after the page scrolls (GL page only; the G3 review fix: the card's kept rect is relative to the box, so a
+# The card after the page scrolls (GL page only; a review fix: the card's kept rect is relative to the box, so a
 # scroll that moves the box leaves it true). The chart's shell gets S px of room above and below the box and starts
 # scrolled by S (the box where it was); then it scrolls by S, up or down, whichever keeps the card in view, with S more
 # than the card's height (a rect kept from before the scroll cannot overlap the card after it). A pick at the target
@@ -4194,7 +4194,7 @@ def card_scroll(gl, state):
     gl.evaluate(CARD_SCROLL_UNDO); settle(gl, 200)
 
 
-# ----- part stops-links (DESIGN-V2-G3.md 10.2 "stops", extended; a part of its own beside G2c's stops) -------------------
+# ----- part stops-links (stops extended to the links; a part of its own beside stops) -----------------------------------
 TAB_STOPS_ALL = "() => TauExplorer.graph.tabStops().map(s => [s.id, s.kind, s.label])"
 FOCUS_LINK = """id => { const g = TauExplorer.graph, el = g.stops ? g.stops.elements.get(id) : [...document.querySelectorAll('#graph path.tau-link-hit')].find(e => e.__data__.id === id); if (el) el.focus({ preventScroll: true }); return !!el; }"""
 
@@ -4208,7 +4208,7 @@ def stops_links(browser):
         home(page); page.mouse.move(2, 2)
         pages.append((ctx, page))
     (ctx_svg, svg), (ctx_gl, gl) = pages
-    roadmap = svg.evaluate(G3_ROADMAP)
+    roadmap = svg.evaluate(MOST_LINKED_ROADMAP)
     for page in (svg, gl):
         page.evaluate("id => TauExplorer.openItem(id)", roadmap); page.mouse.move(2, 2); settle(page, 1200)
         page.evaluate(STOPS_REST)
@@ -4258,7 +4258,7 @@ def stops_links(browser):
     ctx_svg.close(); ctx_gl.close()
 
 
-# ----- part liveclock (DESIGN-V2-G3.md 10.3, step 7's proof) on the SVG page -------------------------------------------
+# ----- part liveclock on the SVG page --------------------------------------------------------------------------------
 # The fixture's stars (open, new, merged, closed) beside a roadmap, and the SVG's clock frozen at T: graph.testClock, and
 # each star's CSS animations (nova, appearance, fade) paused at its age at T (the twinkle is computed, not read back).
 LIVE_ITEMS = """id => { const item = (n, state, fresh) => ({ key: n + '@' + id, roadmapId: id, number: n, title: 'Check ' + n, url: 'https://example.invalid/' + n, user: 'checker', state, fresh });
@@ -4269,7 +4269,7 @@ FREEZE_SVG = """T => { const g = TauExplorer.graph; g.testClock = T;
   g.render(); if (g.paintStars) g.paintStars(); }"""
 # The fixture's stars given at fixed ages (restoreState), then frozen at their clocks' T on either renderer.
 # T fixed (was performance.now()): each star's since and born are T less its age, so every look (twinkle from born,
-# CSS from since) is the same as before; only the run-to-run float noise of a moving T is gone (NEON-TESTS-ANSWERS H5).
+# CSS from since) is the same as before; only the run-to-run float noise of a moving T is gone.
 LIVE_AT = """([items, ages]) => { const g = TauExplorer.graph, now = 100000, stars = {};
   items.forEach((it, i) => { const state = it.state === 'merged' ? 'merged' : it.state === 'closed' ? 'closed' : it.fresh ? 'new' : 'open'; stars[it.key] = { state, age: ages[i], born: ages[i] + 1234 }; });
   if (!g.__ownSetLive) { g.__ownSetLive = g.setLive; g.setLive = function (list) { return window.__liveHeld ? this : this.__ownSetLive(list); }; }
@@ -4284,7 +4284,7 @@ GL_LOOK_AT = """() => { const g = TauExplorer.graph, still = !!(g.reducedMotion 
 
 def live_clock(browser):
     ctx, svg = open_page(browser, 'svg', viewport={'width': 1440, 'height': 900}, device_scale_factor=1)
-    roadmap = svg.evaluate(G3_ROADMAP)
+    roadmap = svg.evaluate(MOST_LINKED_ROADMAP)
     items = svg.evaluate(LIVE_ITEMS, roadmap)
     for ages in ([1500, 1500, 500, 2000], [800, 400, 960, 3900], [5000, 4000, 4000, 1000]):
         T = svg.evaluate(LIVE_AT, [items, ages])
@@ -4296,7 +4296,7 @@ def live_clock(browser):
         numbers['live clock %s' % ages] = {'svg': a, 'live-stars.js': want, 'worst': worst}
         record('Live clock %s: the paused SVG look equals live-stars.js\'s at that age within .01' % ages, worst <= .01, numbers['live clock %s' % ages])
     # A travel started with testClock set reaches its end (the camera keeps the real clock). Polled every 100 ms for up
-    # to 6 s (was one read after a fixed 2 s: the software SVG page was still travelling then, k 2.94, G3 run 3), and the
+    # to 6 s (was one read after a fixed 2 s: the software SVG page was still travelling then, k 2.94), and the
     # camera must have moved (a travel that never started is not one that completed).
     # Controls (mode): 'stuck', the travel's end never comes (busy held true: the check must see it busy at 6 s);
     # 'none', no travel (an id not on the map: the camera does not move).
@@ -4316,7 +4316,7 @@ def live_clock(browser):
     ctx.close()
 
 
-# ----- part fboidentity (DESIGN-V2-G3.md 8.2) ------------------------------------------------------------------------------
+# ----- part fboidentity --------------------------------------------------------------------------------------------------
 # The frame read back (readPixels after render()) with the map drawn straight onto the canvas (testNoMapCache) and with
 # the map texture and its copy (quad, the default, or blit, a check's option): equal byte for byte. Controls: the speck passes coming back to the canvas
 # instead of M; a linear copy half a texel off.
@@ -4338,7 +4338,7 @@ def fbo_page(browser, viewport, ratio):
 
 def fbo_identity(browser):
     ctx, gl = fbo_page(browser, {'width': 1440, 'height': 900}, 1)
-    roadmap = gl.evaluate(G3_ROADMAP)
+    roadmap = gl.evaluate(MOST_LINKED_ROADMAP)
     setup = gl.evaluate(MARK_SETUP)
     cams = gl.evaluate(MARK_CAMERAS, setup)
     sector = gl.evaluate("id => { const g = TauExplorer.graph, c = g.universe.byId.get(id), t = g.transformWithHeadroom(g.footprint(c.galaxyId), 44, 8); return { x: t.x, y: t.y, k: t.k, width: g.width, height: g.height }; }", roadmap)
@@ -4375,18 +4375,18 @@ def fbo_identity(browser):
         ctx.close()
 
 
-# ----- parts live and livetiming (DESIGN-V2-G3.md 10.2, 10.3) ------------------------------------------------------------
-# From the first software run (rh-b, v2-g3-4, 2026-12-15) at about 1.8 times the largest measured: stars of grow 2 or
+# ----- parts live and livetiming -------------------------------------------------------------------------------------
+# From the first software run (2026-12-15) at about 1.8 times the largest measured: stars of grow 2 or
 # more (the roadmap framed; ratio 2 and the phone also at the overview) mean <= .77, light <= .005 -> 1.4 and .01.
 # 'Small live': the overview (grow 1: halo 5.5 CSS px, core 1.15) at ratio 1 mean 4.8-5.8, light .17-.32 (GL less
-# light than the SVG's canvas sprites, quarter-octave sprites drawn down: antialiasing of shapes of a few px, declared in
-# design 13 as such, but over 10% of light: reported for a look); at ratio 2 and the phone mean 1.2-3.6 -> 10.4 and .58.
-# G3 run 3: the live core filled as the canvas fills its arc (a442d40, undone 2026-12-16: below): the overview's numbers fell to mean
+# light than the SVG's canvas sprites, quarter-octave sprites drawn down: antialiasing of shapes of a few px, declared
+# as such, but over 10% of light: reported for a look); at ratio 2 and the phone mean 1.2-3.6 -> 10.4 and .58.
+# A later run: the live core filled as the canvas fills its arc (an earlier change, undone 2026-12-16: below): the overview's numbers fell to mean
 # 1.0-1.5 (reduced motion 1.8 software), light .003-.013 (reduced motion software .023); GPU mean <= 1.54, light <= .004.
 # 'Small live' tightened to about 1.8 times those: mean 3.3, light .04 (were 10.4 and .58). The ordinary 'Live' limits
 # (mean 1.4, light .01) are not met by the software overview (mean 1.43-1.81) and stay for the other cameras.
-# 2026-12-16: the core's exact-area fill restored (Roy: better antialiasing is welcome; the canvas imitation of a442d40
-# undone). Before that change diag15 measured, per star at the overview, GL's total light R -.4..-1%, G -1.5..-2.5%,
+# 2026-12-16: the core's exact-area fill restored (better antialiasing is welcome; the canvas imitation
+# undone). Before that change a diagnostic measured, per star at the overview, GL's total light R -.4..-1%, G -1.5..-2.5%,
 # B -6..-9% of the SVG's (about 3-4% over the three channels; peak and centre equal); the 'light' metric adds the
 # channels, so expected about .03-.04 plus the overview's run-to-run spread (.004-.013, reduced motion software .023):
 # up to about .065. 'Small live' light .04 -> .08 (an estimate from those numbers, to confirm in the browser run): a few
@@ -4394,8 +4394,8 @@ def fbo_identity(browser):
 # whole disc differs: tens of levels over a quarter of the compared pixels) and a missing one on the light (about 1/4
 # of it with four stars). The mean stays 3.3: the core's edge moves by about 1/(24 r) px (.04 px at r ~ 1 px), a few
 # levels on a ring of a few pixels a star, about +.1-.3 on 1.0-1.8 (an estimate, not measured). 'Live' (grow 2 and
-# more: cores of several px, where the two fills differ by under 1%) was set before a442d40 and is unchanged.
-# Measured (G3 closing run, 2026-12-16, rh-b, exact-area core, overview cameras compared round the stars), light
+# more: cores of several px, where the two fills differ by under 1%) was set before that change and is unchanged.
+# Measured (2026-12-16, exact-area core, overview cameras compared round the stars), light
 # |GL/SVG - 1| and the largest channel mean: GPU ratio 1 .0044-.0066 / 1.29, ratio 2 and phone .0028-.0029 / .96,
 # reduced motion .0063 / 1.51; software ratio 1 .0056-.0167 / 1.48, ratio 2 and phone .0040-.0041 / 1.22, reduced
 # motion .0272 / 1.84. GL's stars carry .4-2.7% less light at grow 1 (0.3-0.4% more at ratio 2): under what the eye sees.
@@ -4437,7 +4437,7 @@ def live_part(browser):
     for label, viewport, ratio, motion, extra in (('ratio 1', {'width': 1440, 'height': 900}, 1, 'no-preference', None), ('ratio 2', {'width': 1440, 'height': 900}, 2, 'no-preference', None),
                                                   ('phone', {'width': 390, 'height': 844}, 2, 'no-preference', {'is_mobile': True, 'has_touch': True}), ('reduced motion', {'width': 1440, 'height': 900}, 1, 'reduce', None)):
         (ctx_svg, svg), (ctx_gl, gl) = live_pages(browser, viewport, ratio, motion, extra)
-        roadmap = svg.evaluate(G3_ROADMAP)
+        roadmap = svg.evaluate(MOST_LINKED_ROADMAP)
         items = svg.evaluate(LIVE_ITEMS, roadmap)
         overview = svg.evaluate("() => TauExplorer.graph.captureCamera()")
         framed = svg.evaluate("id => { const g = TauExplorer.graph, t = g.transformWithHeadroom(g.footprint(id), 36, 8); return { x: t.x, y: t.y, k: t.k, width: g.width, height: g.height }; }", roadmap)
@@ -4458,7 +4458,7 @@ def live_part(browser):
                 record(name + ': debugState().live equal (looks within .01)', close and len(states[0]) > 0, states)
                 # At the overview the stars are a few px and their own pixels few (550-700): there the SVG software page
                 # was seen to change ~750 pixels all over the chart between its with- and without-stars pictures (its
-                # map, not its stars: G3 run 3, diff picture), which counted as the stars' own and failed the check by
+                # map, not its stars: seen in a diff picture), which counted as the stars' own and failed the check by
                 # chance. So there only the stars' neighbourhoods are compared: points 5 px apart over each drawn star's
                 # disc (radius r times its scale, + 2 px; each point counts 7 px round it).
                 focus = None
@@ -4495,7 +4495,7 @@ def live_part(browser):
         # Names over a star (z-order): a star whose halo meets a name's box; the names drawn before the stars must fail.
         gl.evaluate("() => { const g = TauExplorer.graph; g.testNames = undefined; g.render(); }")
         overlap = None
-        # The first camera with a star under a name's box; with the part's four stars none was found (G3 run), so then
+        # The first camera with a star under a name's box; with the part's four stars none was found, so then
         # one open star on every mapped roadmap with layers at the overview (a test universe of stars: some lie under names).
         many = svg.evaluate(LIVE_MANY)
         for zitems, zcam in ((items, framed), (items, overview), (many, overview)):
@@ -4550,7 +4550,7 @@ def live_timing(browser):
     (ctx_gl, gl), = live_pages(browser, {'width': 1440, 'height': 900}, 1, renderers=('gl',))
     # The page's live feed (live.js, offline: nothing) held off; the part's own lists go through __ownSetLive.
     gl.evaluate("() => { const g = TauExplorer.graph; if (!g.__ownSetLive) { g.__ownSetLive = g.setLive; g.setLive = function (list) { return window.__liveHeld ? this : this.__ownSetLive(list); }; } window.__liveHeld = true; }")
-    roadmap = gl.evaluate(G3_ROADMAP)
+    roadmap = gl.evaluate(MOST_LINKED_ROADMAP)
     items = gl.evaluate(LIVE_ITEMS, roadmap)
     framed = gl.evaluate("id => { const g = TauExplorer.graph, t = g.transformWithHeadroom(g.footprint(id), 36, 8); return { x: t.x, y: t.y, k: t.k, width: g.width, height: g.height }; }", roadmap)
     # Centred on the stars at the roadmap's framing scale (they lie on its cloud's outskirts, off a framing centred on
@@ -4564,15 +4564,15 @@ def live_timing(browser):
     got = gl.evaluate(LIVE_FRAMES, 2000)
     numbers['livetiming twinkle'] = got
     # 26-36: 15 a second is a timer of 1000/15 - 8 ms then the next animation frame; headless Chrome's frames follow no
-    # display (no vsync), so there the frame comes 58.7 ms after the last: 17 a second, 35 seen in 2 s (G3 run; was 26-32).
+    # display (no vsync), so there the frame comes 58.7 ms after the last: 17 a second, 35 seen in 2 s (was 26-32).
     record('Livetiming: twinkling stars in view give 26-36 top frames in 2 s and no map frame', 26 <= got['topFrames'] <= 36 and got['frames'] == 0, got)
     # A nova: top frames at the display rate until 8 s, then none for a merged-only view (the camera on the merged star).
     # Every setLive here returns nothing: setLive returns the graph, and an evaluate that answers with it has Playwright
     # serialise the whole graph object, 15-17 s (3.4 s of it the page's main thread), so the nova was over before the
-    # next call (the 'nova stall', diag21, G3 closing run).
+    # next call (the 'nova stall').
     # A nova plays when a pull request seen open turns merged (its state's change starts it, on both pages); one first
     # seen merged shows none (the fixture's merged item was first set at the part's start, and a new key first seen
-    # merged is past its flare: nothing drawn on the SVG page either; diag16/diag19, G3 run 3). So: a new key, open, then
+    # merged is past its flare: nothing drawn on the SVG page either). So: a new key, open, then
     # merged.
     gl.evaluate("items => { const i = items.find(x => x.state === 'merged'), n = i.number + 10, it = { ...i, number: n, key: n + '@' + i.roadmapId, state: 'open', fresh: false }; TauExplorer.graph.__ownSetLive([it]); window.__novaItem = it; }", items)
     settle(gl, 300)
@@ -4633,7 +4633,7 @@ def live_timing(browser):
     ctx_gl.close()
 
 
-# ----- part picking-live (DESIGN-V2-G3.md 10.2 "picking", the stars) -------------------------------------------------------
+# ----- part picking-live (picking extended to the open pull requests' stars) -----------------------------------------------
 # Both pages with the fixture's stars at frozen clocks: the 24 px grid; each non-merged star's edge at R -+ .3 px in 8
 # directions; the tooltip text, screenOf; a faded star's centre picks what lies below on both; a click opens its URL.
 LIVE_EDGES = """() => { const g = TauExplorer.graph, out = []; g.debugState().live.forEach(s => { if (s.state === 'merged') return;
@@ -4642,7 +4642,7 @@ LIVE_EDGES = """() => { const g = TauExplorer.graph, out = []; g.debugState().li
 
 def picking_live(browser):
     (ctx_svg, svg), (ctx_gl, gl) = live_pages(browser, {'width': 1440, 'height': 900}, 1)
-    roadmap = svg.evaluate(G3_ROADMAP)
+    roadmap = svg.evaluate(MOST_LINKED_ROADMAP)
     items = svg.evaluate(LIVE_ITEMS, roadmap)
     framed = svg.evaluate("id => { const g = TauExplorer.graph, t = g.transformWithHeadroom(g.footprint(id), 36, 8); return { x: t.x, y: t.y, k: t.k, width: g.width, height: g.height }; }", roadmap)
     # Centred on the stars at the framing scale (some lie off a framing centred on the roadmap; the click needs the first).
@@ -4652,7 +4652,7 @@ def picking_live(browser):
     for cname, camera in (('roadmap framed', framed), ('overview', svg.evaluate("() => TauExplorer.graph.captureCamera()"))):
         live_at(svg, gl, items, [1000, 3100, 500, 2000], camera)
         problems = []
-        # A merged star's hit grows with its nova's scale on the SVG page only (declared, design 13 / inventory 7.10):
+        # A merged star's hit grows with its nova's scale on the SVG page only (declared):
         # points within its scaled radius and outside the nominal one are left out (counted), as the checker does.
         nova = gl.evaluate("() => TauExplorer.graph.debugState().live.filter(s => s.state === 'merged' && s.scale > 1).map(s => [s.x, s.y, s.r, s.scale])")
         ring = lambda x, y: any(r <= math.hypot(x - cx, y - cy) <= r * k + 1 for cx, cy, r, k in nova)
@@ -4703,7 +4703,7 @@ def picking_live(browser):
 # ----- recorded SVG references (svg_tape.py, --svg-refs) ---------------------------------------------------------------
 import io as _io
 import random as _random
-# ----- the Mathlib disk (step G4; DESIGN-V2-G4.md 7, checkpoint 1) -------------------------------------------------------
+# ----- the Mathlib disk ---------------------------------------------------------------------------------------------------
 # The disk drawn by GL against the SVG renderer's: pictures (the disk's own layers with the sun and the field; the
 # marks, clouds, links and names off on both pages) at the peek over the overview, the open disk framed at 1440x900, on a
 # phone (390x844), at a ratio of 2 and in a chart under 160 px, the open disk at two finer scales, the rings of a hovered
@@ -4713,7 +4713,7 @@ import random as _random
 # camera the disk query (debugState({ disk: true })) is the SVG's: state, scale, opacity, shown, the rules' inner end
 # and the rules exactly, the items drawn (ids, tiers, order) exactly, their places within .5 px, r and the rings'
 # radii within .1 px; and the disk's names (labelBoxes of kinds disksector and mathlib, on pages with names) are the
-# SVG's, as G2b's (ids, fallbacks; y, h within .01 px, x, w within 1.1 px).
+# SVG's, as the names' parts compare them (ids, fallbacks; y, h within .01 px, x, w within 1.1 px).
 DISK_QUERY = "() => TauExplorer.graph.debugState({ disk: true }).disk"
 DISK_TEST = "t => { const g = TauExplorer.graph; g.testDisk = t; g.scheduleRender(); }"
 # SVG: every layer but the field, the disk and the sun hidden, with the names and the page's controls.
@@ -4778,7 +4778,7 @@ def disk_dust(name, svg, gl, where, reach=6):
 
 
 def disk_query_differences(a, b):
-    """Where two disk queries differ (checkpoint 1.2): [problems], and the largest place, r and ring differences."""
+    """Where two disk queries differ: [problems], and the largest place, r and ring differences."""
     out, most = [], {'place': 0., 'r': 0., 'ring': 0.}
     if a is None or b is None:
         return (['a query is null: %s, %s' % (a is None, b is None)] if (a is None) != (b is None) else []), most
@@ -4827,7 +4827,7 @@ def disk_pages(browser, viewport, ratio=1):
 
 
 def disk_names(name, svg, gl, camera, selected=None):
-    """The disk's names at a camera on pages with names (disk_names_pages), as G2b's same_names."""
+    """The disk's names at a camera on pages with names (disk_names_pages), as the names' same_names."""
     a, b = names_at(svg, camera, selected), names_at(gl, camera, selected)
     pick = lambda st: [x for x in st['boxes'] if x['kind'] in ('disksector', 'mathlib')]
     pa, pb = pick(a), pick(b)
@@ -4968,7 +4968,7 @@ def disk_part(browser):
     ctx_svg.close(); ctx_gl.close()
 
 
-# ----- the Mathlib disk under the pointer and the keyboard (step G4; DESIGN-V2-G4.md 7, checkpoint 2) -------------------
+# ----- the Mathlib disk under the pointer and the keyboard -------------------------------------------------------------
 # GL's pick against the SVG page's (its DOM's elementsFromPoint) over the open disk framed, three times finer and the
 # peek: a 12 px grid, and every drawn item's hit edge (GL's 7 px radius -+ .3 px, 8 directions, up to 80 items; points
 # within .3 px of another item's or the sun's hit edge skipped). The keyboard stops with the disk open (framed, finer):
@@ -5071,7 +5071,7 @@ def disk_pointer(browser):
     disk_taps(browser)
 
 
-# A phone's taps over the open disk (checkpoint 2.2): on the SVG page each tap's click target (Blink's touch adjustment
+# A phone's taps over the open disk: on the SVG page each tap's click target (Blink's touch adjustment
 # included; the page's handlers kept from acting: TAP_HOOK, as record_gl_touch_fixture.py), against GL's eventPick for a
 # tap (pick.js tap: at, else, or on a disk item, adjust and at there) at the same point of the same frame.
 TAP_HOOK = """(() => { window.__clicks = []; const keep = e => { e.stopPropagation(); if (e.type === 'mousedown') e.preventDefault(); };
@@ -5123,7 +5123,7 @@ def disk_taps(browser):
     disk_hits = sum(1 for a in got_svg if isinstance(a, str) and a.startswith('mathlib:'))
     numbers['disk taps'] = {'taps': len(pts), 'agree': agree, 'svg taps on items': disk_hits, 'differ': differ[:20]}
     rate = agree / max(1, len(pts))
-    record('Disk taps: a phone\'s taps over the open disk land on the SVG page\'s object, at least at G2c\'s overview rate 510/529 (%d of %d; %d on items)' % (agree, len(pts), disk_hits),
+    record('Disk taps: a phone\'s taps over the open disk land on the SVG page\'s object, at least at the picking part\'s overview rate 510/529 (%d of %d; %d on items)' % (agree, len(pts), disk_hits),
            same and rate >= 510 / 529 and disk_hits > 10, differ[:12])
     ctx_svg.close(); ctx_gl.close()
 

@@ -1,10 +1,10 @@
-/* The papers' diamonds (graph.js, renderArtefacts; inventory 1.24): a diamond of a fixed size on screen (graph.js draws
+/* The papers' diamonds (graph.js, renderArtefacts): a diamond of a fixed size on screen (graph.js draws
    it under scale(1/k): 6 px from centre to tip, .72 of that across), filled with the background and, from the bottom
    up to the share of its layers done, with its progress colour, outlined 1.3 px in that colour (NOT_STARTED with
    none); once unlocked solid white, outlined white, with a halo diamond (9.5 px, 1 px white at .45). Its elements in
    the SVG's order (halo, body, fill, outline), composited in one instanced quad per paper, for the papers the
-   per-frame pass shows (those of resolved roadmaps near the view). The ring of the active paper (11 px, 1.5 px) is step
-   G2c's, from the state texture's second channel. Under 160 px the box's fit scales it with the map, as the SVG's
+   per-frame pass shows (those of resolved roadmaps near the view). The ring of the active paper (11 px, 1.5 px) comes
+   from the state texture's second channel. Under 160 px the box's fit scales it with the map, as the SVG's
    viewBox does. */
 (function () {
   'use strict';

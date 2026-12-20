@@ -1,10 +1,10 @@
-/* The GL renderer's picking (DESIGN-V2-G2C.md 2; DESIGN-V2.md D10): what a pointer at a point of the box acts on, as the
+/* The GL renderer's picking: what a pointer at a point of the box acts on, as the
    SVG renderer's DOM finds it, worked out on the CPU from the last drawn frame (its camera, its visible lists, its
    names). Pure: no DOM, no GL, so that the Node fixtures run it (atlas/tests/gl-pick.test.mjs).
 
-   Tiers are tested top to bottom in D10's order; within a tier the object drawn last wins (its list scanned from the
-   end), not the nearest. The hit shapes are graph.js's (copied, D13), with the stroke band of an unstroked
-   `pointer-events: all` element (1.2): half a user unit round each hit circle and name rect.
+   Tiers are tested top to bottom in the order of TIERS; within a tier the object drawn last wins (its list scanned from the
+   end), not the nearest. The hit shapes are graph.js's (copied), with the stroke band of an unstroked
+   `pointer-events: all` element: half a user unit round each hit circle and name rect.
 
    Also here: what each object is called (aria-label) and its tooltip (its mark's <title>), as graph.js writes them, for
    the stops (stops.js) and the tooltip (tooltip.js). */
@@ -12,9 +12,9 @@
   'use strict';
   // The pass's flag for a roadmap drawn resolved (pass.js): its beacon is then not drawn.
   const RESOLVED = 2, SHOWN = 1;
-  // The stroke band (1.2): Blink's hit test for pointer-events: all counts an unpainted stroke's area, and an element
+  // The stroke band: Blink's hit test for pointer-events: all counts an unpainted stroke's area, and an element
   // with no stroke-width has the initial 1 in its own user units: half a unit round the hit's edge. Measured on the SVG
-  // page in G2c step 2 (validate_gl_browser.py, picking: the boundary's radius against hitR and hitR + .5).
+  // page (validate_gl_browser.py, picking: the boundary's radius against hitR and hitR + .5).
   const BAND = .5;
   // A link's quadratic (c: a, m, b) at u, each coordinate (no array).
   const qx = (c, u) => { const v = 1 - u; return v * v * c[0] + 2 * v * u * c[2] + u * u * c[4]; }, qy = (c, u) => { const v = 1 - u; return v * v * c[1] + 2 * v * u * c[3] + u * u * c[5]; };
@@ -31,10 +31,10 @@
   //   camera { x, y, k }, fit { fit, x, y }, box [width, height] (CSS px), coarse, lists { roadmaps, stars, artefacts }
   //   (indices, the frame's), flags (the state texture's bytes, two per mark), offsets (pass.offsets), roadmaps { x, y, r,
   //   unmapped, spacing }, stars { x, y, r, nearest, progress (1 with progress) }, artefacts { x, y }, ids { roadmaps,
-  //   stars, artefacts }, sun { id, x, y, r } or null, disk (bool), names (nameHits: boxes in box px), links (G3: per
+  //   stars, artefacts }, sun { id, x, y, r } or null, disk (bool), names (nameHits: boxes in box px), links (per
   //   link in drawn order { id, source, target, c (the curve: a, m, b), poly, ts (the hit polyline: map points at its
   //   parameters), cut [s, t], box [x0, y0, x1, y1] (map units, the cut polyline's) }), test (checks only: { radius,
-  //   band, firstWins, order, linkBand (px, 7), roundEnds, untrimmed, liveRadius }), live (G3: { stars: [{ key, x, y,
+  //   band, firstWins, order, linkBand (px, 7), roundEnds, untrimmed, liveRadius }), live ({ stars: [{ key, x, y,
   //   r, url }] the open pull requests' stars within reach, box px and the halo's radius, in placement order; keys: a Set
   //   of the keys with a clock; visible(key): whether its look at the pick's time shows anything }).
   // Returns { id, kind, tier, index } (index: into the tier's arrays; -1 for names and the sun) or null.
@@ -59,7 +59,7 @@
   // links already); then open pull requests' stars. Areas: a resolved roadmap's disc, and a layer's hit beyond its dot.
   // Open pull requests' stars come after the dots (a dot under the pointer wins over a star twinkling beside it) and
   // before links and areas.
-  // The Mathlib disk's items are dots too (DESIGN-V2-G4.md 4, 10.7): diskDot after the open pull requests' stars and
+  // The Mathlib disk's items are dots too: diskDot after the open pull requests' stars and
   // before the links only; stars' and roadmaps' hits stay above them, as the SVG's layers are (diskDot gives way where
   // one of them is hit: their tiers come after the links here), never inside the sun's hit (so the sun lies over the
   // disk in peek); the last 'disk' tier is then the same test and is left out.
@@ -78,11 +78,11 @@
   // A disk item's hit (graph.js 1006-1008): a 14 px non-scaling round stroke on a path of no length at its dot (toFixed(2)
   // places, times the disk's scale as drawn): within DISK_HIT px of it, no band (a stroked hit); and its star's own dots
   // take the pointer where painted (paths: pointer-events visiblePainted, a stroke at opacity 0 included), so its halo
-  // (3.4 times the core's width across) reaches farther for a large core (checkpoint 2: the SVG page picked landmarks
+  // (3.4 times the core's width across) reaches farther for a large core (on the phone, the SVG page picked landmarks
   // 7.3-7.7 px out at three times the framing): the radius is the larger. The item drawn last wins.
   // Inside the sun's hit nothing (sticky's diskDot only). Under 160 px the SVG page paints the disk's non-scaling strokes
-  // at their own widths, not times the box's fit (G4 checkpoint 1: its dots there as bright as GL's unscaled ones), and
-  // hit-tests the strokes it paints: the radius is not scaled either (10.6's default changed; test.diskFit: times it).
+  // at their own widths, not times the box's fit (measured: its dots there as bright as GL's unscaled ones), and
+  // hit-tests the strokes it paints: the radius is not scaled either (test.diskFit: times it).
   const DISK_HIT = 7;
   function diskHit(input, x, y, test, notInSun) {
     const D = input.diskItems;
@@ -151,8 +151,8 @@
       });
       return i < 0 ? null : { id: input.ids.roadmaps[i], kind: 'constellation', tier: 'roadmap', index: i };
     },
-    // An open pull request's star (DESIGN-V2-G3.md 8.4): within its halo's nominal radius (5.5 grow fit px; the nova's
-    // scale not applied, 7.10) and showing something at the time of the pick (its look then, not the last frame's);
+    // An open pull request's star: within its halo's nominal radius (5.5 grow fit px; the nova's
+    // scale not applied) and showing something at the time of the pick (its look then, not the last frame's);
     // the star placed last wins. No band: a painted fill, no stroke.
     live(input, mx, my, x, y, test) {
       const L = input.live;
@@ -164,7 +164,7 @@
       }
       return null;
     },
-    // A link (DESIGN-V2-G3.md 5.2): within 7 box px (its hit path's 14 px non-scaling stroke) of its hit curve, the
+    // A link: within 7 box px (its hit path's 14 px non-scaling stroke) of its hit curve, the
     // curve cut at [s, t] with butt ends, tested in map units on the hit polyline; the link drawn last wins.
     link(input, mx, my, x, y, test) {
       const links = input.links;
@@ -205,9 +205,9 @@
       return null;
     },
     disk(input, mx, my, x, y, test) { return diskHit(input, x, y, test, false); },
-    // Sticky focus's disk tier (DESIGN-V2-G4.md 10.7): ahead of the links only. Where a layer's or a roadmap's hit lies
+    // Sticky focus's disk tier: ahead of the links only. Where a layer's or a roadmap's hit lies
     // over the item (near the disk's rim), the item gives way: those lie above the disk's layer in the SVG's order, and
-    // their tiers come after the links in sticky focus (review D1).
+    // their tiers come after the links in sticky focus.
     diskDot(input, mx, my, x, y, test) {
       const hit = diskHit(input, x, y, test, true);
       return hit && (TESTS.star(input, mx, my, x, y, test) || TESTS.roadmap(input, mx, my, x, y, test)) ? null : hit;
@@ -227,10 +227,10 @@
   // over its bounding box; the events then land at the tap if that box holds it, else at the middle of the box's part
   // in the square, and are hit-tested there as usual. The canvas is one element, so the GL page does that itself for a
   // tap's events (graph-gl.js, eventPick). Boxes: the hit circle's (no stroke band), each met only if the circle meets
-  // the square. Measured on the SVG page (phone, 1370 taps on a grid at the overview and a roadmap, G2c): the rule holds
+  // the square. Measured on the SVG page (phone, 1370 taps on a grid at the overview and a roadmap): the rule holds
   // for marks; names (an area's, a field's) never drew a tap, so they are not candidates here.
   const TOUCH = 20;
-  // A link's box for touch adjustment: its cut curve's grown by 7 px (its hit path's half stroke). Measured (G3, rh-b,
+  // A link's box for touch adjustment: its cut curve's grown by 7 px (its hit path's half stroke). Measured (a
   // phone at a roadmap selected with 124 links and 5 live stars, 1044 taps on the chart): taps equal to the SVG page's
   // 1030 with marks only, 1032 with links' curve boxes, 1035 with boxes grown by 7 and the live stars in (no links: 1025).
   const LINK_TOUCH_PAD = 7;
@@ -252,7 +252,7 @@
       if (score < bestScore) { bestScore = score; bestTier = tier; bestIndex = index; bestX = dx === 0 && dy === 0 ? x : Math.round((il + ir) / 2); bestY = dx === 0 && dy === 0 ? y : Math.round((it + ib) / 2); }
     };
     const circle = (tier, index, mx, my, rad) => { const cx = sx(mx), cy = sy(my); consider(tier, index, cx - rad, cy - rad, cx + rad, cy + rad, true); };
-    // G3: the open pull requests' stars (topmost of the marks; box px, nominal radius, only while visible) and the links
+    // The open pull requests' stars (topmost of the marks; box px, nominal radius, only while visible) and the links
     // (under the stars and papers, over the roadmaps; a link's hit path's box: the cut curve's, grown by test.touchLinkPad).
     const live = input.live;
     if (live && !test.touchNoLive) for (let j = live.stars.length - 1; j >= 0; j--) { const st = live.stars[j]; if (live.visible(st.key)) consider('live', j, st.x - st.r, st.y - st.r, st.x + st.r, st.y + st.r, true); }
@@ -269,10 +269,10 @@
     }
     const sun = input.sun;
     if (sun && input.disk) circle('core', -1, sun.x, sun.y, sun.r * 2.1 * k * f);
-    // G4: the disk's items, under the sun (the lowest layer), each item's paths from the top: its core, glow, halo and
+    // The disk's items, under the sun (the lowest layer), each item's paths from the top: its core, glow, halo and
     // hit, each a subtarget of its own, met where its painted disc meets the square, its box the disc's square enclosed in
     // whole pixels; a tap inside such a box stays, else it goes to the middle of the box's part in the square (whole
-    // pixels, rounded down). Fitted on the SVG phone page (G4 checkpoint 2: 926 taps over the open disk, every one landing
+    // pixels, rounded down). Fitted on the SVG phone page (926 taps over the open disk, every one landing
     // where this puts it).
     const D = input.diskItems;
     if (D && D.count && !test.touchNoDisk) {
@@ -305,8 +305,8 @@
   }
 
   // A tap's pick (graph-gl.js, eventPick): what is at the tap, unless that is nothing or a disk item: then Blink moves
-  // the tap (adjust: it adjusts every tap; on the marks the tap stays on what it picks, measured in G2c, but the disk's
-  // items' paths are boxes that are small next to their hits, G4) and the pick is made where it lands. { hit, x, y }.
+  // the tap (adjust: it adjusts every tap; on the marks the tap stays on what it picks, as measured, but the disk's
+  // items' paths are boxes that are small next to their hits) and the pick is made where it lands. { hit, x, y }.
   function tap(input, x, y) {
     const hit = at(input, x, y);
     if (hit && hit.tier !== 'disk') return { hit, x, y };
@@ -314,7 +314,7 @@
     return adj ? { hit: at(input, adj.x, adj.y), x: adj.x, y: adj.y } : { hit, x, y };
   }
 
-  // Whether a pick's object is still in the frame described by input (the hover machine's removal rule, 3.1): a mark
+  // Whether a pick's object is still in the frame described by input (the hover machine's removal rule): a mark
   // of the frame's lists (its flag shown), a name that takes the pointer, the sun while there is a disk.
   function present(input, pick) {
     if (!pick || !input) return false;
@@ -327,9 +327,9 @@
     if (pick.tier === 'disk') { const D = input.diskItems; return !!D && pick.index >= 0 && pick.index < D.where.length && D.where[pick.index] > 0 && D.ids[pick.index] === pick.id; }
     if (pick.tier === 'name') return (input.names || []).some(h => h.takesPointer && h.id === pick.id && h.kind === pick.kind);
     if (pick.tier === 'link') return (input.links || []).some(l => l.id === pick.id);
-    // A star is there while its key has a clock (its SVG group would still be in the DOM), faded or not (8.4).
+    // A star is there while its key has a clock (its SVG group would still be in the DOM), faded or not.
     if (pick.tier === 'live') return !!(input.live && input.live.keys.has(pick.id));
-    // The link card (G3, 4.3): present while a card is shown (its DOM's events feed the machine).
+    // The link card: present while a card is shown (its DOM's events feed the machine).
     if (pick.tier === 'card') return !!input.card;
     return false;
   }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Records the fixture of the GL renderer's touch adjustment (pick.js adjust; DESIGN-V2-G2C.md, implementation decisions)
+"""Records the fixture of the GL renderer's touch adjustment (pick.js adjust)
 from the SVG renderer's phone page (390 x 844, coarse, touch): at the overview and at the test roadmap's camera (as the
 equivalence checker frames it), the frame's inputs as pick.js reads them (record_gl_pick_fixture.py's RECORD), then a
 grid of taps (8 px at the overview round the middle, 12 px round the roadmap) and the object each tap's click landed on

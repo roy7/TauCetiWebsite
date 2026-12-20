@@ -1,4 +1,4 @@
-/* The GL renderer's camera (DESIGN-V2.md D4, D13; inventory part 8): d3-zoom bound to the chart's box exactly as the
+/* The GL renderer's camera: d3-zoom bound to the chart's box exactly as the
    SVG renderer binds it, and the camera's methods, their formulas copied from graph.js rather than shared, so that the
    SVG renderer stays as it is. A camera change here is a uniform change and one frame: there is no sliding pan. */
 (function () {
@@ -22,8 +22,8 @@
         if (graph.wheelEasing && source && source.type === 'wheel') { graph.easeWheel(d3.event.transform, d3.mouse(container)); return; }
         graph.wheelEase = null;
         graph.transform = d3.event.transform;
-        // A drag holds the sectors' fallback names in their spots until the gesture ends (graph.js, letGo; DESIGN-V2-G2B.md
-        // 3.4); a camera set without a gesture (a travel, zoomTo, restoreCamera) lets the names choose afresh. With live
+        // A drag holds the sectors' fallback names in their spots until the gesture ends (graph.js,
+        // letGo); a camera set without a gesture (a travel, zoomTo, restoreCamera) lets the names choose afresh. With live
         // names (graph-gl.js, liveNames) every solve holds them, at rest too: the drag sets nothing and its end lets
         // nothing go.
         if (!source) graph.nameMemory = null;
@@ -52,8 +52,8 @@
     // Only a press d3-zoom's filter would take (review S6): the main button, no ctrl; a right click leaves the ease be.
     graph.onEasePress = event => { if (graph.wheelEase && !event.button && !event.ctrlKey) graph.settleWheel(); };
     container.addEventListener('mousedown', graph.onEasePress, true); container.addEventListener('touchstart', graph.onEasePress, { capture: true, passive: true });
-    // A mouse's or a finger's gesture under way (DESIGN-V2-G2C.md 3.3): element mousemove rules (a link's, G3) do not run
-    // during it, as d3-zoom stops the events then (1.4.3).
+    // A mouse's or a finger's gesture under way: element mousemove rules (a link's) do not run during
+    // it, as d3-zoom stops the events then.
     // Not cleared by a blur or a hidden tab (letGo): graph.js has no such flag; what it matches is d3-zoom's own mouse
     // gesture, whose window listeners stop every mousemove until a mouseup comes, blur or not (d3 v5 zoom, mousedowned),
     // so the SVG page's element rules stay off for exactly as long. end.drag comes with that mouseup.
@@ -86,7 +86,7 @@
     (graph.hostStyles || []).forEach(([name, value, priority]) => value ? container.style.setProperty(name, value, priority) : container.style.removeProperty(name));
   }
 
-  // ----- eased wheel zoom (graph-gl.js, easedWheel; DESIGN-GL-LOOK-IDEAS.md, speed audit row 1) -----
+  // ----- eased wheel zoom (graph-gl.js, easedWheel) -----
   // A wheel's notch: lines or pages (Firefox), or at least NOTCH_PX pixels in one event (Chrome: 100 or 120 a notch). A
   // trackpad's scroll or pinch comes as many small steps and stays direct.
   // The ease takes WHEEL_EASE_MS; notches closer together than that (a fast or free-spinning wheel) shorten it to three
@@ -122,10 +122,10 @@
     return { k, x: pivot.p[0] - pivot.m[0] * k + offset[0] * left, y: pivot.p[1] - pivot.m[1] * k + offset[1] * left };
   }
 
-  // ----- quick focus (graph-gl.js, quickFocus; speed audit row 9): the place checked at most this often while moving -----
+  // ----- quick focus (graph-gl.js, quickFocus): the place checked at most this often while moving -----
   const QUICK_FOCUS_MS = 100;
 
-  // ----- travel timed by distance (graph-gl.js, timedTravel; speed audit row 2) -----
+  // ----- travel timed by distance (graph-gl.js, timedTravel) -----
   // The length of d3-zoom's own path between two cameras (d3.interpolateZoom, rho = sqrt 2, its S: in units of the view's
   // size; zooming by 2 is .49, a pan by one view 1.25, the overview to a roadmap about 3.7), from cameras {x, y, k} on a
   // box width by height (the path's view: its centre, w = the larger side, as d3-zoom takes them).

@@ -1,4 +1,4 @@
-// The GL renderer's picking (DESIGN-V2-G2C.md 2, 9.4) in plain Node, with no GL:
+// The GL renderer's picking in plain Node, with no GL:
 //   node --test atlas/tests/gl-pick.test.mjs
 // pick.js's hit radii against graph.js's own formulas (cut out of its source), its tiers and order on made-up frames,
 // and (with the fixture record_gl_pick_fixture.py writes) TauGLPick.at against the SVG page's pick at recorded points.
@@ -181,7 +181,7 @@ test('touch adjustment: ties go to the object drawn last (papers, then layers, t
   assert.equal(P.adjust(weigh, 600, 600).hit.id, 'a:1');
 });
 
-test('touch adjustment (G3): live stars (visible, nominal radius) and links (cut box grown by 7 px) are candidates', () => {
+test('touch adjustment: live stars (visible, nominal radius) and links (cut box grown by 7 px) are candidates', () => {
   // A live star at 900, 200 (box px, r 5.5); a tap 3 px outside its disc picks nothing and goes to it.
   const live = (visible = true) => ({stars: [{key: 'k1', x: 900, y: 200, r: 5.5, url: 'u'}], keys: new Set(['k1']), visible: () => visible});
   const f = frame({live: live()});
@@ -299,7 +299,7 @@ test('fixture controls: radius 1.05, firstWins, order each change some recorded 
 // are not the map's (left out). Against the object the SVG page's click landed on.
 const TOUCH_FIXTURE = join(ROOT, 'atlas/tests/fixtures/gl/touch.json');
 const touch = existsSync(TOUCH_FIXTURE) ? JSON.parse(readFileSync(TOUCH_FIXTURE, 'utf8')) : null;
-// The taps where GL and the SVG page differ (declared, DESIGN-V2-G2C.md, implementation decisions): knife-edge choices
+// The taps where GL and the SVG page differ (declared differences): knife-edge choices
 // between near boxes in the overview's dense middle (1 px snap offsets), a tap Blink moved off one mark onto another, a
 // tap it moved onto a field's name (names are not targets here); at the roadmap, taps inside a resolved roadmap's
 // drawn disc that Blink scores by the group's DOM box (disc and select ring) and re-hit-tests at the tap (nothing),
@@ -342,7 +342,7 @@ test('touch fixture controls: an 18 or 22 px square, the distance alone, each ch
   }
 });
 
-// ----- the link tier (G3, DESIGN-V2-G3.md 5) -----
+// ----- the link tier -----
 const LK = G.TauGLLinks;
 // A frame with the links of a made-up roadmap (links.js, list), its hit polylines at the scale's level and cuts.
 function linkFrame(k, fit = 1, test) {
@@ -451,12 +451,12 @@ test('fixture: the link tier equals the SVG page\'s picks at the recorded points
   assert.ok(knife <= checked / 100, `knife-edge points ${knife} of ${checked}`);
 });
 
-test('card (G3, 4.3): present while a card is shown', () => {
+test('card: present while a card is shown', () => {
   assert.ok(P.present(frame({card: true}), {tier: 'card', id: null}));
   assert.ok(!P.present(frame({card: false}), {tier: 'card', id: 'r1'}));
 });
 
-// ----- the live tier (G3, DESIGN-V2-G3.md 8.4) -----
+// ----- the live tier -----
 test('live tier: the halo\'s nominal radius, visible at the pick\'s time, over papers; the last placed wins; present by clock', () => {
   const shown = new Set(['k1', 'k2']);
   const live = {stars: [{key: 'k1', x: 405, y: 470, r: 5.5, url: 'u1'}, {key: 'k2', x: 408, y: 470, r: 5.5, url: 'u2'}, {key: 'k3', x: 600, y: 600, r: 11, url: 'u3'}], keys: new Set(['k1', 'k2', 'k3']), visible: k => shown.has(k)};

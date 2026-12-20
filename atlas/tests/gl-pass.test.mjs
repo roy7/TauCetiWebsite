@@ -1,4 +1,4 @@
-// The GL renderer's per-frame pass (atlas/src/gl/pass.js) replayed in plain Node, with no GL (DESIGN-V2.md section 3):
+// The GL renderer's per-frame pass (atlas/src/gl/pass.js) replayed in plain Node, with no GL:
 //   node --test atlas/tests/gl-pass.test.mjs
 // The fixture (atlas/tests/fixtures/gl/pass.json) holds the pass's inputs as the GL scene packs them and, at six
 // cameras, what the SVG renderer's collectScene drew there; record_gl_pass_fixture.py records it from the SVG page.
@@ -72,7 +72,7 @@ test('edge beacons: flagged and among the quads, the lists unchanged', () => {
   }
 });
 
-// DESIGN-V2-G2C.md 4: the runs cut at the active mark, its ring drawn between; every instance once, in order.
+// The runs cut at the active mark, its ring drawn between; every instance once, in order.
 test('split: runs cut at an instance keep every instance once, in order', () => {
   const {split} = window.TauGLPass, expand = runs => { const out = []; for (let i = 0; i < runs.length; i += 2) for (let j = 0; j < runs[i + 1]; j++) out.push(runs[i] + j); return out; };
   const runs = [0, 3, 5, 4, 12, 1, 20, 6];
@@ -86,7 +86,7 @@ test('split: runs cut at an instance keep every instance once, in order', () => 
 // debugState's resolved flags (pass.resolved): graph.js writes c.resolved onto each roadmap collectScene culls in, and a
 // roadmap out of the cull keeps its last value (false if never in). A travel from the overview to a roadmap and out to
 // an area, replayed with the SVG page's own lists: after the travel the roadmaps out of view stay false in SVG, though
-// their radius on screen is over the threshold (debugState once said r * k >= 18 for every roadmap: G2c's eq failures).
+// their radius on screen is over the threshold (debugState once said r * k >= 18 for every roadmap: the equivalence checker's failures).
 test('resolved flags as graph.js leaves them on the universe: kept for roadmaps out of the cull', () => {
   const fresh = inputs(f), bytes = new Uint8Array(fresh.total * 2), R = f.roadmaps.ids.length, index = new Map(f.roadmaps.ids.map((id, i) => [id, i]));
   const svg = new Uint8Array(R);

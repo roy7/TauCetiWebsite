@@ -1,4 +1,4 @@
-"""Recorded SVG references (test speed, batch 2): what a part asks of its SVG pages and what they answer, kept on disk
+"""Recorded SVG references: what a part asks of its SVG pages and what they answer, kept on disk
 and played back on later runs instead of opening the SVG pages, while nothing the SVG pages depend on has changed.
 
 A tape is one part's (validate_gl_browser.py) or one sequence's (validate_equivalence_browser.py) conversation with its

@@ -145,7 +145,7 @@ function aggregateProgressLabel(p,suffix='layers'){return hasProgressData(p)?Mat
 function statString(p){return `${p.complete||0} / ${p.total||0} layers complete`;}
 // Mathlib sits at the centre by default; #layout=areas opens the older area map, and the choice is kept in every link.
 const LAYOUT=/(^|[#&])layout=areas(&|$)/.test(location.hash)?'areas':'radial';
-// #renderer=gl draws the map with WebGL2 (src/gl/, DESIGN-V2.md), #renderer=svg with SVG, the default; read once at
+// #renderer=gl draws the map with WebGL2 (src/gl/), #renderer=svg with SVG, the default; read once at
 // start and kept in every link, as the layout is. Without a WebGL2 context, or with forced colours, the page uses SVG.
 const RENDERER=(/(?:^|[#&])renderer=(gl|svg)(?:&|$)/.exec(location.hash)||[])[1]||null;
 // Where a roadmap sits: its distance from Mathlib (0-10), measured from the theory it still needs and moved by pairwise judgements.
@@ -311,7 +311,7 @@ function makeGraph(){
 let graph=makeGraph();
 // The SVG renderer in the same box, handed the GL one's state (camera, selection, references, disk, landed counts, open
 // pull requests and their clocks) and the progress it was given, with no reload. A swap that can wait (forced colours;
-// a choice in the page, later) waits for the end of a gesture under way (DESIGN-V2.md D1); a lost context cannot.
+// a choice in the page, later) waits for the end of a gesture under way; a lost context cannot.
 function fallBack(reason){
  if(!window.TauGraphGL||!(graph instanceof TauGraphGL))return;
  const old=graph;
@@ -319,7 +319,7 @@ function fallBack(reason){
  const state=old.captureState(),focus=old.lastFocus,progressValues=old.progressValues,widths=(()=>{try{return old.nameWidths&&!old.lost?old.nameWidths():null;}catch(e){return null;}})();
  rendererNote=reason;old.destroy();
  graph=new TauGraph($('graph'),graphOptions);graph.lastFocus=focus;
- // The GL renderer's widths of its names (DESIGN-V2-G2B.md 3.3): the SVG renderer then places the names it showed.
+ // The GL renderer's widths of its names, measured with Canvas 2D: the SVG renderer then places the names it showed.
  if(widths)widths.forEach(([key,width])=>{if(!graph.widthCache.has(key))graph.widthCache.set(key,width);});
  // Before the first universe only the landed counts and open pull requests given so far are kept: the universe brings the rest.
  if(!universe){if(Object.keys(state.landed).length)graph.setLanded(state.landed);if(state.live.length)graph.setLive(state.live);return;}

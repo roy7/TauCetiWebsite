@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GL's feel options (graph-gl.js; DESIGN-GL-LOOK-IDEAS.md, "Roy's picks from the speed audit") in the browser, each
+"""GL's feel options (graph-gl.js) in the browser, each
 with its option on (the page's default) against the same page with it off (the tests' switch, FEEL_OFF):
 
   python3 atlas/tests/validate_gl_feel_browser.py SITE [--chrome GPU_CHROME] [--vp 1280x800] [--report FILE] [--only wheel,travel,...]

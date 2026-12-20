@@ -1,4 +1,4 @@
-/* The field's stars (graph.js, drawField; inventory 1.1): discs of a radius in map units, filled with their own
+/* The field's stars (graph.js, drawField): discs of a radius in map units, filled with their own
    opacity, drawn as instanced quads. One draw for all 64. */
 (function () {
   'use strict';

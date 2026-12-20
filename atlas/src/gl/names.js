@@ -1,8 +1,8 @@
 /* The names: which are wanted in a frame and where they may go (collect, the names part of graph.js's collectScene),
-   and where they go (place, graph.js's renderLabels' solver; section 3 of DESIGN-V2-G2B.md). Pure: the packed names
+   and where they go (place, graph.js's renderLabels' solver). Pure: the packed names
    (scene.js, packNames), the per-frame pass's lists and flags (pass.js) and the camera in, the candidates and their
-   placement out; no DOM, nothing written onto the universe (D1), so that the Node fixtures replay them
-   (gl-names.test.mjs). Ported from graph.js, not shared with it (D13): the names of its inner functions are kept, so
+   placement out; no DOM, nothing written onto the universe, so that the Node fixtures replay them
+   (gl-names.test.mjs). Ported from graph.js, not shared with it: the names of its inner functions are kept, so
    that the two can be read side by side. */
 (function () {
   'use strict';
@@ -191,7 +191,7 @@
         }
       }
     }
-    // The Mathlib disk's names (graph.js, collectDisk; DESIGN-V2-G4.md 3), after every other kind: only while it is open
+    // The Mathlib disk's names (graph.js, collectDisk), after every other kind: only while it is open
     // and still.
     const D = view.disk;
     if (D && D.open && !D.animating) {
@@ -253,13 +253,13 @@
       landmark: r.kind === 'mathlib' ? r.landmark : undefined, chosen: r.kind === 'mathlib' ? r.chosen > 0 : undefined };
   }
 
-  // ----- place (graph.js, renderLabels' solver; 3.1) ------------------------------------------------------------------
+  // ----- place (graph.js, renderLabels' solver) -----------------------------------------------------------------------
   // Greedy placement in screen space: higher priority wins, and no text is drawn over another text. A sector's name that
   // finds no free spot may lie over roadmap points (fallback); during a drag such a name is held in its spot (memory).
   // st: collect's candidates. inputs: { k, x, y (the transform), width, height, names (packNames), pass (the frame's,
   // with its lists and flags), overlays ([{ x, y, w, h }] in chart px), widthOf(record) (its widest line's width in CSS
   // px), holding, rooms (checks: the fallback names' count; else graph.js's), reversed (checks: each candidate's
-  // alternatives tried last first), disk (G4: the open disk's items as solids, [{ x, y, tier, owner }]) }.
+  // alternatives tried last first), disk (the open disk's items as solids, [{ x, y, tier, owner }]) }.
   // memory: the hold memory of the solve before ({ k, width, height, spots: Map id → { key, points } }) or null.
   // out (pooled, from placer()): per candidate i (collection order) shown[i], fallback[i], box[4i..4i+3], x[i], y[i]
   // (map units), anchor[i], above[i]; order (indices, in placement order); memory (this solve's, for the next); heldUsed.
@@ -414,7 +414,7 @@
       let count = label.spots, screen = false;
       if (label.follows >= 0) {
         // A follower hangs under the label it follows, flush with its left or right edge, and disappears with it.
-        // (G6 note: this assumes the label followed is placed before its follower, as graph.js's priorities make it.)
+        // (This assumes the label followed is placed before its follower, as graph.js's priorities make it.)
         if (!out.shown[label.follows]) { out.boxed[i] = 1; setBox(i, 0, 0, 0, 0); return; }
         const b = out.box, q = label.follows * 4, bx = b[q], by = b[q + 1], bw = b[q + 2], bh = b[q + 3];
         follow[0] = bx; follow[1] = by + bh + 2; follow[2] = bx + bw - w; follow[3] = by + bh + 2; follow[4] = bx + bw + 6; follow[5] = by;
@@ -486,12 +486,12 @@
     };
     placed.length = 0; missed.length = 0; searching.length = 0; room = rooms;
     placeNames(); holdFallbacks(); searchFallbacks();
-    // Measured before placing (2.1): no solve drops the memory (graph.js drops it after a frame that measured new text).
+    // Measured before placing: no solve drops the memory (graph.js drops it after a frame that measured new text).
     out.memory = { k, width: W, height: H, spots: chosen };
     return out;
   }
 
-  // The name under a point of the box (G2c's picking; DESIGN-V2-G2C.md 2.3): the last box in drawing order that takes the
+  // The name under a point of the box (picking): the last box in drawing order that takes the
   // pointer and holds it, grown by band on each side (the stroke band of its pointer-events: all rect, half a chart px:
   // band = .5 times the box's fit). hits: [{ x, y, w, h, id, kind, takesPointer }] in box px. pick.js tests the same.
   function hitAt(hits, x, y, band = 0) {

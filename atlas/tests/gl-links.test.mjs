@@ -1,4 +1,4 @@
-// The GL renderer's links (atlas/src/gl/links.js; DESIGN-V2-G3.md 3, 10.4) in plain Node, with no GL:
+// The GL renderer's links (atlas/src/gl/links.js) in plain Node, with no GL:
 //   node --test atlas/tests/gl-links.test.mjs
 // list and cut against graph.js's own renderLinks (its source cut down to the part that makes the links, run on random
 // universes), the names and the card's caption against graph.js's templates, the pieces' sag, sub-ranges, the cap, the
@@ -210,7 +210,7 @@ test('fixture: list and cut equal the SVG page\'s links', {skip: !existsSync(FIX
   });
 });
 
-// ----- Performance (DESIGN-V2-G3.md 11): pieces and hit polylines for a region only; exact boxes -----
+// ----- Performance: pieces and hit polylines for a region only; exact boxes -----
 // A region round a random point near a random link (its scale's view grown), the link's parameter range in it.
 function randomRegion(rnd, link) {
   const t = rnd() * 1.2 - .1, p = L.point(link, t), size = Math.exp(rnd() * 8 - 2) * (1 + link.chord * rnd() * .1);
@@ -306,7 +306,7 @@ test('hitLine in a window: its points are the whole line\'s at the same paramete
   }
 });
 
-// ----- G3 review (SONNET-MEDIUM): literals, not the module's own constants; the corners the mutants found -----
+// ----- literals, not the module's own constants; the corners mutation testing found -----
 // A link from (0, 0) to (1000, 0) bent 60 to the left: control (500, 60), bow 60.
 function fixedLink(bend = 60, id = 'roadmap:0') {
   const c = [0, 0, 500, bend, 1000, 0];

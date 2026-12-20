@@ -1,4 +1,4 @@
-// The GL renderer's Mathlib disk (DESIGN-V2-G4.md 7, checkpoint 1.3) in plain Node, with no GL:
+// The GL renderer's Mathlib disk in plain Node, with no GL:
 //   node --test atlas/tests/gl-disk.test.mjs
 // disk.js's tween (easeCubicOut from what was drawn, interrupted mid-way, still, a restart to the same state), the
 // rules' easing, the items drawn (collectDisk's filter) and their rings; scene.js's packDisk; graph.js's leanLabel and
@@ -180,7 +180,7 @@ test('the items drawn and the disk\'s name candidates are the SVG renderer\'s (f
   assert.ok(fixture.cameras.length >= 10 && candidates > 200, fixture.cameras.length + ' cameras, ' + candidates + ' candidates');
 });
 
-// ----- picking (DESIGN-V2-G4.md 4; checkpoint 2) --------------------------------------------------------------------------
+// ----- picking ------------------------------------------------------------------------------------------------------------
 const PK = load(['atlas/src/gl/pass.js', 'atlas/src/gl/pick.js']).TauGLPick;
 // A frame with the disk's items drawn (no marks), the sun at the centre; camera: k, the map's origin at (C, C) in the box.
 function diskFrame({ s = 1, k = 1, sticky = false, fit = 1, links = [], items }) {

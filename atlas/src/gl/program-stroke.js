@@ -1,6 +1,6 @@
-/* Strokes of a width in CSS px (non-scaling strokes): the routes between areas (graph.js, drawGalaxies and paintRoutes;
-   inventory 1.16), shown at .6 while one of their two areas is highlighted, and the roadmaps' figures (renderConstellations;
-   1.18), the lines between a resolved roadmap's layers. Step G3's links share its piece construction (program-link.js).
+/* Strokes of a width in CSS px (non-scaling strokes): the routes between areas (graph.js, drawGalaxies and paintRoutes),
+   shown at .6 while one of their two areas is highlighted, and the roadmaps' figures (renderConstellations),
+   the lines between a resolved roadmap's layers. The links share its piece construction (program-link.js).
 
    Each straight piece (scene.js, packStrokes) is one instanced quad round it. Where a piece meets the next piece of its
    curve the two quads share a mitred edge (each vertex shader builds it from both tangents), so that no pixel is drawn

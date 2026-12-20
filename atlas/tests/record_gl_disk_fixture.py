@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Records the fixture of the GL renderer's Mathlib disk (DESIGN-V2-G4.md 7, checkpoint 1.3): from the SVG renderer's
+"""Records the fixture of the GL renderer's Mathlib disk: from the SVG renderer's
 page, at a dozen cameras (the peek, the open disk framed, finer, with an item selected or hovered, crowded at the rim,
 mid-animation, a phone, a small chart), what its collectDisk was given (the scale, the cull, the item highlighted, the
 thresholds), the items it returned and the names it collected (copied as it pushed them), with the chart's size, the

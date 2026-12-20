@@ -1,9 +1,9 @@
-/* The GL renderer's scene (DESIGN-V2.md D3, D7, D8): the universe packed once, on setUniverse, into typed arrays that
+/* The GL renderer's scene: the universe packed once, on setUniverse, into typed arrays that
    the programs upload as they are. Nothing here runs in a camera frame, and nothing is written onto the universe's
-   objects (D1): what the renderer needs to remember lives in these arrays and the tables beside them.
-   Step G1 packs the background: the field (its stars, the distance rings and the sector rules), the sun, on the
+   objects: what the renderer needs to remember lives in these arrays and the tables beside them.
+   It packs the background: the field (its stars, the distance rings and the sector rules), the sun, on the
    sector map each area's tint, outline and dust, and the landed pull requests' clouds (packLanded, again whenever the
-   landed counts change). Step G2a packs the roadmaps' marks: their layout for the per-frame pass (layoutMarks), their
+   landed counts change); the roadmaps' marks: their layout for the per-frame pass (layoutMarks), their
    instances (packMarks, again whenever progress changes) and the strokes of routes and figures (packStrokes). */
 (function () {
   'use strict';
@@ -12,7 +12,7 @@
 
   const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
 
-  // graph.js's progress colours, copied (D13).
+  // graph.js's progress colours, copied.
   function progressValue(value) { return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : null; }
   function progressColor(value) {
     const progress = progressValue(value);
@@ -88,7 +88,7 @@
   }
 
   // The sector map's areas, in the universe's order: those drawn as wedges (graph.js draws a path for an area with an
-  // outline and an ellipse for any other; the ellipses belong to the other layouts, which step G1a does not draw).
+  // outline and an ellipse for any other; the ellipses belong to the other layouts, which GL does not draw).
   const wedgesOf = universe => (universe.galaxies || []).filter(g => g.outline && g.sector && [g.t0, g.r1, g.b0, g.b1].every(Number.isFinite));
 
   function packPolar(universe) {
@@ -116,7 +116,7 @@
       w.ray(g.b1, g.t0, g.r1, radii, angles, [3, 3, index, 0]);
     });
     ranges.outlines = [first, w.count() - first];
-    // The Mathlib disk (graph.js, drawDisk; DESIGN-V2-G4.md rows 2, 3): its base, a filled circle (kind 4, its alpha
+    // The Mathlib disk (graph.js, drawDisk): its base, a filled circle (kind 4, its alpha
     // .045), then a rule between neighbouring areas (kind 5, .14 between categories, else .06). Both are drawn at the
     // disk's scale and opacity of the frame (uniforms): radii, and the base points, times the scale.
     first = w.count();
@@ -180,8 +180,8 @@
     return { data: table, width: n };
   }
 
-  // ----- the landed pull requests' clouds (graph.js, drawLanded; inventory 1.15) -----
-  // graph.js's generator and cloud, copied (D13): the same seeds give the same points, drawn in the same order (a lump,
+  // ----- the landed pull requests' clouds (graph.js, drawLanded) -----
+  // graph.js's generator and cloud, copied: the same seeds give the same points, drawn in the same order (a lump,
   // two gaussians of four draws, a star inside 1.08 r of the roadmap drawn again at most 8 times), then its brightness.
   const LANDED_AREA = 120;
   const nameHash = text => Array.from(String(text)).reduce((seed, character) => ((seed * 31 + character.charCodeAt(0)) >>> 0), 7);
@@ -235,7 +235,7 @@
     return new Float32Array(out);
   }
 
-  // ----- the sun (graph.js, drawCore; inventory 1.10) -----
+  // ----- the sun (graph.js, drawCore) -----
   // Its place and radius, and its 90 granules from graph.js's seed, as the SVG renderer writes them (centre and radius
   // toFixed(2) map units, opacity toFixed(3)), in units of the sun's radius: (x, y, radius, opacity) each. null without
   // a core (the areas layout).
@@ -252,7 +252,7 @@
     return { id: core.id, x: core.x, y: core.y, r, granules };
   }
 
-  // ----- the roadmaps' marks (step G2a; inventory 1.16-1.18, 1.22, 1.24) -----
+  // ----- the roadmaps' marks -----
   // The objects in the order graph.js's collectScene meets them, which is the order the SVG layers draw them in: the areas
   // in the universe's order, each area's roadmaps in its order, each roadmap's papers and layers in theirs. Every mark
   // has an index in the renderer's state texture (context.js, stateTexture): roadmaps from 0, then layers, then papers.
@@ -299,7 +299,7 @@
     return { roadmaps: roadmaps.map(d => d.node), stars, artefacts, roadmapIndex, starOwner: owner(stars, 'starFirst', 'starCount'), artOwner: owner(artefacts, 'artFirst', 'artCount'), pass };
   }
 
-  // Per instance, each with its index in the state texture (graph.js's colours by progress, copied, D13; packed again when
+  // Per instance, each with its index in the state texture (graph.js's colours by progress, copied; packed again when
   // progress changes):
   //   roadmap: position, (radius in map units, unmapped, index, 0), the beacon's fill, its stroke (rgb, 0)
   //   layer:   position, (radius in map units, has progress, index, its roadmap's index), fill, stroke
@@ -328,7 +328,7 @@
     return { roadmaps: roadmapData, stars: starData, artefacts: artefactData, roadmapIndex };
   }
 
-  // ----- strokes of a width in px: the areas' routes and the roadmaps' figures (inventory 1.16, 1.18) -----
+  // ----- strokes of a width in px: the areas' routes and the roadmaps' figures -----
   // Each straight piece is one instance: its ends (two parts each, map units), the unit tangents of the pieces before and
   // after it (0, 0 where there is none: a butt end), its colour and opacity, and (width in CSS px, kind, owner, other
   // owner). kind 0 a route, shown while one of its two areas (owner, other owner: indices into universe.galaxies) is
@@ -453,7 +453,7 @@
     return { routes, figures, galaxyIndex, areaRoutes, routePaint: Float32Array.of(...rgb('#6f8496'), .6) };
   }
 
-  // ----- the Mathlib disk (graph.js, drawDisk, collectDisk, paintDiskItems; DESIGN-V2-G4.md 1) -----
+  // ----- the Mathlib disk (graph.js, drawDisk, collectDisk, paintDiskItems) -----
   // Its rules, in drawn order: one between each two neighbouring areas (sorted by their first angle), at the middle of the
   // gap, major between categories (no code, or another code than the area before).
   function diskRules(disk) {
@@ -509,7 +509,7 @@
     };
   }
 
-  // ----- the names (step G2b; DESIGN-V2-G2B.md 1.4) -----
+  // ----- the names -----
   // What graph.js's collectScene reads to name each object, once per universe: places, sizes, spots, counts, and each
   // name's lines in every form it can take (wrapped as graph.js wraps them), each line interned to an integer by intern
   // (text-atlas.js, Measure.lineId). Positions, radii, angles and spots are doubles: spotKey compares map-unit floats

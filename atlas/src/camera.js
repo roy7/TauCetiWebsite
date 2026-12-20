@@ -2,7 +2,7 @@
    camera can travel to, and the parent of any place is the next larger one. */
 (function () {
   'use strict';
-  // Both renderers have these (DESIGN-V2.md D1): the SVG one and, where it is loaded, the GL one. Each uses only
+  // Both renderers have these, behind the same surface: the SVG one and, where it is loaded, the GL one. Each uses only
   // members that both offer.
   [window.TauGraph, window.TauGraphGL].filter(Boolean).forEach(Graph => {
     // Travel to the object a view names. A collection of roadmaps is the box

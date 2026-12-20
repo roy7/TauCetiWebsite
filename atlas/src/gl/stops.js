@@ -1,4 +1,4 @@
-/* The GL renderer's keyboard stops (DESIGN-V2-G2C.md 5): a hidden layer of one element per focusable object of the
+/* The GL renderer's keyboard stops: a hidden layer of one element per focusable object of the
    settled scene, in the SVG's Tab order (the sun when the data has a disk, the roadmaps, the layers, the papers, each in
    the scene's order), each with the role, name and description of its SVG mark, placed over its object. The canvas owns
    the layer (aria-owns), so that the stops sit inside the map's group as the SVG's marks do.
@@ -9,14 +9,14 @@
   'use strict';
   let serial = 0;
 
-  // The stops of a frame, in Tab order. input: { disk (G4): the disk's items drawn, [{ id, label, box }], sun: { id, label, title, expanded } or null, ids: { roadmaps, stars,
+  // The stops of a frame, in Tab order. input: { disk: the disk's items drawn, [{ id, label, box }], sun: { id, label, title, expanded } or null, ids: { roadmaps, stars,
   // artefacts } (scene ids), lists: the pass's lists (indices), textsOf(id) → { label, title }, boxOf(id) → { x, y, r }
-  // or null, links (G3): the active object's links in drawn order, [{ id, label, box: { x, y, w, h } }] (the SVG's link
-  // hit paths come after the roadmaps' groups and before the layers': DESIGN-V2-G3.md 7), test: { reversed,
+  // or null, links: the active object's links in drawn order, [{ id, label, box: { x, y, w, h } }] (the SVG's link
+  // hit paths come after the roadmaps' groups and before the layers'), test: { reversed,
   // linksFirst } (checks only) }. → [{ id, kind, label, title, expanded, box }]
   function order(input) {
     const out = [], test = input.test || {};
-    // G4: the disk's items drawn, in its list's order, before the sun (the disk's layer precedes the sun's).
+    // The disk's items drawn, in its list's order, before the sun (the disk's layer precedes the sun's).
     (input.disk || []).forEach(d => out.push({ id: d.id, kind: 'mathlib', label: d.label, title: null, expanded: null, box: d.box }));
     if (input.sun) out.push({ id: input.sun.id, kind: 'core', label: input.sun.label, title: input.sun.title, expanded: input.sun.expanded, box: input.boxOf(input.sun.id) });
     const links = () => (input.links || []).forEach(l => out.push({ id: l.id, kind: 'link', label: l.label, title: null, expanded: null, box: l.box }));
@@ -58,9 +58,9 @@
     return ops;
   }
 
-  // A box written again only when an edge moved 1 px or more (5.2).
+  // A box written again only when an edge moved 1 px or more.
   const moved = (a, b) => !a || !b || Math.abs(a[0] - b[0]) >= 1 || Math.abs(a[1] - b[1]) >= 1 || Math.abs(a[0] + a[2] - b[0] - b[2]) >= 1 || Math.abs(a[1] + a[3] - b[1] - b[3]) >= 1;
-  // A stop's box: a disc { x, y, r }, or a rectangle { x, y, w, h } (a link's, G3), at least a pixel; off the box with none.
+  // A stop's box: a disc { x, y, r }, or a rectangle { x, y, w, h } (a link's), at least a pixel; off the box with none.
   const boxOf = s => !s ? [-2, -2, 1, 1] : s.w !== undefined ? [s.x, s.y, Math.max(1, s.w), Math.max(1, s.h)] : [s.x - s.r, s.y - s.r, Math.max(1, 2 * s.r), Math.max(1, 2 * s.r)];
 
   // The layer in container, its handlers: focus(id, element), blur(id, element), key(id, event).
@@ -70,7 +70,7 @@
     Object.assign(layer.style, { position: 'absolute', inset: '0', pointerEvents: 'none', opacity: '0', overflow: 'clip', contain: 'strict' });
     container.appendChild(layer);
     // The stops' focus, blur and keys, listened for once on the layer (focusin, focusout and keydown bubble from a stop to
-    // it): a refresh that makes thousands of stops (the open disk's items, G4) adds no listeners.
+    // it): a refresh that makes thousands of stops (the open disk's items) adds no listeners.
     const stopOf = event => { const el = event.target; return el && el.__stop && el.parentNode === layer ? el : null; };
     layer.addEventListener('focusin', event => { const el = stopOf(event); if (el) handlers.focus(el.__stop.id, el); });
     layer.addEventListener('focusout', event => { const el = stopOf(event); if (el) handlers.blur(el.__stop.id, el); });
@@ -100,7 +100,7 @@
       layer, elements,
       // The stops made to be entries (order): reused by id, made or removed, written where changed, ordered (plan).
       // rebuild (checks only): every element removed and made again.
-      // unplaced: the boxes are left for the caller to place later (place), as the flush of thousands of stops does (G4).
+      // unplaced: the boxes are left for the caller to place later (place), as the flush of thousands of stops does.
       // A whole refresh of many stops with no stop focused runs on the layer taken out of the page and put back after
       // (perf pass: each element made, removed or moved in a layer in the page costs the page's bookkeeping; out of it,
       // the layer is one change). With a stop focused, in place, so that its focus stays.
@@ -139,7 +139,7 @@
         }
         return ops.length;
       },
-      // A stop's box during a camera move (the focused one: 5.2).
+      // A stop's box during a camera move (the focused one).
       place(id, screen) { const el = elements.get(id); if (el) place(el, boxOf(screen)); },
       label(id, label) { const el = elements.get(id); if (el) attr(el, 'aria-label', label); },
       list() { const out = []; for (let el = layer.firstElementChild; el; el = el.nextElementSibling) if (el.__stop) out.push({ id: el.__stop.id, kind: el.__stop.kind, label: el.getAttribute('aria-label') }); return out; },

@@ -1,4 +1,4 @@
-// The GL renderer's tooltip rules (atlas/src/gl/tooltip.js; DESIGN-V2-G2C.md 6) in plain Node with a stand-in DOM and
+// The GL renderer's tooltip rules (atlas/src/gl/tooltip.js) in plain Node with a stand-in DOM and
 // mocked timers: node --test atlas/tests/gl-tooltip.test.mjs
 import {test, mock} from 'node:test';
 import assert from 'node:assert/strict';

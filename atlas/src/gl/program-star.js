@@ -1,8 +1,8 @@
-/* The layers' stars (graph.js, renderStars; inventory 1.22): a disc of the layer's radius in map units, filled with its
+/* The layers' stars (graph.js, renderStars): a disc of the layer's radius in map units, filled with its
    progress colour (or #1a222c without progress) and stroked on its rim with a non-scaling stroke, 1 px in the progress
    colour, or 1.3 px in NO_PROGRESS dashed 2 px on, 2 px off. Drawn for the layers the per-frame pass shows (those of
    resolved roadmaps near the view), one instanced quad each, in the scene's order. The ring round the active layer
-   (2.2 radii, 1.6 px) is step G2c's, from the state texture's second channel. */
+   (2.2 radii, 1.6 px) comes from the state texture's second channel. */
 (function () {
   'use strict';
   const { CAMERA_GLSL, CAMERA_UNIFORMS, COVERAGE_GLSL, STATE_GLSL, NOWHERE } = window.TauGL;

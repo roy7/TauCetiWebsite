@@ -1,4 +1,4 @@
-/* The Mathlib disk's items (graph.js, renderDiskItems, paintDiskItems; DESIGN-V2-G4.md row 5): each a star that keeps
+/* The Mathlib disk's items (graph.js, renderDiskItems, paintDiskItems): each a star that keeps
    its size on screen, three round dots one over another (a halo 3.4 times the core's width, a glow twice it, the core),
    the halo and glow in the item's glow colour, the core in its core colour (DISK_STAR: a theorem's gold, a
    definition's blue), at opacities by tier (a landmark's halo .09, glow .3, core 1; a header item's halo 0, glow .18,

@@ -1,4 +1,4 @@
-// The GL renderer's names (DESIGN-V2-G2B.md 7.3) in plain Node, with no GL:
+// The GL renderer's names in plain Node, with no GL:
 //   node --test atlas/tests/gl-names.test.mjs
 // The lines: name-styles.js's wrapText and normalizeText against graph.js's own, taken from its source.
 import {test} from 'node:test';
@@ -227,7 +227,7 @@ test('hitAt: the last box taking the pointer that holds the point', () => {
   assert.equal(G.TauGLNames.hitAt(hits, 13, 13), null, 'b takes no pointer');
   assert.equal(G.TauGLNames.hitAt(hits, 20, 20), null);
   assert.equal(G.TauGLNames.hitAt([], 0, 0), null);
-  // The stroke band (DESIGN-V2-G2C.md 2.3): half a chart px round each box, times the box's fit.
+  // The stroke band: half a chart px round each box, times the box's fit.
   assert.equal(G.TauGLNames.hitAt(hits, -.4, 5), null, 'no band by default');
   assert.equal(G.TauGLNames.hitAt(hits, -.4, 5, .5).id, 'a');
   assert.equal(G.TauGLNames.hitAt(hits, -.6, 5, .5), null);

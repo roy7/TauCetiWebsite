@@ -1,4 +1,4 @@
-/* The sun, Mathlib at the centre (graph.js, drawCore; inventory 1.10; D8): drawn procedurally in one quad, so that it
+/* The sun, Mathlib at the centre (graph.js, drawCore): drawn procedurally in one quad, so that it
    is sharp at any scale. Each pixel is worked out as the SVG renderer layers it: the corona (a radial gradient on a
    disc of 2.1 radii), the disc (a gradient darkening to its rim), 90 faint granules and two spots of two discs each.
    SVG gradients blend their stops' colours and opacities apart (not premultiplied), as here; the layers are then laid

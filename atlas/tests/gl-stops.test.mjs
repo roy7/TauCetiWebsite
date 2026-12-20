@@ -1,4 +1,4 @@
-// The GL renderer's keyboard stops (atlas/src/gl/stops.js; DESIGN-V2-G2C.md 5) in plain Node:
+// The GL renderer's keyboard stops (atlas/src/gl/stops.js) in plain Node:
 //   node --test atlas/tests/gl-stops.test.mjs
 // order: the SVG's Tab order (the sun, roadmaps, layers, papers, each in the scene's order) with their names; plan: the
 // moves that bring a layer's children into a new order never move the focused one and reach the order exactly.
@@ -128,7 +128,7 @@ test('the layer: gone stops removed from the DOM, aria-expanded dropped when not
   assert.equal(container.children.length, 0, 'the layer is gone');
 });
 
-// G3 (DESIGN-V2-G3.md 7): the links after the roadmaps and before the layers, with their names; rectangles as boxes.
+// The links after the roadmaps and before the layers, with their names; rectangles as boxes.
 test('links: provider between roadmaps and layers; boxOf takes rectangles; the linksFirst control moves them', () => {
   const links = [{id: 'roadmap:4', label: 'Prerequisite: A to B', box: {x: 10, y: 20, w: 30.5, h: .2}}, {id: 'related:1', label: 'Related plans: A to C', box: null}];
   const out = plain(S.order({...input(), links}));

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Records the fixture of the GL renderer's links (DESIGN-V2-G3.md 10.4) from the SVG renderer's page: at 8 cameras and
+"""Records the fixture of the GL renderer's links from the SVG renderer's page: at 8 cameras and
 6 active objects (the roadmap with the most links, the same with the references on, a layer with links, a paper at two
 zooms, an object with no links, and a coarse page's selected roadmap), the links graph.js draws (ids, path, hit path,
 mid, width, opacity, dash, arrow, aria-label) with the resolved flags of their ends, the card's caption, prefixes, ends

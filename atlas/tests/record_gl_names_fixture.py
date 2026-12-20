@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Records the fixture of the GL renderer's names (DESIGN-V2-G2B.md 7.3): from the SVG renderer's page, fully measured
+"""Records the fixture of the GL renderer's names: from the SVG renderer's page, fully measured
 (every name's lines measured, as the GL renderer measures them), at about ten cameras:
   - the universe's parts the names read (fields, areas, empty sectors, the core; every roadmap; the layers and papers of
     the roadmaps some camera resolves), the chart's size, the camera, thresholds(), framingScale of every field, the

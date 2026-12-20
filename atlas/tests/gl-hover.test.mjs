@@ -1,6 +1,6 @@
-// The GL renderer's hover, click and press rules (DESIGN-V2-G2C.md 3, 9.4) in plain Node:
+// The GL renderer's hover, click and press rules in plain Node:
 //   node --test atlas/tests/gl-hover.test.mjs
-// (1) a hand-made table per rule of graph.js's handlers (1.3, 3.1, 3.2), on fine and coarse pointers; (2) the SVG page's
+// (1) a hand-made table per rule of graph.js's handlers, on fine and coarse pointers; (2) the SVG page's
 // recorded mouse path (record_gl_pick_fixture.py) replayed through the machine with the SVG's own picks; (3) the press's
 // bookkeeping. Each mutation of the machine (its test hooks) must make (1) or (2) fail.
 import {test} from 'node:test';
@@ -75,20 +75,20 @@ const RULES = [
   ['reset: a re-made mark under the mouse is entered again at the next frame', [['reset', ['roadmap']], ['frame', R1]], {g: {hoveredId: null}, under: R1, lastMouse: [50, 50]}, {hoveredId: 'r1'}],
   ['reset: other tiers keep theirs', [['reset', ['roadmap']], ['frame', N1]], {g: {hoveredId: null}, under: N1, lastMouse: [50, 50]}, {hoveredId: null}],
   ['frame: without a mouse position nothing happens', [['frame', R1]], {}, {hoveredId: null}],
-  ['link (G3): its move picks it out away from the hovered node', [['move', L1]], {g: {hoveredId: 'r1'}, under: R1}, {hoveredLinkId: 'star:3', hoveredId: 'r1'}],
-  ['link (G3): leaving it for elsewhere clears both', [['move', null]], {g: {hoveredId: 'r1', hoveredLinkId: 'star:3'}, under: L1}, {hoveredLinkId: null, hoveredId: null}],
-  ['link (G3): leaving it for its hovered roadmap keeps the roadmap', [['move', R1]], {g: {hoveredId: 'r1', hoveredLinkId: 'star:3'}, under: L1}, {hoveredLinkId: null, hoveredId: 'r1'}],
-  ['link (G3): over the hovered node (overHovered) it is not picked out', [['move', L1]], {g: {hoveredId: 'r1', overHovered: () => true}, under: R1}, {hoveredLinkId: null, hoveredId: 'r1'}],
-  ['link (G3): resting after a travel, no pick-out', [['move', L1, 10, 10]], {g: {hoveredId: 'r1', pointerAtTravel: [10, 10]}, under: R1}, {hoveredLinkId: null}],
-  ['link (G3): coarse, its move does nothing and its leave keeps', [['move', L1], ['move', null]], {g: {isCoarse: true, hoveredId: 'r1'}, under: R1}, {hoveredLinkId: null, hoveredId: 'r1'}],
-  ['link (G3): a removed link under the mouse is no leave', [['frame', null, p => p.tier !== 'link']], {g: {hoveredId: 'r1', hoveredLinkId: 'star:3'}, under: L1, lastMouse: [50, 50]}, {hoveredLinkId: 'star:3', hoveredId: 'r1'}],
-  ['card (G3): from a link onto the hovered roadmap\'s card end keeps the roadmap', [['move', pick('card', 'r1')]], {g: {hoveredId: 'r1', hoveredLinkId: 'star:3'}, under: L1}, {hoveredId: 'r1', hoveredLinkId: null}],
-  ['card (G3): from a roadmap onto the card\'s box clears it', [['move', pick('card', null)]], {g: {hoveredId: 'r1'}, under: R1}, {hoveredId: null}],
-  ['card (G3): a move over the card is not leaving the chart (under is the card)', [['move', pick('card', null)]], {g: {}}, {under: null}],
-  ['live (G3): an open pull request has no hover; leaving a roadmap for it clears the roadmap', [['move', pick('live', 'k1')]], {g: {hoveredId: 'r1'}, under: R1}, {hoveredId: null}]
+  ['link: its move picks it out away from the hovered node', [['move', L1]], {g: {hoveredId: 'r1'}, under: R1}, {hoveredLinkId: 'star:3', hoveredId: 'r1'}],
+  ['link: leaving it for elsewhere clears both', [['move', null]], {g: {hoveredId: 'r1', hoveredLinkId: 'star:3'}, under: L1}, {hoveredLinkId: null, hoveredId: null}],
+  ['link: leaving it for its hovered roadmap keeps the roadmap', [['move', R1]], {g: {hoveredId: 'r1', hoveredLinkId: 'star:3'}, under: L1}, {hoveredLinkId: null, hoveredId: 'r1'}],
+  ['link: over the hovered node (overHovered) it is not picked out', [['move', L1]], {g: {hoveredId: 'r1', overHovered: () => true}, under: R1}, {hoveredLinkId: null, hoveredId: 'r1'}],
+  ['link: resting after a travel, no pick-out', [['move', L1, 10, 10]], {g: {hoveredId: 'r1', pointerAtTravel: [10, 10]}, under: R1}, {hoveredLinkId: null}],
+  ['link: coarse, its move does nothing and its leave keeps', [['move', L1], ['move', null]], {g: {isCoarse: true, hoveredId: 'r1'}, under: R1}, {hoveredLinkId: null, hoveredId: 'r1'}],
+  ['link: a removed link under the mouse is no leave', [['frame', null, p => p.tier !== 'link']], {g: {hoveredId: 'r1', hoveredLinkId: 'star:3'}, under: L1, lastMouse: [50, 50]}, {hoveredLinkId: 'star:3', hoveredId: 'r1'}],
+  ['card: from a link onto the hovered roadmap\'s card end keeps the roadmap', [['move', pick('card', 'r1')]], {g: {hoveredId: 'r1', hoveredLinkId: 'star:3'}, under: L1}, {hoveredId: 'r1', hoveredLinkId: null}],
+  ['card: from a roadmap onto the card\'s box clears it', [['move', pick('card', null)]], {g: {hoveredId: 'r1'}, under: R1}, {hoveredId: null}],
+  ['card: a move over the card is not leaving the chart (under is the card)', [['move', pick('card', null)]], {g: {}}, {under: null}],
+  ['live: an open pull request has no hover; leaving a roadmap for it clears the roadmap', [['move', pick('live', 'k1')]], {g: {hoveredId: 'r1'}, under: R1}, {hoveredId: null}]
 ];
 
-// G3: the box's click (4.3) and the clicks with the machine's test hooks.
+// The box's click and the clicks with the machine's test hooks.
 function boxFailures(mtest) {
   const out = [], m = H.create(mtest);
   H.press(m, R1); H.release(m, null, false);
@@ -135,17 +135,17 @@ const CLICKS = [
   ['suppressed after a pinch: a roadmap does nothing', R1, R1, true, null],
   ['suppressed after a pinch: the sun does nothing', C, C, true, null],
   ['suppressed after a pinch: the background still clears', null, null, true, {clear: true}],
-  ['G3: the same link toggles it', L1, L1, false, {toggleLink: 'star:3'}],
-  ['G3: a link suppressed after a pinch does nothing', L1, L1, true, null],
-  ['G3: two links: nothing', L1, LG, false, null],
-  ['G3: an open pull request opens its page', pick('live', 'k1', {url: 'https://x.invalid/1'}), pick('live', 'k1', {url: 'https://x.invalid/1'}), false, {open: 'https://x.invalid/1'}],
-  ['G3: an open pull request opens after a pinch too', pick('live', 'k1', {url: 'https://x.invalid/1'}), pick('live', 'k1', {url: 'https://x.invalid/1'}), true, {open: 'https://x.invalid/1'}],
-  ['G3: a link then the bare map clears', L1, null, false, {clear: true}]
+  ['the same link toggles it', L1, L1, false, {toggleLink: 'star:3'}],
+  ['a link suppressed after a pinch does nothing', L1, L1, true, null],
+  ['two links: nothing', L1, LG, false, null],
+  ['an open pull request opens its page', pick('live', 'k1', {url: 'https://x.invalid/1'}), pick('live', 'k1', {url: 'https://x.invalid/1'}), false, {open: 'https://x.invalid/1'}],
+  ['an open pull request opens after a pinch too', pick('live', 'k1', {url: 'https://x.invalid/1'}), pick('live', 'k1', {url: 'https://x.invalid/1'}), true, {open: 'https://x.invalid/1'}],
+  ['a link then the bare map clears', L1, null, false, {clear: true}]
 ];
 
-test('the rule table (1.3, 3.1) holds', () => { assert.deepEqual(ruleFailures(), []); });
+test('the rule table holds', () => { assert.deepEqual(ruleFailures(), []); });
 
-test('the click table (3.2), the press focus (5.4), the cursor (7)', () => {
+test('the click table, the press focus, the cursor', () => {
   for (const [what, down, up, suppressed, want] of CLICKS) assert.deepEqual(H.clickAction(down, up, suppressed), want, what);
   assert.equal(H.pressFocus(R1), 'r1'); assert.equal(H.pressFocus(S1), 's1'); assert.equal(H.pressFocus(A1), 'a1'); assert.equal(H.pressFocus(C), 'core');
   assert.equal(H.pressFocus(N1), null); assert.equal(H.pressFocus(null), null);
@@ -239,8 +239,8 @@ test('the recorded SVG path replays through the machine', {skip: !fixture && 'no
 // The controls: each mutation must make the rule table or the replay fail.
 for (const [name, mtest] of [['pointerResting always false', {noResting: true}], ['keepsHover applied to a name\'s leave', {keepOnNames: true}],
   ['a name\'s leave without !coarse', {namesIgnoreCoarse: true}], ['the sun\'s peek-closing leave dropped', {noPeekClose: true}], ['removal by cull as a leave', {removalLeaves: true}],
-  ['G3: a link\'s leave without keepsHover', {linkLeaveNoKeep: true}], ['G3: an open pull request\'s click suppressed by a pinch', {liveSuppressed: true}],
-  ['G3: the card taken as leaving the chart', {cardAsOut: true}], ['G3: no cancel on a box click', {noBoxCancel: true}]]) {
+  ['a link\'s leave without keepsHover', {linkLeaveNoKeep: true}], ['an open pull request\'s click suppressed by a pinch', {liveSuppressed: true}],
+  ['the card taken as leaving the chart', {cardAsOut: true}], ['no cancel on a box click', {noBoxCancel: true}]]) {
   test(`control: ${name} fails`, () => {
     const failures = ruleFailures(mtest).concat(fixture ? replayFailures(mtest) : []);
     assert.ok(failures.length > 0, 'the mutation went unnoticed');
@@ -287,8 +287,8 @@ test('out: the last place kept when the mouse goes onto something over the chart
   assert.equal(w.hoveredId, null); assert.equal(w.disk, 'peek'); assert.equal(w.changed, true, 'the disk asked to peek is a change');
 });
 
-// ----- G3 review (SONNET-MEDIUM): the link rows the mutants found untested -----
-test('G3 links: the target end keeps the hover; no pick-out while dragging; a link hover alone is a change; undefined is none', () => {
+// ----- the link rows mutation testing found untested -----
+test('links: the target end keeps the hover; no pick-out while dragging; a link hover alone is a change; undefined is none', () => {
   // keepsHover for a link whose target (not source) is the hovered object.
   assert.equal(RAW.keepsHover({hoveredId: 'r9'}, L1), true);
   assert.equal(RAW.keepsHover({hoveredId: 'r1'}, L1), true);
@@ -308,7 +308,7 @@ test('G3 links: the target end keeps the hover; no pick-out while dragging; a li
   assert.equal(w.hoveredLinkId, null); assert.equal(w.changed, false);
 });
 
-test('G3: a press on a link focuses its stop; the cursor over an open pull request\'s star is the pointer', () => {
+test('a press on a link focuses its stop; the cursor over an open pull request\'s star is the pointer', () => {
   assert.equal(RAW.pressFocus(L1), 'star:3');
   assert.equal(RAW.STOP.has('link'), true);
   assert.equal(RAW.cursorOf(pick('live', '7@c3', {url: 'https://x/7'})), 'pointer');

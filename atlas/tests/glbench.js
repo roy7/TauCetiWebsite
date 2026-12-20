@@ -1,9 +1,10 @@
-/* Atlas GL zoom bench. Open the atlas with #renderer=gl, then in the console:  import('/v2-sun/glbench.js')
+/* Atlas GL zoom bench. Open the atlas with #renderer=gl, then in the console import this file
+   where it is served, e.g.  import('/glbench.js')
    About 4 minutes; keep the tab visible and the mouse off the map. Results: the overlay's table, its "copy results"
    button (JSON), and the console. It drives the camera itself with wheel events on the chart (d3-zoom's own path),
    one tick every 33 ms, the same way every time, and times each frame with the renderer's timing() (main-thread ms per
    phase, GPU ms per frame with EXT_disjoint_timer_query_webgl2). Each configuration changes one thing against the
-   baseline (a draw pass off, the map cache off, half the device pixel ratio). G4: two Mathlib disk scenarios (E: zoom in
+   baseline (a draw pass off, the map cache off, half the device pixel ratio). Two Mathlib disk scenarios (E: zoom in
    the open disk; F: the sun clicked open and shut) with their own configurations. window.glbenchOnly = 'E,F' before
    the import runs those alone (about 1 minute). The eased wheel (graph-gl.js, easedWheel) is off while the bench runs,
    so that a tick is one camera step as before; window.glbenchEase = true before the import keeps it on. */
@@ -61,7 +62,7 @@
     }],
     // The work done when a zoom comes to rest: the keyboard stops' layer, and the page's panels (app.js, onFocus).
     ['stops off', () => [patch(g, 'scheduleStops', noop)]],
-    // G4: the Mathlib disk's drawing (its passes; its list, names and stops are still made).
+    // The Mathlib disk's drawing (its passes; its list, names and stops are still made).
     ['disk drawing off', () => [patch(g, 'drawDisk', noop)]],
     ['panel off', () => g.options && g.options.onFocus ? [patch(g.options, 'onFocus', noop)] : []]
   ];
@@ -87,7 +88,7 @@
     // last event), from the overview about a point off the centre.
     ['D bursts with pauses', null, 'offset', 6, 250]
   ];
-  // G4, the Mathlib disk (DESIGN-V2-G4.md 8): E, the open disk from its framing to 12 times it and back about its
+  // The Mathlib disk: E, the open disk from its framing to 12 times it and back about its
   // densest area's middle; F, the sun clicked every 1.2 s (the disk opens with its travel, then closes back to the
   // overview): the opening's frames, its names' first frame and the stops' refresh after it.
   const disk = g.universe.disk;

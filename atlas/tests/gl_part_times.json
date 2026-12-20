@@ -1,5 +1,5 @@
 {
- "_note": "seconds per part (software: rh-b 8 cores, jobs 4, unpinned, quiet, 2026-12-16 baseline; marks/names pieces unknown: run first). run_gl_parts.py --times FILE writes measured walls back.",
+ "_note": "seconds per part (software: 8 cores, jobs 4, unpinned, quiet, 2026-12-16 baseline; marks/names pieces unknown: run first). run_gl_parts.py --times FILE writes measured walls back.",
  "equivalence software": {
   "camera": 38,
   "click-across": 83,

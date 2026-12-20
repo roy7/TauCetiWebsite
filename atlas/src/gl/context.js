@@ -1,11 +1,11 @@
-/* The GL renderer's drawing surface (DESIGN-V2.md D2, D5, D9): a WebGL2 context on a canvas that fills the chart's box,
+/* The GL renderer's drawing surface: a WebGL2 context on a canvas that fills the chart's box,
    its size in device pixels, the loss and return of the context, frames on demand, and what the programs share (the
    camera, coverage, the speck passes' texture). Plain WebGL2, no library. Loaded before the programs and graph-gl.js. */
 (function () {
   'use strict';
 
   // The page draws opaque (the map's background is filled every frame), with no depth or stencil: marks are drawn in
-  // painter's order (D8) and their edges are antialiased by coverage in the fragment shaders, so the canvas needs no
+  // painter's order and their edges are antialiased by coverage in the fragment shaders, so the canvas needs no
   // multisampling either. preserveDrawingBuffer stays off: a frame is drawn whole every time.
   const ATTRIBUTES = { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: true, preserveDrawingBuffer: false, powerPreference: 'default' };
 
@@ -104,14 +104,14 @@
     return texture;
   }
 
-  // A double split into two floats whose sum is the double to about 48 bits (D7): the shaders subtract the camera
+  // A double split into two floats whose sum is the double to about 48 bits: the shaders subtract the camera
   // from each part separately, so a point at zone 10 seen at scale 900 keeps sub-pixel precision.
   const high = value => Math.fround(value);
   const low = value => value - Math.fround(value);
 
-  // Frames on demand (D9): request() asks for one animation frame however often it is called before that frame comes;
+  // Frames on demand: request() asks for one animation frame however often it is called before that frame comes;
   // the frame calls draw() only if something asked since the last draw. Nothing runs while nothing changes.
-  // Two kinds of request (DESIGN-V2-G3.md 8.2): 'map' (the default: every change of the map, its camera, state, hover,
+  // Two kinds of request: 'map' (the default: every change of the map, its camera, state, hover,
   // size, names, links, card) asks for the map part and the top part; 'top' (the open pull requests' stars) the top
   // part only. The frame's draw is told 'map' if a map request is pending, else 'top'; a top-only frame never clears a
   // pending map request, so one that comes while a top frame is queued is drawn in that same callback.
@@ -131,7 +131,7 @@
     start() { this.stopped = false; }
   }
 
-  // The map's layers drawn into a texture only when they change (DESIGN-V2-G3.md 8.2): one RGBA8 texture of the drawing
+  // The map's layers drawn into a texture only when they change: one RGBA8 texture of the drawing
   // buffer's size (NEAREST, CLAMP_TO_EDGE) and its framebuffer. Every mark is antialiased by coverage in its shader and
   // the context has no multisampling, so the map drawn here with the same viewport, blending and clear is the same
   // bytes as drawn into the canvas; each frame copies it 1:1 (copy). ensure(width, height): true when it was made
@@ -213,7 +213,7 @@ void main() { colour = u_linear > .5 ? texture(u_map, (gl_FragCoord.xy + .5) / u
 
   // The camera every vertex shader uses. u_camHi + u_camLo is the map point at the chart's centre, in two parts; a
   // position in two parts minus it, part by part, is small and exact near the view whatever the scale, and only then
-  // multiplied by the scale (D7). Screen positions are CSS pixels of the chart (this.width by this.height, top-left 0, 0);
+  // multiplied by the scale. Screen positions are CSS pixels of the chart (this.width by this.height, top-left 0, 0);
   // u_px is device pixels per CSS pixel (the drawing buffer over the chart's size).
   const CAMERA_GLSL = `
 uniform vec2 u_camHi;
@@ -249,7 +249,7 @@ float discCover(float d, float r) { float e = max(r, .75); return clamp(sqrt(e *
   // missed. Returns the vertex's screen place; place: (along, across) the piece in CSS px from its start, for the
   // fragment's coverage; len: the piece's length in px. Shared by the routes' and figures' strokes (program-stroke.js)
   // and the links (program-link.js).
-  // The specks' spread (graph-gl.js, speckSpread; speed audit row 8): a speck of the dust or the landed clouds is drawn at
+  // The specks' spread (graph-gl.js, speckSpread): a speck of the dust or the landed clouds is drawn at
   // its class's width times sqrt(.35 + 1.3 u), u in [0, 1) from a hash of its map place (the high floats of a_pos), so
   // that its area, and so its light, is spread evenly over .35 to 1.65 of its class's, the mean unchanged; on 0 or 1.
   // The same in JS (speckHash, speckWidth) for the Node tests. SPREAD_MAX: the widest, for the textures' margins.
@@ -334,8 +334,8 @@ vec2 strokePiece(vec2 corner, vec2 s0, vec2 s1, vec4 joins, float width, out vec
     };
   }
 
-  // The marks' state (step G2a on): two bytes for each mark, read by its shader with texelFetch at its index (STATE_GLSL).
-  // The first is the per-frame pass's level of detail (pass.js: shown, resolved), the second the highlight (step G2c).
+  // The marks' state: two bytes for each mark, read by its shader with texelFetch at its index (STATE_GLSL).
+  // The first is the per-frame pass's level of detail (pass.js: shown, resolved), the second the highlight.
   // Rows of STATE_WIDTH marks. bytes: the copy kept on the CPU; upload() sends it whole after a change.
   const STATE_WIDTH = 1024;
   function stateTexture(gl, count) {
@@ -352,7 +352,7 @@ vec2 strokePiece(vec2 corner, vec2 s0, vec2 s1, vec4 joins, float width, out vec
         gl.bindTexture(gl.TEXTURE_2D, texture); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
         gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, STATE_WIDTH, height, gl.RG_INTEGER, gl.UNSIGNED_BYTE, bytes);
       },
-      // One mark's two bytes (the highlight's change: DESIGN-V2-G2C.md 4).
+      // One mark's two bytes (the highlight's change).
       uploadOne(i) {
         gl.bindTexture(gl.TEXTURE_2D, texture); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
         gl.texSubImage2D(gl.TEXTURE_2D, 0, i % STATE_WIDTH, Math.floor(i / STATE_WIDTH), 1, 1, gl.RG_INTEGER, gl.UNSIGNED_BYTE, bytes.subarray(i * 2, i * 2 + 2));

@@ -5,12 +5,12 @@
                   [--times FILE] [--shards N] [--pin] [--stop] [--software | --gpu] [--svg-refs MODE]
                   [--svg-refs-check N] [SUITE ARGS...]
 
-Everyday runs (test speed batch 3). NEITHER IS A GATE: the full run (every part, G3's and equivalence-g3 included)
+Everyday runs. NEITHER IS A GATE: the full run (every part, the link and disk parts and equivalence-links included)
 stays the gate before a commit goes out.
   --changed [BASE]  the parts the files changed against BASE touch (select_gl_parts.py, the map gl_parts_map.json;
                     default BASE: the merge-base with the tracked branch, else HEAD~1; A..B for two commits): prints
                     what was selected and why. A file not in the map, or a shared file, selects everything (every
-                    G1-G2c part, G3's parts and every equivalence-g3 sequence). Needs git (run it where the worktree
+                    part and every equivalence-links sequence). Needs git (run it where the worktree
                     is; --list prints the selection as --parts and exits, for a run elsewhere).
   --smoke           a fixed short set touching every layer once (SMOKE_PARTS: each GL suite part stops after its
                     first camera, validate_gl_browser.py --smoke; one equivalence sequence). Plays recorded SVG
@@ -30,7 +30,7 @@ back to FILE (the mode's own entry: software or gpu).
 
 GPU or software: on the machine's GPU by default when it has one (an NVIDIA device, or a DRM render node
 /dev/dri/renderD*), in the Chrome at --chrome or $GL_CHROME (else Playwright's own); --software draws in SwiftShader
-(the thresholds were measured there: the milestone gate), --gpu asks for the GPU. Each mode has its own recorded SVG
+(the thresholds were measured there), --gpu asks for the GPU. Each mode has its own recorded SVG
 references and its own measured times.
 
 Recorded SVG references (svg_tape.py): --svg-refs MODE (auto, record, use, off; default auto) goes to every part and
@@ -47,21 +47,22 @@ the page URL), on the GPU Chrome with --gpu; one check, passed when the script e
 
 --pin (software runs): each part pinned to its own share of the cores this runner may use (its affinity, e.g.
 taskset -c 64-71): N slots of cores/N each; when no part is waiting, the cores of finished slots go to the parts still
-running. Off by default: measured on rh-b (8 cores, jobs 4) every part about twice as slow with 2 cores each.
+running. Off by default: measured on an 8-core machine (jobs 4) every part about twice as slow with 2 cores each.
 marks and names run as their pieces (marks-core/-deep/-variants, names-place/-more/-atlas) when --jobs is 6 or more: each
 piece repeats its pages' setup (+81 s of work for marks), so on 8 cores at jobs 4, where the run is bound by total
-work, whole parts are as fast (rh-b: 2350 s with pieces vs 2331 whole); with more cores the pieces shorten the
+work, whole parts are as fast (2350 s with pieces vs 2331 whole); with more cores the pieces shorten the
 longest part (names 2060 s).
 Starts are 2.5 s apart (the first N), so that N browsers do not all start at once.
 
-Equivalence (DESIGN-V2-G2C.md 9.3, DESIGN-V2-G3.md 10): --parts equivalence-g3 runs every scope g3 sequence of
-validate_equivalence_browser.py --renderers svg,gl --site SITE --scope g3 [--gpu] in --shards N processes (default: the
+Equivalence: --parts equivalence-links runs every scope links sequence of
+validate_equivalence_browser.py --renderers svg,gl --site SITE --scope links [--gpu] in --shards N processes (default: the
 jobs), each given a balanced --only list (by the sequences' measured seconds, else their step counts); SITE is the
 folder that holds the page's atlas/ (from the page URL in SUITE ARGS). A shard that stops on an error leaves its later
 sequences unrun: those run again, each in a process of its own. Each sequence is reported as a part of its own
-(equivalence-g3:SEQ) from the shard's --report; a sequence passed only with more than a tenth of its steps' names
-re-placed (Run.measured) fails, as it did when each sequence ran in a process of its own. equivalence-g3:SEQ runs one
-sequence; equivalence-gl / equivalence-gl:SEQ the same for scope g2c.
+(equivalence-links:SEQ) from the shard's --report; a sequence passed only with more than a tenth of its steps' names
+re-placed (Run.measured) fails, as it did when each sequence ran in a process of its own. equivalence-links:SEQ runs one
+sequence; equivalence-gl / equivalence-gl:SEQ the same for scope picking (no links, no disk items), and
+equivalence-disk / equivalence-disk:SEQ for scope disk (the links' sequences and the disk's).
 """
 import glob
 import json
@@ -75,40 +76,40 @@ import tempfile
 import time
 from pathlib import Path
 
-# The default parts (G1-G2c), longest first when no measured times are known (software, 2026-12-10, 16 processes on 72
+# The default parts, longest first when no measured times are known (software, 2026-12-10, 16 processes on 72
 # cores: marks 1428 s, screenshots 1089, clouds 1006, pixels 539, camera 285, export 284, fallback 134, session 104,
 # shapes 12; names 2446 at 6 processes, 2026-12-15). marks runs as its three pieces, names as two; names timing and hover
 # cost are timing parts (TIMING_PARTS).
 PARTS = ['names-more', 'names-place', 'names-atlas', 'clouds', 'screenshots', 'namepix', 'marks-variants', 'marks-core', 'marks-deep', 'pixels', 'picking', 'stops', 'export', 'camera',
          'highlight', 'fallback', 'session', 'shapes']
-# Step G3's parts (DESIGN-V2-G3.md 10.2): --parts g3.
-PARTS_G3 = ['links', 'live', 'card', 'picking-links', 'stops-links', 'fboidentity', 'picking-live', 'linkmeasure', 'liveclock']  # longest first (software, rh-b 2026-12-16)
-# Step G4's parts (DESIGN-V2-G4.md 7): --parts g4.
-PARTS_G4 = ['disk', 'disk-pointer']
+# The parts of links, the link card and open pull requests' stars: --parts link-parts.
+PARTS_LINKS = ['links', 'live', 'card', 'picking-links', 'stops-links', 'fboidentity', 'picking-live', 'linkmeasure', 'liveclock']  # longest first (software, 2026-12-16)
+# The Mathlib disk's parts: --parts disk-parts.
+PARTS_DISK = ['disk', 'disk-pointer']
 # Other browser checks run as parts of their own: sticky (validate_gl_sticky_browser.py SITE [--chrome GL_CHROME with
 # --gpu]: GL's sticky focus option, on and off against SVG; passes when its exit status is 0). In the full run.
 OTHER_PARTS = ['sticky']
 # Timing checks: run alone, one at a time (--with-timing, --parts timing).
 TIMING_PARTS = ['hovercost', 'namestiming', 'livetiming']
-ALIASES = {'g3': PARTS_G3, 'g4': PARTS_G4, 'timing': TIMING_PARTS}
+ALIASES = {'link-parts': PARTS_LINKS, 'disk-parts': PARTS_DISK, 'timing': TIMING_PARTS}
 PIECES = {'marks': ['marks-core', 'marks-deep', 'marks-variants'], 'names': ['names-place', 'names-more', 'names-atlas']}
 HERE = Path(__file__).resolve().parent
 TIMES = HERE / 'gl_part_times.json'
-# The sequences of the checker's scope g2c (validate_equivalence_browser.py, G2C_LEAST).
+# The sequences of the checker's scope picking (validate_equivalence_browser.py, PICKING_LEAST).
 EQUIVALENCE = ['overview', 'names', 'stars', 'focus', 'selected', 'tauceti', 'camera', 'coarse-focus-selected', 'same-frame',
                'hover-travel', 'touch-hits', 'pinch', 'click-across', 'focus-press', 'keys', 'tooltips', 'tooltips-phone']
-# The sequences of scope g3 (DESIGN-V2-G3.md 10.1) and their steps (G3_LEAST): the shards' weights when no seconds are known.
-EQUIVALENCE_G3 = {'overview': 17, 'names': 22, 'stars': 11, 'focus': 14, 'selected': 18, 'tauceti': 10, 'camera': 10, 'phone': 4, 'coarse-focus-selected': 13,
-                  'same-frame': 7, 'hover-travel': 32, 'touch-hits': 49, 'pinch': 4, 'click-across': 36, 'focus-press': 12, 'keys': 13, 'tooltips': 11,
-                  'tooltips-phone': 2, 'references': 9, 'paper-links': 16, 'link-card': 23, 'link-keys': 17, 'live': 13}
-# Scope g4 (DESIGN-V2-G4.md 7): g3's and the disk's two sequences (their least step counts: the checker's own).
-EQUIVALENCE_G4 = {**EQUIVALENCE_G3, 'disk': 16, 'disk-active-items': 26}
+# The sequences of scope links and their steps (LINKS_LEAST): the shards' weights when no seconds are known.
+EQUIVALENCE_LINKS = {'overview': 17, 'names': 22, 'stars': 11, 'focus': 14, 'selected': 18, 'tauceti': 10, 'camera': 10, 'phone': 4, 'coarse-focus-selected': 13,
+                     'same-frame': 7, 'hover-travel': 32, 'touch-hits': 49, 'pinch': 4, 'click-across': 36, 'focus-press': 12, 'keys': 13, 'tooltips': 11,
+                     'tooltips-phone': 2, 'references': 9, 'paper-links': 16, 'link-card': 23, 'link-keys': 17, 'live': 13}
+# Scope disk: the links scope's and the disk's two sequences (their least step counts: the checker's own).
+EQUIVALENCE_DISK = {**EQUIVALENCE_LINKS, 'disk': 16, 'disk-active-items': 26}
 STAGGER = 2.5  # seconds between the first starts
 # --smoke: one camera's picture per layer (base map, clouds, marks, rings, names, links, open pull requests, the card),
 # one pick per tier (marks and names, links, live stars), the keyboard stops, one equivalence sequence. Each GL suite part
 # runs with --smoke (validate_gl_browser.py SMOKE_UNTIL: it ends after its first camera's checks).
 SMOKE_PARTS = ['screenshots', 'clouds', 'marks-core', 'highlight', 'namepix', 'names-place', 'picking', 'stops', 'links',
-               'picking-links', 'card', 'live', 'picking-live', 'disk', 'equivalence-g3:overview']
+               'picking-links', 'card', 'live', 'picking-live', 'disk', 'equivalence-links:overview']
 
 
 def expand(parts, pieces=True):
@@ -120,10 +121,10 @@ def expand(parts, pieces=True):
             out += PIECES[p]
         elif p == 'equivalence-gl':
             out += ['equivalence-gl:' + e for e in EQUIVALENCE]
-        elif p == 'equivalence-g3':
-            out += ['equivalence-g3:' + e for e in EQUIVALENCE_G3]
-        elif p == 'equivalence-g4':
-            out += ['equivalence-g4:' + e for e in EQUIVALENCE_G4]
+        elif p == 'equivalence-links':
+            out += ['equivalence-links:' + e for e in EQUIVALENCE_LINKS]
+        elif p == 'equivalence-disk':
+            out += ['equivalence-disk:' + e for e in EQUIVALENCE_DISK]
         else:
             out.append(p)
     return list(dict.fromkeys(out))
@@ -145,13 +146,13 @@ def gpu_present():
 
 
 def command(part, args, report=None):
-    """part: a GL suite part, sticky, or equivalence-g3:A,B,C (one process for those sequences; scope g2c for equivalence-gl:)."""
+    """part: a GL suite part, sticky, or equivalence-links:A,B,C (one process for those sequences; scope picking for equivalence-gl:)."""
     if part == 'sticky':
         chrome = (args[args.index('--chrome') + 1] if '--chrome' in args else os.environ.get('GL_CHROME')) if '--gpu' in args else None
         return [sys.executable, str(HERE / 'validate_gl_sticky_browser.py'), str(site_of(args)), *(['--chrome', chrome] if chrome else [])]
-    if not part.startswith(('equivalence-gl:', 'equivalence-g3:', 'equivalence-g4:')):
+    if not part.startswith(('equivalence-gl:', 'equivalence-links:', 'equivalence-disk:')):
         return [sys.executable, str(HERE / 'validate_gl_browser.py'), '--only', part, *args]
-    return [sys.executable, str(HERE / 'validate_equivalence_browser.py'), '--renderers', 'svg,gl', '--site', str(site_of(args)), '--scope', 'g3' if part.startswith('equivalence-g3:') else 'g4' if part.startswith('equivalence-g4:') else 'g2c',
+    return [sys.executable, str(HERE / 'validate_equivalence_browser.py'), '--renderers', 'svg,gl', '--site', str(site_of(args)), '--scope', 'links' if part.startswith('equivalence-links:') else 'disk' if part.startswith('equivalence-disk:') else 'picking',
             '--only', part.split(':', 1)[1], *(['--report', str(report)] if report else []), *(['--gpu'] if '--gpu' in args else []),
             *(['--svg-refs', args[args.index('--svg-refs') + 1]] if '--svg-refs' in args else []),
             *(['--chrome', args[args.index('--chrome') + 1] if '--chrome' in args else os.environ['GL_CHROME']]
@@ -207,10 +208,10 @@ def is_rev(text):
 def changed_parts(base, jobs, with_timing):
     """--changed: the parts selected (select_gl_parts.py), as names for this runner."""
     import select_gl_parts
-    got, _ = select_gl_parts.select(base, all_seqs=list(EQUIVALENCE_G3), out=lambda t: print(t, flush=True))
+    got, _ = select_gl_parts.select(base, all_seqs=list(EQUIVALENCE_LINKS), out=lambda t: print(t, flush=True))
     if got == select_gl_parts.EVERYTHING:
-        got = PARTS + PARTS_G3 + PARTS_G4 + OTHER_PARTS + ['equivalence-g3']
-        print('selected: everything (G1-G2c, G3, G4, sticky, equivalence-g3)', flush=True)
+        got = PARTS + PARTS_LINKS + PARTS_DISK + OTHER_PARTS + ['equivalence-links']
+        print('selected: everything (every part, sticky, equivalence-links)', flush=True)
     timing = [p for p in got if p in TIMING_PARTS]
     if timing and not with_timing:
         print('timing parts selected but not run (add --with-timing on a quiet machine): ' + ', '.join(timing), flush=True)
@@ -275,16 +276,16 @@ def main():
 
     # Equivalence sequences: shards (one process each) of balanced --only lists.
     jobs_list = []
-    for scope in ('equivalence-g3', 'equivalence-g4', 'equivalence-gl'):
+    for scope in ('equivalence-links', 'equivalence-disk', 'equivalence-gl'):
         seqs = [p.split(':', 1)[1] for p in parts if p.startswith(scope + ':')]
         if not seqs:
             continue
         parts = [p for p in parts if not p.startswith(scope + ':')]
         eq_times = known.get('equivalence ' + mode, {})
-        weight = lambda s: eq_times.get(s, EQUIVALENCE_G4.get(s, 10) * 3.)
+        weight = lambda s: eq_times.get(s, EQUIVALENCE_DISK.get(s, 10) * 3.)
         for group in (shard(seqs, weight, shards) if len(seqs) > 1 else [seqs]):
             jobs_list.append(('%s:%s' % (scope, ','.join(group)), sum(weight(s) for s in group)))
-    order = {p: i for i, p in enumerate(PARTS + PARTS_G3 + PARTS_G4 + OTHER_PARTS)}
+    order = {p: i for i, p in enumerate(PARTS + PARTS_LINKS + PARTS_DISK + OTHER_PARTS)}
     jobs_list += [(p, measured.get(p, math.inf)) for p in parts]
     # Longest first; unknown parts (inf) first, in the built-in order.
     jobs_list.sort(key=lambda j: (-j[1], order.get(j[0], -1)))
@@ -305,7 +306,7 @@ def main():
     def start(part, slot):
         count[0] += 1
         # A short folder (p1, p2, ...): Chrome refuses a singleton socket path over 107 characters, and a GPU
-        # Chrome's lies under TMPDIR, so a folder named after a long part (equivalence-g3:coarse-focus-selected)
+        # Chrome's lies under TMPDIR, so a folder named after a long part (equivalence-links:coarse-focus-selected)
         # under a run's own temp folder made it too long.
         tmp = base / ('p%d' % count[0])
         tmp.mkdir(parents=True, exist_ok=True)

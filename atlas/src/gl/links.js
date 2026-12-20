@@ -1,10 +1,10 @@
-/* The GL renderer's links (DESIGN-V2-G3.md 3): the curved lines of the active object as graph.js's renderLinks makes
+/* The GL renderer's links: the curved lines of the active object as graph.js's renderLinks makes
    them (which exist, their curve, the hit curve's cut at both ends, their names), and their geometry for the GPU: the
    curve in straight pieces by parameter, the pieces packed as instances of program-link.js, the hit polylines, the
    dashed links clipped to the view. Pure: no DOM, no GL, so that the Node tests run it (atlas/tests/gl-links.test.mjs). */
 (function () {
   'use strict';
-  // The pieces' sag in px at the level's scale: drawn (the routes' rule, G2a) and for picking.
+  // The pieces' sag in px at the level's scale: drawn (the routes' rule) and for picking.
   const DRAW_SAG = .25, HIT_SAG = .05;
   // Pieces of one link at most; instances of all links at most (pieces and heads; the focus band's tail comes after).
   const PIECES_MAX = 1024, LINK_PIECES_MAX = 65536;
@@ -41,10 +41,10 @@
       ends: [{ r: (s && s.r) || 0, roadmap: !!s && s.level === 'constellation', star: !!s && s.level === 'star' }, { r: (t && t.r) || 0, roadmap: !!t && t.level === 'constellation', star: !!t && t.level === 'star' }] };
   }
 
-  // The active object's links, in graph.js's order (DESIGN-V2-G3.md 1.1). k enters only through a paper link's gap. An
+  // The active object's links, in graph.js's order. k enters only through a paper link's gap. An
   // edge with an end missing from the universe is skipped (graph.js would throw; the data never has one). test (checks
   // only, graph.testLinks): { bend } a factor on every bend, { gap } a paper link's gap in px (11), { none } no links at
-  // all (the parts of steps G1-G2c, whose SVG pages draw none: NO_LINKS, or the link layer hidden).
+  // all (the browser checks whose SVG pages draw none: NO_LINKS, or the link layer hidden).
   function list(universe, edgeIndex, activeId, k, showReferences, test) {
     const out = [], byId = universe.byId, node = activeId == null ? null : byId.get(activeId), T = test || {}, B = T.bend || 1, GAP = T.gap || 11;
     if (!node || T.none) return out;
@@ -103,7 +103,7 @@
     return [w(c[0], c[2], c[4]), w(c[1], c[3], c[5])];
   }
 
-  // Pieces by parameter (3.2): a quadratic's second derivative is constant, so n equal steps in t sag |bow| / (2 n²)
+  // Pieces by parameter: a quadratic's second derivative is constant, so n equal steps in t sag |bow| / (2 n²)
   // map units each; at screen scale `scale` (k · fit) n is the least with that under `sag` px, 8 to PIECES_MAX; a
   // straight link is one piece.
   function pieceCount(link, scale, sag) {
@@ -119,7 +119,7 @@
   // Each link's piece count at scale, scaled down together so that what is made stays within max: the heads and each
   // link's pieces, all of them, or with windows (per link [a, b] (windowOf), or null: none) only those its window
   // overlaps (a reference's: all). So the cap is on what a region's build makes, not on the links' whole length: at a
-  // deep scale the pieces in view keep their sag while the region's fit (DESIGN-V2-G3.md 3.2, 11). A link keeps one
+  // deep scale the pieces in view keep their sag while the region's fit. A link keeps one
   // piece at least; a window's end pieces can need a second pass.
   function counts(links, scale, sag, max, windows) {
     const n = Int32Array.from(links, l => pieceCount(l, scale, sag));
@@ -324,7 +324,7 @@
   }
   const prefixes = link => ['', link.reference ? '↔ ' : '→ '];
 
-  // A link's look (1.2): { colour, opacity, width (px), dash, arrow } for its state. test (checks only, graph.testLinks):
+  // A link's look: { colour, opacity, width (px), dash, arrow } for its state. test (checks only, graph.testLinks):
   // { width, opacity, others, hovered, selectedColour } factors and switches that the controls must catch.
   function look(link, selectedId, hoveredId, test) {
     const t = test || {}, chosen = link.id === selectedId, near = link.id === hoveredId;

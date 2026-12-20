@@ -1,4 +1,4 @@
-/* The open pull requests' stars in the GL renderer (DESIGN-V2-G3.md 8.1): where each is placed and how it looks at a
+/* The open pull requests' stars in the GL renderer: where each is placed and how it looks at a
    time, as graph.js's drawLive and starLook have it, from clocks rather than CSS. Pure: no DOM, no GL, so that the Node
    tests run it against graph.js's own functions (atlas/tests/gl-live.test.mjs).
 
@@ -11,7 +11,7 @@
   'use strict';
   const LIVE_STAR = [[0, '#fffbe8', 1], [.14, '#ffe27a', .95], [.36, '#ffa13b', .62], [.66, '#ff5a2b', .24], [1, '#ff3a1e', 0]];
   const LIVE_HALO = 5.5, LIVE_CORE = 1.15, LIVE_CORE_FILL = '#fff3c4', LIVE_STILL = .85, LIVE_FPS = 15;
-  // graph.js's, copied (D13).
+  // graph.js's, copied.
   const TWINKLE = [[0, .55, .86], [.09, 1, 1.08], [.14, .64, .9], [.23, .92, 1], [.35, .46, .82], [.48, .86, 1.02], [.57, .6, .9], [.66, 1, 1.1], [.78, .5, .85], [.89, .82, .97], [1, .55, .86]];
   const easeX = t => 3 * .42 * t * (1 - t) * (1 - t) + 3 * .58 * t * t * (1 - t) + t * t * t, easeY = t => 3 * t * t * (1 - t) + t * t * t;
   const easeInOut = x => {
@@ -69,7 +69,7 @@
     else o.change = 1;
     return o;
   }
-  // What to ask for after a frame (8.3): the next animation frame while something appears, flares or fades, a timer at
+  // What to ask for after a frame: the next animation frame while something appears, flares or fades, a timer at
   // LIVE_FPS while they only twinkle, nothing when still, hidden, with no stars changing or under a test clock.
   function wake(change, hidden, still, testClock) {
     if (hidden || still || testClock != null || !change) return null;

@@ -1,10 +1,10 @@
-/* The GL renderer's tooltip (DESIGN-V2-G2C.md 6): what a native tooltip shows over an SVG mark from its <title>, drawn
+/* The GL renderer's tooltip: what a native tooltip shows over an SVG mark from its <title>, drawn
    by the page, as the canvas has no titles. One div.tau-gl-tooltip on the body (the box clips), fixed, taking no pointer,
    hidden from assistive technology (the text is already the stop's description). It shows TOOLTIP_DELAY ms after the
    mouse came to rest over a titled object (the timer restarts on every move over it), at the mouse and 20 px below,
    kept inside the viewport, and stays put while the mouse moves within that object. A change of object, the mouse
    leaving, a wheel, a key, the window's blur hide it; a press hides it until the next move. Never on a coarse pointer.
-   The look, the delay and the place are the page's (declared, D5). */
+   The look, the delay and the place are the page's (a declared difference). */
 (function () {
   'use strict';
   const TOOLTIP_DELAY = 500;

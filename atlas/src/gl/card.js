@@ -1,5 +1,5 @@
-/* The selected link's card in the GL renderer (DESIGN-V2-G3.md 4): the SVG renderer's card (graph.js, renderLinkCard),
-   ported (D13), as the same DOM: an SVG over the canvas in the box's view units, its g.tau-link-card with the same
+/* The selected link's card in the GL renderer: the SVG renderer's card (graph.js, renderLinkCard),
+   ported, as the same DOM: an SVG over the canvas in the box's view units, its g.tau-link-card with the same
    children, classes and data attributes, and the same CSS (copied, scoped to svg.tau-gl-card). Its text is real SVG
    text, so its widths, pixels, hover look and the checks' locators are the SVG renderer's. Its children are made again
    only when its content changes (update); its place is written when it moves (place). */

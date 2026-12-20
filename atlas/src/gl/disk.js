@@ -1,4 +1,4 @@
-/* The Mathlib disk's state for the GL renderer (DESIGN-V2-G4.md 1, 2): its group's scale and opacity as they move
+/* The Mathlib disk's state for the GL renderer: its group's scale and opacity as they move
    (graph.js, setDisk: a d3 transition of the group's transform and opacity, easeCubicOut), the sector rules' inner end
    (graph.js: its own transition, d3's default easeCubic), the items drawn in a frame (graph.js, collectDisk) and the
    rings round the active and selected items (graph.js, paintDiskItems). Pure: numbers in, numbers out, no DOM, so that
@@ -6,7 +6,7 @@
 (function () {
   'use strict';
   const DISK_PEEK = .42, DISK_TIMES = { peek: 250, open: 450, closed: 350 };
-  // d3's easeCubicOut and easeCubic (easeCubicInOut), copied (D13).
+  // d3's easeCubicOut and easeCubic (easeCubicInOut), copied.
   const cubicOut = t => --t * t * t + 1;
   const cubicInOut = t => ((t *= 2) <= 1 ? t * t * t : (t -= 2) * t * t + 2) / 2;
   // A state's resting look: scale and opacity of the group (graph.js, setDisk).

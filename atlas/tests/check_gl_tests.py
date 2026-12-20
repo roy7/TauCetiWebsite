@@ -5,7 +5,7 @@
 
 1. No page.evaluate script hands the graph back: an arrow whose body is a call of one of the map's chainable methods
    (setLanded, select, fitAll, restoreCamera, ...: they return the map) makes Playwright serialise the whole graph
-   object (15-17 s in SwiftShader, ~50 MB of JSON; test speed batch 3). Such a call is written with a braced body
+   object (15-17 s in SwiftShader, ~50 MB of JSON). Such a call is written with a braced body
    ("() => { TauExplorer.graph.fitAll(false); }"). validate_equivalence_browser.py's do() already drops the answer.
 2. The change map (gl_parts_map.json, run_gl_parts.py --changed) lists every file of src/gl/ (a new file cannot be
    left unmapped: it would select everything, silently slow), and names only parts the runner knows.
@@ -47,8 +47,8 @@ def change_map():
     for rel in sorted(listed):
         if not (HERE.parent / rel).exists():
             out.append('gl_parts_map.json: %s is listed but does not exist' % rel)
-    known = set(run_gl_parts.PARTS + run_gl_parts.PARTS_G3 + run_gl_parts.PARTS_G4 + run_gl_parts.OTHER_PARTS + run_gl_parts.TIMING_PARTS) | set(run_gl_parts.PIECES) | {'equivalence-g3'} \
-        | {'equivalence-g3:' + q for q in run_gl_parts.EQUIVALENCE_G3} | {'equivalence-g4'} | {'equivalence-g4:' + q for q in run_gl_parts.EQUIVALENCE_G4} | set(the_map.get('groups', {}))
+    known = set(run_gl_parts.PARTS + run_gl_parts.PARTS_LINKS + run_gl_parts.PARTS_DISK + run_gl_parts.OTHER_PARTS + run_gl_parts.TIMING_PARTS) | set(run_gl_parts.PIECES) | {'equivalence-links'} \
+        | {'equivalence-links:' + q for q in run_gl_parts.EQUIVALENCE_LINKS} | {'equivalence-disk'} | {'equivalence-disk:' + q for q in run_gl_parts.EQUIVALENCE_DISK} | set(the_map.get('groups', {}))
     for where, names in list(the_map.get('groups', {}).items()) + list(the_map['files'].items()):
         for n in ([] if names == 'by_function' else names):
             if n not in known:

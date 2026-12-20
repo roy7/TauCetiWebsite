@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The parts a change touches (run_gl_parts.py --changed; test speed batch 3), from the files changed against a base and
+"""The parts a change touches (run_gl_parts.py --changed), from the files changed against a base and
 the declared map gl_parts_map.json.
 
   select_gl_parts.py [BASE]      prints the parts selected and why, then a line `parts: a,b,...`
@@ -8,7 +8,7 @@ BASE: a commit (default: the merge-base with the branch the worktree tracks, els
 the working tree against it (committed or not, untracked files included); or A..B, the changes from commit A to B.
 Each changed file selects:
   - a file in the map's 'everything' list, or a file the map does not know: every part (the gate set);
-  - a file of 'files': its parts (a group's name stands for its parts; equivalence-g3 for every scope g3 sequence);
+  - a file of 'files': its parts (a group's name stands for its parts; equivalence-links for every scope links sequence);
   - a test program of 'by_function' (validate_gl_browser.py, validate_equivalence_browser.py): the parts that reach a
     changed top-level function, class or table (a part's entry function and everything it names, transitively, in the
     old and the new file); a change no part reaches (the program's own driver: run_part, Run, imports) selects
@@ -89,7 +89,7 @@ def defined(tree):
 
 def entries(tree, name):
     """The parts of a test program and their entry functions: validate_gl_browser.py's PARTS_RUN, the equivalence
-    checker's SEQUENCES (scope g3 sequences as equivalence-g3:NAME)."""
+    checker's SEQUENCES (scope links sequences as equivalence-links:NAME)."""
     found = {}
     tables = defined(tree)
     if name == 'validate_gl_browser.py':
@@ -108,7 +108,7 @@ def entries(tree, name):
         for node in ast.walk(tree):
             if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'SEQUENCES' for t in node.targets):
                 for el in node.value.elts:
-                    found['equivalence-g3:' + el.elts[0].value] = el.elts[-1].id
+                    found['equivalence-links:' + el.elts[0].value] = el.elts[-1].id
     return found
 
 
@@ -183,8 +183,8 @@ def expand(names, the_map, all_seqs):
     for n in names:
         if n in the_map.get('groups', {}):
             out += expand(the_map['groups'][n], the_map, all_seqs)
-        elif n == 'equivalence-g3':
-            out += ['equivalence-g3:' + s for s in all_seqs]
+        elif n == 'equivalence-links':
+            out += ['equivalence-links:' + s for s in all_seqs]
         else:
             out.append(n)
     return out
@@ -209,7 +209,7 @@ def select(base=None, everything=(), all_seqs=(), out=print):
             if parts is None:
                 out('  %s: %s (everything)' % (k, why)); all_ = True
                 continue
-            parts = [p for p in parts if not p.startswith('equivalence-g3:') or p.split(':', 1)[1] in all_seqs]
+            parts = [p for p in parts if not p.startswith('equivalence-links:') or p.split(':', 1)[1] in all_seqs]
             out('  %s: %s -> %s' % (k, why, ', '.join(parts) or 'nothing'))
             picked += parts
         elif entry is not None:
@@ -228,5 +228,5 @@ def select(base=None, everything=(), all_seqs=(), out=print):
 if __name__ == '__main__':
     sys.path.insert(0, str(HERE))
     import run_gl_parts
-    got, _ = select(sys.argv[1] if len(sys.argv) > 1 else None, all_seqs=list(run_gl_parts.EQUIVALENCE_G3))
+    got, _ = select(sys.argv[1] if len(sys.argv) > 1 else None, all_seqs=list(run_gl_parts.EQUIVALENCE_LINKS))
     print('parts:', 'everything' if got == EVERYTHING else ','.join(got))

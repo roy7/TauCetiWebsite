@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Records the fixture of the GL renderer's picking and hover (DESIGN-V2-G2C.md 9.4) from the SVG renderer's page:
+"""Records the fixture of the GL renderer's picking and hover from the SVG renderer's page:
   - cameras: at the picking cameras (the overview, an area, a roadmap framed with four test papers, scale 900 on a layer,
     the resolve threshold where papers overlap; a phone's overview with a coarse pointer; a chart under 160 px with a
     roadmap open; a chart 320 px tall), the frame's inputs as pick.js reads them (camera, box, fit, coarse, the visible
@@ -28,7 +28,7 @@ args = [a for a in sys.argv[1:]]
 url = (args[0] if args else (REPO / 'index.html').as_uri()).split('#')[0]
 out = Path(args[1]) if len(args) > 1 else REPO / 'tests' / 'fixtures' / 'gl' / 'pick.json'
 
-# The SVG page without links (G3's; the checker's scope g2c): graph.js's indexEdges gives none.
+# The SVG page without links (as the checker's scope picking has it): graph.js's indexEdges gives none.
 NO_LINKS = """(() => { let kept;
   const empty = () => ({ star: new Map(), constellation: new Map(), related: new Map(), artefact: new Map() });
   Object.defineProperty(window, 'TauGraph', { configurable: true, get: () => kept, set: cls => { kept = cls; if (cls && cls.prototype && cls.prototype.indexEdges) cls.prototype.indexEdges = empty; } }); })();"""

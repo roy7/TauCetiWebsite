@@ -1,4 +1,4 @@
-/* The sector map's circles and rays round Mathlib (inventory 1.2, 1.3, 1.12, 1.14): the distance rings and the sector
+/* The sector map's circles and rays round Mathlib: the distance rings and the sector
    rules (1 px strokes in ACCENT), each area's tint (a filled wedge) and its outline (a 1 px stroke round the wedge, seen
    while the area or its field is highlighted).
 

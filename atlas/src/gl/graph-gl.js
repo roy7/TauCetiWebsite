@@ -1,15 +1,13 @@
-/* TauGraphGL: the map drawn with WebGL2 (DESIGN-V2.md), behind the same surface as TauGraph (D1), chosen with
-   #renderer=gl in the address (app.js). Step G1: the context, its size and its loss, frames on demand, the camera and
-   its gestures, the background (the field, the sector map's guides and areas, their dust), the sun (which opens the
-   disk on hover and click), the landed clouds, and export and print through the SVG renderer (D11). Step G2a: the
-   roadmaps' marks (routes, roadmaps, figures, layers' stars, papers) in their unhighlighted looks, with the per-frame
-   pass (pass.js) that decides which are drawn and which roadmaps are resolved. Everything else on the surface exists
-   and keeps its state, so that the page runs. Step G2b: the names. Step G2c: picking (pick.js), hover, clicks and the
-   cursor (hover.js), the highlight looks (program-ring.js), the keyboard stops (stops.js) and the tooltip. Step G3: links
-   and open pull requests. Step G4 (DESIGN-V2-G4.md): the Mathlib disk (disk.js; its base and rules, dust, items and
-   rings, names, picks and stops).
+/* TauGraphGL: the map drawn with WebGL2, behind the same surface as TauGraph, chosen with #renderer=gl in the address
+   (app.js). It has: the context, its size and its loss, frames on demand, the camera and its gestures, the background
+   (the field, the sector map's guides and areas, their dust), the sun (which opens the disk on hover and click), the
+   landed clouds, and export and print through the SVG renderer; the roadmaps' marks (routes, roadmaps, figures,
+   layers' stars, papers), with the per-frame pass (pass.js) that decides which are drawn and which roadmaps are
+   resolved; the names; picking (pick.js), hover, clicks and the cursor (hover.js), the highlight looks
+   (program-ring.js), the keyboard stops (stops.js) and the tooltip; links and open pull requests; the Mathlib disk
+   (disk.js; its base and rules, dust, items and rings, names, picks and stops).
 
-   The renderer never writes onto the universe's objects (D1): its own records (progress, the stars' clocks) are kept
+   The renderer never writes onto the universe's objects: its own records (progress, the stars' clocks) are kept
    here, so that an SVG graph built beside it, or after it, shares the universe safely. */
 (function () {
   'use strict';
@@ -22,11 +20,11 @@
   // The keyboard stops' elements changed (made, removed, reordered, renamed) in one slice of a refresh at most
   // (sliceStops): where the browser keeps an accessibility tree (a screen reader, or a Windows tool that asks for one),
   // it follows each change, in a batch after the slice's frame; a thousand changes at once made a task of 50-130 ms
-  // (rh-b, Chrome with accessibility forced on), a hundred keep it under the 50 ms of a long task.
+  // (Chrome with accessibility forced on), a hundred keep it under the 50 ms of a long task.
   const STOPS_SLICE_CHANGES = 100;
   // A refresh run whole (Tab, tabStops) with more stops than this leaves their boxes to idle slices (refreshStops).
   const STOPS_PLACE_LATER = 1500;
-  // A context lost for longer than this is given up for the SVG renderer (D1).
+  // A context lost for longer than this is given up for the SVG renderer.
   const LOSS_GRACE_MS = 2000;
   // The links' lists kept for the last active objects (linkPass).
   const LINK_LISTS_KEPT = 4;
@@ -59,7 +57,7 @@
       if (!window.d3) throw new Error('The local graph library did not load. Keep the vendor folder beside the explorer.');
       if (typeof container === 'string') container = document.querySelector(container);
       if (!container) throw new Error('Graph container is missing.');
-      // Names are measured and rasterised with Canvas 2D, letter-spaced and kerned as SVG text is (DESIGN-V2-G2B.md 2.1):
+      // Names are measured and rasterised with Canvas 2D, letter-spaced and kerned as SVG text is:
       // a browser whose canvas cannot gets the SVG renderer, as one without WebGL2 does.
       if (!TauGLTextAtlas.Measure.supported()) throw new Error('TauGraphGL: canvas text lacks letterSpacing or fontKerning');
       // The context first: without one nothing is attached to the page, and the page builds the SVG renderer instead.
@@ -160,9 +158,9 @@
       this.scale.setAttribute('aria-hidden', 'true');
       Object.assign(this.scale.style, { position: 'absolute', left: 0, top: 0, width: '100%', height: '100%', visibility: 'hidden', pointerEvents: 'none' });
       container.appendChild(this.scale);
-      // The keyboard stops (stops.js, DESIGN-V2-G2C.md 5), owned by the canvas's group.
+      // The keyboard stops (stops.js), owned by the canvas's group.
       this.stops = TauGLStops.create(container, { focus: (id, el) => this.stopFocus(id, el), blur: (id, el) => this.stopBlur(id, el), key: (id, event) => this.stopKey(id, event) });
-      // The selected link's card (card.js, DESIGN-V2-G3.md 4): DOM over the canvas, owned by its group after the stops.
+      // The selected link's card (card.js): DOM over the canvas, owned by its group after the stops.
       this.card = TauGLCard.create(container, id => { this.selectedLinkId = null; const node = this.universe && this.universe.byId.get(id); this.scheduleRender(); if (node && this.options.onSelect) this.options.onSelect(node); });
       canvas.setAttribute('aria-owns', this.stops.layer.id + ' ' + this.card.svg.id);
       this.stopsStats = { count: 0, refreshes: 0, ms: null }; this.listsVersion = 0;
@@ -190,7 +188,7 @@
     buildPrograms() {
       const gl = this.gl;
       // The texture the speck passes draw into (context.js), made with the context's other resources; the map texture
-      // and its copy (DESIGN-V2-G3.md 8.2), drawn again at the next frame.
+      // and its copy, drawn again at the next frame.
       this.scratch = TauGL.scratch(gl);
       if (this.mapTex) this.mapTex.release();
       this.mapTex = TauGL.mapTarget(gl); this.mapCopy = TauGL.mapCopy(gl); this.mapValid = false;
@@ -241,7 +239,7 @@
       }
       const result = TauGLPass.run(this.scene.marks.pass, { rect: this.visibleRect(.15), k, resolve: 18, inner }, this.state.bytes);
       if (result.changed) this.state.upload();
-      // The lists' content changed (ids in order): the stops are due again (5.2).
+      // The lists' content changed (ids in order): the stops are due again.
       const lists = result.lists, kept = this.keptLists || (this.keptLists = {});
       if (['roadmaps', 'stars', 'artefacts'].some(name => { const a = lists[name], b = kept[name]; return !b || a.length !== b.length || a.some((v, i) => v !== b[i]); })) {
         ['roadmaps', 'stars', 'artefacts'].forEach(name => { kept[name] = Int32Array.from(lists[name]); });
@@ -250,14 +248,14 @@
       this.visibleMarks = result.lists; this.passMs = performance.now() - started;
       return result.runs;
     }
-    // ----- links (DESIGN-V2-G3.md 3.4) ------------------------------------------------------------------------------
+    // ----- links ------------------------------------------------------------------------------------------------
     // The active object's links for this frame, each part made again only when what it depends on changed: the list
     // (links.js, list) for the universe, the active object, the references (and the scale, while a paper link's end
     // follows it); the pieces and hit polylines for the list, the scale's level and the fit; the cut of every link
     // (two max/min each, every frame: it follows the scale and the ends' resolved flags); the focus band's pieces at the
     // buffer's tail for the band's link and cut; the link table for the looks; the dashed links clipped to the view when
-    // the camera moved. A selected link no longer among the links is let go (graph.js 2261); a hovered one is kept (1.1).
-    // linksVersion counts changes of the list's ids (the stops, 7). Returns the instances to draw.
+    // the camera moved. A selected link no longer among the links is let go (graph.js 2261); a hovered one is kept.
+    // linksVersion counts changes of the list's ids (for the stops). Returns the instances to draw.
     linkPass(frame) {
       const L = TauGLLinks, u = this.universe, k = this.transform.k, test = this.testLinks || null, p = this.programs.links;
       const st = this.linkState || (this.linkState = { builds: 0, listVersion: 0, geomVersion: 0, cutVersion: 0, links: [], idSet: new Set(), bandCount: 0, count: 0, recent: [], scratch: new Float64Array(2), clipped: {}, view: {} });
@@ -290,7 +288,7 @@
       const lvl = L.level(frame.k), fit = frame.k / frame.scale, arrowsLast = !!(test && test.arrowsLast);
       // The region the pieces and hit polylines are made for (map units): the view grown by half its larger side each
       // way, made again when the view and 32 px round it leave it (a pan) or anything else of the geometry changes. So
-      // a build costs what is in view, not the links' whole length at a deep scale (DESIGN-V2-G3.md 11). Within the
+      // a build costs what is in view, not the links' whole length at a deep scale. Within the
       // view every piece is the whole build's while the whole build is under the cap (links.js, build; the cap is on
       // the region's pieces, counts); a range's end pieces, with butt ends, lie past 32 px.
       // testLinks.whole (a control for the checks): no region.
@@ -323,7 +321,7 @@
         if (st.cuts[2 * i] !== one[0] || st.cuts[2 * i + 1] !== one[1]) { st.cuts[2 * i] = one[0]; st.cuts[2 * i + 1] = one[1]; cutChanged = true; }
       }
       if (cutChanged) { st.cutsOf = st.geomVersion; st.cutVersion++; for (let i = 0; i < links.length; i++) L.cutBox(links[i], null, st.cuts[2 * i], st.cuts[2 * i + 1], st.boxes[i]); }
-      // The dashed links clipped to the view and 16 px, in double precision (their dash's phase, 3.4), when the camera
+      // The dashed links clipped to the view and 16 px, in double precision (their dash's phase), when the camera
       // or the geometry changed.
       const dashed = st.built.dashed;
       if (dashed.length && !(st.clipOf === st.geomVersion && st.clipHx === frame.camHi[0] && st.clipHy === frame.camHi[1] && st.clipLx === frame.camLo[0] && st.clipLy === frame.camLo[1] && st.clipK === frame.k && st.clipW === frame.width && st.clipH === frame.height)) {
@@ -371,7 +369,7 @@
       for (let i = 0; i < links.length; i++) if (links[i].id === id) return i;
       return -1;
     }
-    // A link stop's box (7): its hit curve's (cut at [s, t]) px bounding box in the box, clipped to the chart; null when
+    // A link stop's box: its hit curve's (cut at [s, t]) px bounding box in the box, clipped to the chart; null when
     // the link is not drawn.
     linkBox(id) {
       const st = this.linkState, i = this.linkIndex(id);
@@ -381,7 +379,7 @@
       const a = Math.max(0, Math.min(bw, X(x0))), b = Math.max(0, Math.min(bh, Y(y0))), c = Math.max(0, Math.min(bw, X(x1))), d = Math.max(0, Math.min(bh, Y(y1)));
       return { x: a, y: b, w: Math.max(1, c - a), h: Math.max(1, d - b) };
     }
-    // The open pull requests' stars as picking reads them (pick.js, live; 8.4): those within reach of the box at this
+    // The open pull requests' stars as picking reads them (pick.js, live): those within reach of the box at this
     // frame's camera, box px and nominal radius; whether one shows anything is asked at the pick's time (now()).
     livePicks() {
       const LS = TauGLLiveStars, stars = this.liveStars || [], t = this.transform, k = t.k, fit = this.boxFit(), grow = LS.grow(k), [bw, bh] = this.box && this.box[0] > 0 ? this.box : [this.width, this.height];
@@ -508,7 +506,7 @@
       };
       canvas.addEventListener('webglcontextlost', this.onLost);
       canvas.addEventListener('webglcontextrestored', this.onRestored);
-      // Forced colours remap the SVG's colours, not a canvas's: the SVG renderer then (D1).
+      // Forced colours remap the SVG's colours, not a canvas's: the SVG renderer then.
       this.forcedColours = window.matchMedia ? window.matchMedia('(forced-colors: active)') : null;
       this.forcedChanged = () => { if (this.forcedColours.matches) this.fail('forced colours'); };
       listen(this.forcedColours, this.forcedChanged, true);
@@ -521,14 +519,14 @@
         listen(query, changed, true); this.unwatchRatio = () => listen(query, changed, false);
       };
       watchRatio();
-      // The pointer, presses and clicks (DESIGN-V2-G2C.md 3.3): the hover machine (hover.js) is fed the DOM's events, and
+      // The pointer, presses and clicks: the hover machine (hover.js) is fed the DOM's events, and
       // what it returns is applied (applyHover, clicked). Mouse events only: a tap's compatibility events hover and click
-      // as in SVG, a finger's drag gives none (1.4.4).
+      // as in SVG, a finger's drag gives none.
       this.hover = TauGLHover.create(this.testHover);
       // The tooltip (tooltip.js, 6), fed what is under the mouse after each move and frame.
       this.tooltip = TauGLTooltip.create();
       // On the window, in the capture phase, from the constructor: before d3-zoom's own per-gesture listener, which stops
-      // the event during a drag (1.4.3).
+      // the event during a drag.
       this.onMouseMove = event => {
         if (this.destroyed) return;
         this.coverMemo = null;
@@ -553,14 +551,14 @@
           this.moveMs = performance.now() - started;
           this.tooltipUpdate(true, event.clientX, event.clientY);
         } else if (this.card && this.card.contains(event.target)) {
-          // Over the link card (4.3): what is under is the card (an end's node, or the card itself), not outside the chart.
+          // Over the link card: what is under is the card (an end's node, or the card itself), not outside the chart.
           this.applyHover(TauGLHover.move(m, this.hoverView(), TauGLCard.pickOf(event.target), event.clientX, event.clientY, this.presentNow));
           this.tooltipUpdate(true, event.clientX, event.clientY);
         } else if (m.under) { this.applyHover(TauGLHover.out(m, this.hoverView(), false)); this.tooltip.out(); }
       };
       this.onMouseLeave = () => { this.pointerHit = null; if (!this.destroyed) { this.applyHover(TauGLHover.out(this.hover, this.hoverView(), true)); this.tooltip.out(); } };
       this.presentNow = pick => TauGLPick.present(this.pickInput, pick);
-      // A press: its pick kept for the click (3.2); the press focus (5.4) comes with the stops.
+      // A press: its pick kept for the click; the press focus comes with the stops.
       this.onMouseDown = event => {
         if (this.destroyed || event.button) return;
         clearTimeout(this.pressTimer);
@@ -570,7 +568,7 @@
         if (this.dragNoHover && !(caps && caps.firesTouchEvents)) { const t = this.transform; this.held = { at: [event.clientX, event.clientY], t: { x: t.x, y: t.y, k: t.k }, dragged: false }; }
         const pick = this.eventPick(event).hit;
         TauGLHover.press(this.hover, pick);
-        // A press focuses what it lands on if that has a stop (1.4.6, 5.4); elsewhere the browser's default focuses the body.
+        // A press focuses what it lands on if that has a stop; elsewhere the browser's default focuses the body.
         const id = TauGLHover.pressFocus(pick);
         if (id != null) {
           if (this.stopsPending && !this.stops.elements.has(id)) this.refreshStops();
@@ -613,7 +611,7 @@
       // A context menu (ctrl-click on macOS gives no release): a held press is let go.
       this.onContextMenu = () => { this.held = null; };
       window.addEventListener('contextmenu', this.onContextMenu, true);
-      // Tab flushes a due refresh of the stops before the browser moves focus (5.2), as graph.js's tabKey settles a drag.
+      // Tab flushes a due refresh of the stops before the browser moves focus, as graph.js's tabKey settles a drag.
       // Any key may open something over the resting mouse (a dialog): the remembered cover test (covered) is dropped.
       this.onTabKey = event => { this.tooltip.hide(); this.coverMemo = null; if (event.key === 'Tab') this.flushStops();
         // Sticky focus: Escape lets go of a selected link when no object is selected (the page's Escape clears a selected
@@ -637,13 +635,13 @@
       this.onTouchStart = event => { this.gestureTouches = Math.max(this.gestureTouches, event.touches.length); if (event.touches.length >= 2) this.suppressClicksUntil = Infinity; };
       this.onTouchEnd = event => { if (event.touches && event.touches.length) return; if (this.gestureTouches >= 2) this.suppressClicksUntil = Date.now() + 700; this.gestureTouches = 0; };
       this.onBeforePrint = () => this.printStart(); this.onAfterPrint = () => this.printEnd();
-      // The stars' frames stop while the tab is hidden and with reduced motion (8.3): a top frame when either changes.
+      // The stars' frames stop while the tab is hidden and with reduced motion: a top frame when either changes.
       this.reducedMotion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
       this.onMotion = () => this.scheduleTop();
       this.onVisibility = () => { if (!document.hidden) this.scheduleTop(); };
       listen(this.reducedMotion, this.onMotion, true);
       document.addEventListener('visibilitychange', this.onVisibility);
-      // Fonts loaded (2.1): every width measured again, every cell rasterised again, the names placed again.
+      // Fonts loaded: every width measured again, every cell rasterised again, the names placed again.
       this.onFonts = () => { if (this.destroyed) return; this.measure.clear(); this.idleNamesFor = null; this.idleNamesQueue = null; this.fontsVersion++; if (this.textAtlas) this.textAtlas.reset(); this.atlasGeneration++; this.scheduleRender(); };
       if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', this.onFonts);
       window.addEventListener('beforeprint', this.onBeforePrint); window.addEventListener('afterprint', this.onAfterPrint);
@@ -653,7 +651,7 @@
         const at = this.pointerAtTravel;
         if (!(at && Math.abs(event.clientX - at[0]) < 1.5 && Math.abs(event.clientY - at[1]) < 1.5)) this.pointerAtTravel = null;
       };
-      // A click on the box itself (4.3): its press and release were not both on the canvas or both on the card (the card
+      // A click on the box itself: its press and release were not both on the canvas or both on the card (the card
       // over the canvas): the selection is cleared, as the SVG's box listeners do (graph.js 370-381); a script's click on
       // the box does nothing. Either way the canvas's kept press is let go (hover.js, boxClick).
       this.onBoxDown = event => { this.boxPressed = event.target; this.boxReleased = null; };
@@ -723,7 +721,7 @@
       if (this.options.onFail) this.options.onFail(reason);
     }
 
-    // ----- hover, clicks, cursor (DESIGN-V2-G2C.md 3, 7) ------------------------------------------------------
+    // ----- hover, clicks, cursor -----------------------------------------------------------------------------
     // The graph's state as the hover rules read it.
     hoverView() { return { hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId, diskState: this.diskState, isCoarse: this.isCoarse, pointerAtTravel: this.pointerAtTravel, dragging: !!this.dragging, stale: this.frameStale(), overHovered: this.overHoveredFn || (this.overHoveredFn = (x, y) => this.overHovered(x, y)), sticky: !!this.stickyFocus }; }
     // A press, release or click picks against the chart as it is, as the SVG page's hit test does at the event: when the
@@ -875,13 +873,13 @@
     // whose place picks nothing go where Blink's touch adjustment moves them on the SVG page (pick.js, adjust), and are
     // picked there (that place kept as the mouse's, hitAt, for the frames after). Mouse and pen events are picked where
     // they are.
-    // The events come to the canvas (their target), so nothing lies over the point: no cover test there (2.4). The place a
+    // The events come to the canvas (their target), so nothing lies over the point: no cover test there. The place a
     // tap is moved to may lie under the page's controls: tested.
     eventPick(event) {
       const at = this.exactOf(event), hit = this.pickClient(at[0], at[1], event.target !== this.canvas);
       const caps = event.sourceCapabilities, input = this.pickInput;
       // Blink adjusts every tap, but one that picks something stayed on it in all but 1 of 1370 measured taps; one on a
-      // disk item is moved as often as not (pick.js, tap, adjust: G4).
+      // disk item is moved as often as not (pick.js, tap, adjust).
       if ((hit && hit.tier !== 'disk') || !(caps && caps.firesTouchEvents) || !input || (this.testPick && this.testPick.noTouchAdjust)) return { at, hit };
       // pick.js tap's rule (Node-tested), with this page's own pick (its cover test) at the place the tap lands.
       const rect = this.frameRect || this.container.getBoundingClientRect(), adj = TauGLPick.adjust(input, at[0] - rect.left, at[1] - rect.top);
@@ -901,7 +899,7 @@
       return this.pickAt(clientX - rect.left, clientY - rect.top, cover);
     }
     // After a drawn frame (render): what lies under the resting mouse may have changed (a wheel, a travel, a re-made mark,
-    // the names placed again, a scroll that moved the box), and Chrome's hover update would see it (1.4.2). The geometry
+    // the names placed again, a scroll that moved the box), and Chrome's hover update would see it. The geometry
     // first; the page's layout (the cover test) only where the answer differs from what is under.
     hoverFrame() {
       if (this.held) return;
@@ -914,7 +912,7 @@
       this.applyHover(TauGLHover.frame(m, this.hoverView(), geo ? this.pickAt(x, y, 'resting') : null, this.presentNow));
       this.tooltipUpdate(false);
     }
-    // The tooltip's owner (6): what is under the mouse, if it has a title (roadmaps, layers, papers drawn, the sun with a
+    // The tooltip's owner: what is under the mouse, if it has a title (roadmaps, layers, papers drawn, the sun with a
     // disk; not names).
     tooltipUpdate(moved, x, y) {
       const under = this.hover.under, titled = under && (under.tier === 'roadmap' || under.tier === 'star' || under.tier === 'artefact' || under.tier === 'core' || under.tier === 'live');
@@ -927,7 +925,7 @@
     // (camera.js, stepWheel). The page's swap to SVG (app.js, fallBack) waits on gesturing() alone, as it waits for
     // d3-zoom's end event (review N4).
     moving() { return !!this.container.__zooming || !!this.wheelEase; }
-    // Whether the keyboard stops wait (DESIGN-V2-G2C.md 5.2: a drag gives no refresh until it ends): a wheel's ease, or a
+    // Whether the keyboard stops wait (a drag gives no refresh until it ends): a wheel's ease, or a
     // gesture that has moved the camera since it started. A press held still (the button down on the bare map, a click
     // under way) moves nothing, so a refresh due then is done as at rest, not left pending until the release.
     stopsHeld() {
@@ -1034,7 +1032,7 @@
 
     // ----- frames ----------------------------------------------------------------
     scheduleRender() { if (!this.destroyed) this.loop.request(); }
-    // A frame of the top part only (8.2, 8.3): the open pull requests' stars changed, not the map.
+    // A frame of the top part only: the open pull requests' stars changed, not the map.
     scheduleTop() { if (!this.destroyed) this.loop.request('top'); }
     get renderScheduled() { return this.loop.pending; }
     activeId() { return this.isCoarse ? (this.selectedId || this.hoveredId) : (this.hoveredId || this.selectedId); }
@@ -1044,7 +1042,7 @@
     // A link selected (a click, Enter): with sticky focus its list is pinned to the object it was drawn for.
     pinLinks() { this.linkPin = this.stickyFocus && this.selectedLinkId && this.linkState ? this.linkState.lkActive : null; }
 
-    // The camera of this frame, worked out once in double precision and split for the shaders (D7). The shaders work in
+    // The camera of this frame, worked out once in double precision and split for the shaders. The shaders work in
     // the box's CSS pixels: under 160 pixels the map's scale is the camera's times the box's fit (boxFit) and the box's
     // centre is the map's (the SVG renderer's viewBox does the same). Strokes and specks keep their pixel sizes there, as
     // non-scaling strokes do. k: the scale on screen; scale: the camera's own, which the looks that follow the scale use.
@@ -1064,13 +1062,13 @@
       };
     }
 
-    // Draws the frame now (DESIGN-V2-G3.md 8.2), in two parts. The map part, when the map changed (a 'map' request, or
+    // Draws the frame now, in two parts. The map part, when the map changed (a 'map' request, or
     // a direct call): the field (its stars, rings, rules), the sun, then each area's tint, dust far and near, and
     // outline, then the landed clouds (graph.js, drawField, drawCore, drawGalaxies, drawLanded), then the routes,
     // roadmaps, figures, links, layers and papers (render), into the map texture M (mapTarget). The top part, every
     // frame: M copied onto the canvas 1:1, then the open pull requests' stars, then the names. A top-only frame (a
     // 'top' request: the stars' twinkle) draws no map, so it costs the copy and the stars. graph.testNoMapCache (checks
-    // only) draws the map part straight onto the canvas, as before G3 (every frame a map frame); graph.testCopy:
+    // only) draws the map part straight onto the canvas, as without the map texture (every frame a map frame); graph.testCopy:
     // 'quad' (the default), 'blit' or 'linear' (a control), the copy's method. Each mark's look follows the scale uniform and the
     // pass's flags; nothing here animates by itself.
     render(part) {
@@ -1123,7 +1121,7 @@
         gl.bindFramebuffer(gl.FRAMEBUFFER, target);
         gl.viewport(0, 0, buffer[0], buffer[1]);
         gl.clearColor(BACKGROUND[0], BACKGROUND[1], BACKGROUND[2], 1); gl.clear(gl.COLOR_BUFFER_BIT);
-        // Premultiplied colours, painter's order (D8).
+        // Premultiplied colours, painter's order.
         gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         const table = this.galaxyTable();
         this.markColours();
@@ -1139,10 +1137,10 @@
         draws += p.polar.draw(frame, 'guides', table);
         // The distance rings' names, with the guides (graph.js, drawField: after the rules, under everything else).
         draws += p.names.draw(frame, 'rings', this.textAtlas.textures);
-        // The Mathlib disk (DESIGN-V2-G4.md 1): its base and rules, dust, items and their rings, under the sun.
+        // The Mathlib disk: its base and rules, dust, items and their rings, under the sun.
         draws += this.drawDisk(frame, table);
         draws += p.sun.draw(frame);
-        // The sun's focus ring, while its stop is focused and shows its focus (stops, 5.4).
+        // The sun's focus ring, while its stop is focused and shows its focus (stops).
         if (this.sunRing && this.scene.sun) { const sun = this.scene.sun; draws += p.rings.draw(frame, { x: sun.x, y: sun.y, radius: sun.r * 2.1 * frame.k, width: 2, rgba: SUN_FOCUS, opacity: 1 }); }
         draws += p.polar.draw(frame, 'tints', table);
         draws += p.dust.draw(frame, 'far', table);
@@ -1151,13 +1149,13 @@
         draws += p.landed.draw(frame);
         // The roadmaps' layers (graph.js's order: route, constellation, figure, then link, star, planet, artefact).
         if (area != null) { const v = this.visibleRect(0), m = 4 / frame.k; draws += p.strokes.drawRoutes(frame, this.state, area, { x: v.x - m, y: v.y - m, w: v.w + 2 * m, h: v.h + 2 * m }); }
-        // The active mark's ring between the marks of its layer up to it and those after (DESIGN-V2-G2C.md 4).
+        // The active mark's ring between the marks of its layer up to it and those after.
         const ring = () => p.rings.draw(frame, lit.ring), cutAt = (runs, draw) => { const [before, after] = TauGLPass.split(runs, lit.index); return draw(before) + ring() + draw(after); };
         draws += p.roadmaps.draw(frame, this.state, marks.roadmaps, marks.quads, lit && lit.tier === 'roadmap' ? { at: lit.index, then: ring } : null);
         const liveRing = this.liveRing(frame);
         if (liveRing) draws += p.rings.draw(frame, liveRing);
         draws += p.strokes.drawFigures(frame, this.state, marks.figures);
-        // The active object's links, over the figures and under the layers' stars (DESIGN-V2-G3.md 3.3).
+        // The active object's links, over the figures and under the layers' stars.
         draws += p.links.draw(frame, linkCount, this.testLinks);
         draws += lit && lit.tier === 'star' ? cutAt(marks.stars, runs => p.stars.draw(frame, this.state, runs)) : p.stars.draw(frame, this.state, marks.stars);
         draws += lit && lit.tier === 'artefact' ? cutAt(marks.artefacts, runs => p.artefacts.draw(frame, this.state, runs)) : p.artefacts.draw(frame, this.state, marks.artefacts);
@@ -1182,7 +1180,7 @@
       if (this.ruleTween && clock < this.ruleTween.start + this.ruleTween.duration) { if (this.testClock == null) this.loop.request(); }
       else this.ruleTween = null;
     }
-    // The frame's top part over the map (8.2): the open pull requests' stars (graph.js's stars' canvas over the map's
+    // The frame's top part over the map: the open pull requests' stars (graph.js's stars' canvas over the map's
     // SVG), then the names (its names' SVG over that). The names' quads were made by the last map part; nothing is
     // solved or rasterised here. testLive.namesFirst (a control): the names before the stars.
     topPass(frame) {
@@ -1197,7 +1195,7 @@
       if (!test.namesFirst) draws += names();
       return draws;
     }
-    // The open pull requests' stars of this frame (8.2, 8.3): those within reach of the box (5.5 grow 2.3 fit + 2 px,
+    // The open pull requests' stars of this frame: those within reach of the box (5.5 grow 2.3 fit + 2 px,
     // a merged star's largest) with something to show, at now(), in placement order; then the next frame asked for as
     // their change wants (live-stars.js, wake): the next animation frame while one appears, flares or fades, a timer at
     // 15 a second while they only twinkle; none when hidden, with reduced motion, under a test clock, or at rest. Any top
@@ -1255,11 +1253,11 @@
       }
       return { stars: out, change, grow, fit: fit.fit, still };
     }
-    // ----- names (DESIGN-V2-G2B.md) -------------------------------------------------------------------------
-    // The atlas's scale: device pixels per chart CSS pixel (the box's fit under 160 px included, 2.2).
+    // ----- names --------------------------------------------------------------------------------------------
+    // The atlas's scale: device pixels per chart CSS pixel (the box's fit under 160 px included).
     atlasScale(frame) { return .5 * (frame.px[0] + frame.px[1]) * this.boxFit().fit; }
-    // The frame's names: the lines wanted (ring labels; the names placed, step 6) touched or rasterised in the atlas
-    // (2.3), then the ring labels' quads, which follow the camera, every frame. testNames (checks only): false draws no
+    // The frame's names: the lines wanted (ring labels; the names placed) touched or rasterised in the atlas,
+    // then the ring labels' quads, which follow the camera, every frame. testNames (checks only): false draws no
     // names and no ring labels, 'rings' the ring labels only, 'names' the names only.
     namesPass(frame) {
       const atlas = this.textAtlas, programs = this.programs;
@@ -1282,7 +1280,7 @@
       want.length = 0;
       rings.forEach(e => want.push(e.rface, e.line));
       entries.forEach(e => want.push(e.rface, e.line));
-      // While the disk opens, a slice of its framed names' lines measured and rasterised (DESIGN-V2-G4.md 10.2), after
+      // While the disk opens, a slice of its framed names' lines measured and rasterised, after
       // the frame's own (whose cells' places the quads read).
       const warm = this.diskPrewarm;
       if (warm && this.diskAnimating && this.diskState === 'open') {
@@ -1293,7 +1291,7 @@
       }
       const raster = atlas.stats.rasterMs, upload = atlas.stats.uploadMs, rastered = atlas.stats.rastered;
       const cells = atlas.frame(want, this.nameCells || (this.nameCells = []));
-      // The quads again when the lines, the atlas's scale or its cells' places changed (quadsKey, 3.5); a line dropped by
+      // The quads again when the lines, the atlas's scale or its cells' places changed (quadsKey); a line dropped by
       // the atlas (dropped counts) is tried again the next frame.
       const shared = [atlas.scale, atlas.alloc.generation, this.atlasGeneration, atlas.alloc.dropped, this.canvasBox && this.canvasBox.x, this.canvasBox && this.canvasBox.y, frame.px[0], frame.px[1], looks && looks.shift];
       const same = (key, old) => !!old && key.length === old.length && key.every((v, i) => v === old[i]);
@@ -1314,14 +1312,14 @@
         rasterMs: atlas.stats.rasterMs - raster, uploadMs: atlas.stats.uploadMs - upload, rastered: atlas.stats.rastered - rastered, solved, candidates: st ? st.count : 0, lines: entries.length,
         cells: a.cells.size, pages: a.pages.length, rows: a.rows(), evicted: a.evicted, pageResets: a.pageResets, dropped: a.dropped, atlasGeneration: this.atlasGeneration + a.generation, texels: atlas.stats.texels };
     }
-    // The names collected and placed again when what decides them changed (solveKey, 3.5): returns whether they were.
-    // The hold memory (camera.js, 3.4): read while holding, or always with live names (testNoHold: never), written by
+    // The names collected and placed again when what decides them changed (solveKey): returns whether they were.
+    // The hold memory (camera.js): read while holding, or always with live names (testNoHold: never), written by
     // every solve.
     solveNames() {
       const t = this.transform, looks = this.testNameLooks;
       const key = [this.scene, t.x, t.y, t.k, this.width, this.height, this.activeId(), this.diskState, this.diskAnimating, this.overlaysVersion, this.fontsVersion, !!this.holding, this.nameMemory,
         this.testNames, this.testNameOrder, this.testNameRooms, this.testNoOverlays, this.testNoHold, looks && looks.widths,
-        // The disk's names (DESIGN-V2-G4.md 3): its list, and the selected item, named first while it is open.
+        // The disk's names: its list, and the selected item, named first while it is open.
         this.diskVersion, this.diskState === 'open' ? this.selectedId : null];
       if (this.solveKey && key.every((v, i) => v === this.solveKey[i])) return false;
       this.solveKey = key;
@@ -1340,7 +1338,7 @@
       this.solveVersion = (this.solveVersion || 0) + 1;
       return true;
     }
-    // For picking (DESIGN-V2-G2C.md 2.3): each name shown, in drawing order, its hit box in the box's px (graph.js's
+    // For picking: each name shown, in drawing order, its hit box in the box's px (graph.js's
     // tau-label-hit: at the name's point, w × h, from -h + 3 above it or -font below), node id, kind, whether it takes the
     // pointer (an area's or a field's name that is not a fallback), and the box's fit (for the stroke band, pick.js). In
     // the camera and fit of the solve that placed them (solvedAt), so cached by solveVersion.
@@ -1398,7 +1396,7 @@
       return out;
     }
     // The page's controls over the map (graph.js, overlayBoxes): .graph-tools, .graph-hint and .atlas-progress in the box's
-    // parent, in chart px, padded by 4 px. Read only when they can have changed (3.2): at fitBox, and when an observer sees
+    // parent, in chart px, padded by 4 px. Read only when they can have changed: at fitBox, and when an observer sees
     // one of them resize or the parent's elements or the hint's text change; overlaysVersion counts the reads.
     overlayBoxes() {
       if (this.overlays) return this.overlays;
@@ -1417,7 +1415,7 @@
       return this.overlays;
     }
     // The widths of the frame's names' lines, keyed as graph.js keys its widthCache (font + 'n' + '|' + line; a card's
-    // heading 'u'), for its candidates in placement order (3.3): an SVG graph handed these places the same names as this
+    // heading 'u'), for its candidates in placement order: an SVG graph handed these places the same names as this
     // renderer at once (the hidden twin of export and print, the fallback's, app.js).
     nameWidths() {
       if (!this.namesFresh() && this.universe && !this.destroyed && !this.lost) this.render();
@@ -1440,7 +1438,7 @@
         core: u.core, sectors: u.layout === 'sectors', framed: f => this.framingScale(u.fields[f]), disk: this.diskNamesInput() };
       return TauGLNames.collect(this.scene.names, this.scene.marks.pass, this.scene.marks, view, this.nameState);
     }
-    // graph.js's thresholds, copied (D13): the screen sizes at which each level is named.
+    // graph.js's thresholds, copied: the screen sizes at which each level is named.
     thresholds() {
       const small = this.width < 600 || this.height < 300;
       return { resolve: 18, constellationName: small ? 40 : 44, starName: small ? 46 : 54, system: 26, planetName: small ? 96 : 120, artefactName: small ? 150 : 180, small };
@@ -1462,7 +1460,7 @@
       return out;
     }
     // Quads for entries (each a line: rface, line, face, its pen x, y in chart CSS px, anchor share a, baseline offset dy
-    // in CSS px, fill and halo colours) whose cells are cells[from + i]: snapped to whole device pixels (2.6). The pen is
+    // in CSS px, fill and halo colours) whose cells are cells[from + i]: snapped to whole device pixels. The pen is
     // rounded once per name, each line derived from it (the entries of one name share x, y).
     // only (diskNameFade): true the disk's names alone, false all but them, undefined all.
     nameQuads(frame, entries, cells, from, out, only) {
@@ -1485,15 +1483,15 @@
     // ----- data ------------------------------------------------------------------
     setUniverse(universe, settings) {
       // The links' edge index is made again for every universe given (graph.js, setUniverse: indexEdges), the same object
-      // given again with edges added included (the paper links' tests do so; G3 card part found it).
+      // given again with edges added included (the paper links' tests do so; the card checks found it).
       this.edgeIndexOf = null;
       settings = settings || {};
       // Progress given for another universe's objects does not carry over: the SVG renderer writes it onto the objects
       // themselves, so a new universe starts from its own (the same universe given again keeps it).
       if (universe !== this.universe) this.progressValues.clear();
       this.universe = universe; this.busy = false;
-      // Every mark is made afresh: what was under the mouse is gone without a leave, and the next frame enters what is
-      // there (3.1, 1.4.2).
+      // Every mark is made afresh: what was under the mouse is gone without a leave, and the next frame enters what
+      // is there.
       TauGLHover.reset(this.hover, null);
       this.selectedId = universe.byId.has(settings.selectedId) ? settings.selectedId : null;
       this.showReferences = !!settings.showReferences;
@@ -1501,12 +1499,12 @@
       if (universe.disk) this.diskState = this.diskState || 'closed';
       // Landed counts given before the universe came are placed on it now (graph.js, setUniverse: drawLanded). With no
       // counts graph.js's drawLanded returns before it writes landedOwners: the last owners stay (the open pull requests'
-      // stars are placed round them; G3 picking-live found it), so here too.
+      // stars are placed round them; the live stars' picking checks found it), so here too.
       if (this.landedCounts.size) this.landedOwners = this.landedOwnerCounts();
       this.scene = null; this.nameMemory = null; this.solveKey = null;
       // The sector rules start where this universe's guides and the disk's state put them, without a tween.
       const guides = universe.guides;
-      // Its item places too (review D2): a list of the last universe's indices is not this one's.
+      // Its item places too: a list of the last universe's indices is not this one's.
       this.ruleTween = null; this.diskTween = null; this.diskKey = null; this.diskCount = 0; this.diskPrewarm = null; this.diskWhere = null;
       this.diskDrawn = universe.disk ? TauGLDisk.look(this.diskState || 'closed') : null;
       this.ruleInner = guides ? (this.diskState === 'open' && universe.disk ? Math.max(guides.inner, universe.disk.outer) : guides.inner) : undefined;
@@ -1526,7 +1524,7 @@
       return this;
     }
 
-    // Progress kept here as given (a value, or { progress, progressLabel, unlocked }), not on the universe's nodes (D1);
+    // Progress kept here as given (a value, or { progress, progressLabel, unlocked }), not on the universe's nodes;
     // the areas' dust takes its colour from it, and the page hands it on if the SVG renderer takes over (app.js).
     setProgress(values) {
       if (!this.universe) return this;
@@ -1541,7 +1539,7 @@
 
     setReferences(show) { this.showReferences = !!show; this.scheduleRender(); return this; }
     // The clouds are packed again for the new counts (graph.js, drawLanded); before a universe the counts are kept for it.
-    // Open pull requests on a cloud's outskirts move at the next setLive or setUniverse, as in graph.js (inventory 7.16).
+    // Open pull requests on a cloud's outskirts move at the next setLive or setUniverse, as in graph.js.
     setLanded(counts) {
       this.landedCounts = counts instanceof Map ? counts : new Map(Object.entries(counts || {}));
       // As graph.js's drawLanded: no counts, no clouds, and the owners (where stars are placed) left as they were.
@@ -1607,13 +1605,13 @@
       return this;
     }
 
-    // ----- the Mathlib disk (DESIGN-V2-G4.md) ----------------------------------------------------------------------
+    // ----- the Mathlib disk -------------------------------------------------------------------------------------
     // Open ('open'), open a little ('peek') or close ('closed') the disk (graph.js, setDisk): its group's scale and
     // opacity move from what the last frame drew to the state's look (disk.js, tween; easeCubicOut, 250 / 450 / 350
     // ms), at once with animate false or reduced motion. Every map frame reads them at now() (diskPass); the first frame
     // at or past the tween's end clears diskAnimating (the names, hidden while it is set, are placed again then). A
     // setDisk to the state it is in starts its tween again, as graph.js's does. The sector rules start at the disk's rim
-    // while it is open, moving there with d3's default easing (graph.js, setDisk; inventory 9, 7.5). Both on now(), the
+    // while it is open, moving there with d3's default easing (graph.js, setDisk). Both on now(), the
     // test clock when set (no frames are asked for then: a check moves the clock and draws).
     setDisk(state, animate = true) {
       const disk = this.universe && this.universe.disk;
@@ -1629,7 +1627,7 @@
         this.ruleTween = still || from === to ? null : { from, to, start: now, duration: TauGLDisk.DISK_TIMES[state] };
         this.ruleInner = to;
       }
-      // The framed disk's names rasterised during the opening (DESIGN-V2-G4.md 10.2): its last frame finds them ready.
+      // The framed disk's names rasterised during the opening: its last frame finds them ready.
       if (state === 'open' && !still) this.diskPrewarm = this.diskPrewarmLines(); else this.diskPrewarm = null;
       this.scheduleRender();
       return this;
@@ -1639,7 +1637,7 @@
       if (!guides) return 0;
       return TauGLDisk.ruleAt(this.ruleInner === undefined ? guides.inner : this.ruleInner, this.ruleTween, now);
     }
-    // The disk of this frame (DESIGN-V2-G4.md 2, 10.1): its look at now() (the tween ended here: diskAnimating cleared,
+    // The disk of this frame: its look at now() (the tween ended here: diskAnimating cleared,
     // or the next frame asked for while it runs), and the items drawn, for the state it goes to (disk.js, list), made
     // again when the camera, the view, the state or the item highlighted changed; diskVersion counts changes of the
     // list's content (the index buffer, the names, the stops). frame.disk: { s, o, grow, active, selected (item
@@ -1651,9 +1649,9 @@
       // A fade of the names (diskNameFade) only while the disk stays open and still.
       if (this.nameFadeAt != null && (this.diskState !== 'open' || this.diskAnimating || !disk)) this.nameFadeAt = null;
       // No disk drawn (a universe without one, or without the sun it is packed round): no tween either, so none is left
-      // under way (review D2: a switch mid-animation kept diskAnimating, which hides the names).
+      // under way (a switch mid-animation kept diskAnimating, which hides the names).
       if (!disk) { this.diskCount = 0; this.diskTween = null; this.diskAnimating = false; if (this.programs && this.programs.disk) this.programs.disk.layerRelease(); return; }
-      // Closed and at rest (review D4): nothing drawn, no list; the last such frame's look is used again (scale 0), with no
+      // Closed and at rest: nothing drawn, no list; the last such frame's look is used again (scale 0), with no
       // key, list or look made each frame.
       const rest = this.diskRest;
       if (rest && this.diskState === 'closed' && !this.diskTween && !this.diskCount && rest.test === this.testDisk && rest.disk === disk) { frame.disk = rest.look; return; }
@@ -1692,7 +1690,7 @@
       frame.disk = { s: look.s, o: look.o, grow: TauGLDisk.grow(t.k, this.diskScale()), active: ai, selected: si, base: test.base === false ? 0 : 1, rules: test.rules || 1, dust: test.dust !== false, core: test.core || 1, ring: test.ring !== false, hidden: !!test.hidden };
       this.diskRest = this.diskState === 'closed' && look.done && !this.diskCount && !(look.s > 0) ? { look: frame.disk, test: this.testDisk, disk } : null;
     }
-    // The disk drawn (DESIGN-V2-G4.md rows 2-6): base and rules (polar), dust, then the items in the list's order with the
+    // The disk drawn: base and rules (polar), dust, then the items in the list's order with the
     // ring of the active and the selected item each right after its own item.
     // At an opacity under 1 the group is drawn whole into a layer at full opacity, and the layer laid over the map at
     // the group's (graph.js: the group's opacity).
@@ -1745,7 +1743,7 @@
       return { list: this.diskItems, count: n, x: disk.px, y: disk.py, s: (this.diskDrawn || TauGLDisk.look(this.diskState)).s, ids: disk.ids, where: this.diskWhere,
         width: disk.width, grow: TauGLDisk.grow(this.transform.k, this.diskScale()), active: active != null && disk.index.has(active) ? disk.index.get(active) : -1 };
     }
-    // The disk's items' stops (DESIGN-V2-G4.md 4, 10.3): each drawn item, its name (made once per item: pick.js,
+    // The disk's items' stops: each drawn item, its name (made once per item: pick.js,
     // diskLabel) and its core's box, in the list's order.
     diskStops() {
       const disk = this.scene && this.scene.disk, n = this.diskCount || 0;
@@ -1782,7 +1780,7 @@
       so.n = n;
       return so;
     }
-    // The lines to rasterise while the disk opens (10.2): the framed disk's names, its areas' and its landmarks' in the
+    // The lines to rasterise while the disk opens: the framed disk's names, its areas' and its landmarks' in the
     // disk's ranking (180), as [rface, line] pairs, taken a slice a frame (namesPass).
     diskPrewarmLines() {
       const disk = this.scene && this.scene.disk, atlas = this.textAtlas;
@@ -1837,7 +1835,7 @@
       return this;
     }
 
-    // ----- queries and state (G0's surface) ------------------------------------------------
+    // ----- queries and state (the surface TauGraph's checks read) ---------------------------
     // A box under 160 pixels shows the map scaled into it and centred (resize): that scale and offset, else 1 and 0.
     boxFit() {
       const [width, height] = this.box || [0, 0];
@@ -1853,7 +1851,7 @@
       const t = this.transform, k = t.k, x0 = -t.x / k, y0 = -t.y / k, w = this.width / k, h = this.height / k;
       return { x: x0 - w * margin, y: y0 - h * margin, w: w * (1 + 2 * margin), h: h * (1 + 2 * margin) };
     }
-    // ----- picking (DESIGN-V2-G2C.md 2) -----------------------------------------------------------------------
+    // ----- picking ----------------------------------------------------------------------------------------------
     // The drawn frame as picking reads it (pick.js, at): its camera and fit, its lists and flags, the marks' arrays, the
     // names as placed, made anew for every frame (pickVersion counts them). The marks' ids and the layers' progress flags
     // are kept per scene and progress.
@@ -1867,7 +1865,7 @@
       }
       return base;
     }
-    // The highlight of this frame (DESIGN-V2-G2C.md 4): ACTIVE in the state texture's second channel on the mark of
+    // The highlight of this frame: ACTIVE in the state texture's second channel on the mark of
     // activeId() (one texel written when it changes), and its ring if the pass shows it: { tier, index, ring }, or null.
     // Rings (graph.js): a roadmap's at 1.16 r once resolved, else max(.9 r, 7 / k), 1.4 px at .9; a layer's at 2.2 r,
     // 1.6 px; a paper's 11 px and 1.5 px under the box's fit. graph.testHighlight (checks only): { width } times the
@@ -1939,7 +1937,7 @@
       if (!input || this.destroyed) return null;
       const cache = this.pickCache;
       if (cache && cache.x === x && cache.y === y && cache.version === this.pickVersion && cache.cover === cover) return cache.hit;
-      // The card is DOM over the canvas (4.3): an event on the canvas (cover false) is not over it.
+      // The card is DOM over the canvas: an event on the canvas (cover false) is not over it.
       const started = performance.now(), card = cover ? this.cardAt(x, y) : null;
       if (card) { this.pickMs = performance.now() - started; this.pickCache = { x, y, version: this.pickVersion, cover, hit: card }; return card; }
       let hit = TauGLPick.at(input, x, y);
@@ -1961,7 +1959,7 @@
       return covered;
     }
     pick(x, y) { const hit = this.pickAt(x, y); return hit ? { id: hit.id, kind: hit.kind, tier: hit.tier } : null; }
-    // The card at a point of the box (4.3): only inside the card's kept rect (relative to the box: true after a scroll),
+    // The card at a point of the box: only inside the card's kept rect (relative to the box: true after a scroll),
     // where the topmost element decides (graph.js, pickOf: an end's node, or the card); null elsewhere, with no layout read.
     cardAt(x, y) {
       const card = this.card, rect = card && card.shown ? card.rect() : null;
@@ -2044,7 +2042,7 @@
       }
       return texts;
     }
-    // ----- keyboard stops (DESIGN-V2-G2C.md 5) ------------------------------------------------------------------
+    // ----- keyboard stops -----------------------------------------------------------------------------------------
     // After a drawn frame: a refresh is due when the lists, the progress, the disk or the universe changed (stopsKey), or
     // the camera, the view or the fit since the last placement; it runs once things are still (scheduleStops). The
     // focused stop follows a moving camera meanwhile. testStops.key 'pickVersion' (checks only): due at every frame.
@@ -2085,7 +2083,7 @@
       return TauGLStops.order({ disk: this.diskStops(), sun, ids: base.ids, lists: this.visibleMarks, links, textsOf: id => this.textsOf(id), boxOf: id => this.screenOf(id), test });
     }
     // The refresh (stops.js) whole, now: the stops of the last drawn frame.
-    // Thousands of stops (the open disk's items at a fine scale, G4; DESIGN-V2-G4.md 10.3): the flush makes, names and
+    // Thousands of stops (the open disk's items at a fine scale): the flush makes, names and
     // orders them, and their boxes are placed in idle slices after it (placeStops), so that a Tab or tabStops() is not
     // one long task. Fewer: placed at once, as before.
     refreshStops() {
@@ -2144,7 +2142,7 @@
       // Its box at once (review S4): a stop of a refresh whose boxes are still being placed in idle slices (placeStops)
       // may have none yet; stopsFrame keeps it in place from the next frame on, as before.
       if (el && el.__stop && this.stops.elements.get(id) === el) this.stops.place(id, el.__stop.kind === 'link' ? this.linkBox(id) : this.screenOf(id));
-      // A link's stop (7): no hover; its focus band while its focus shows (by the keyboard, as :focus-visible).
+      // A link's stop: no hover; its focus band while its focus shows (by the keyboard, as :focus-visible).
       if (el && el.__stop && el.__stop.kind === 'link') {
         let visible = false;
         try { visible = !this.pressFocusing && el.matches(':focus-visible'); } catch (error) { visible = !this.pressFocusing; }
@@ -2211,7 +2209,7 @@
 
     // The same shape as TauGraph's captureState (graph.js): camera, selection, hover, references, disk, landed counts,
     // open pull requests and each star's state, age and time shown.
-    // The open pull requests' stars' clock (DESIGN-V2-G3.md 8.1, 9): graph.testClock (checks only) when set, else
+    // The open pull requests' stars' clock: graph.testClock (checks only) when set, else
     // performance.now(), as graph.js's now(). Every reader of the stars' clocks uses it; nothing else does.
     now() { return this.testClock != null ? this.testClock : performance.now(); }
     captureState() {
@@ -2363,7 +2361,7 @@
         routes: universe.routes.map(({ source, target, dependencies, witnesses, strong }) => ({ source, target, dependencies, witnesses, strong: !!strong })),
         labelBoxes,
         diskState: this.diskState || null,
-        // DESIGN-V2-G3.md 9: the links drawn (the card and the open pull requests' stars come with their steps).
+        // The links drawn, the card, the open pull requests' stars.
         links: this.linksState(), card: this.card ? this.card.state(this.boxFit()) : null,
         live: this.liveShown().stars.map(({ key, state, x, y, r, opacity, scale, group }) => ({ key, state, x, y, r, opacity, scale, group })),
         gl: { links: this.linkStats(), live: this.liveStats ? { ...this.liveStats } : null, topFrames: this.topFrames || 0, topMs: this.topMs === undefined ? null : this.topMs, copy: this.copyMethod || null,
@@ -2371,11 +2369,11 @@
             atlasTexels: this.nameStats ? this.nameStats.texels : null, disk: this.programs && this.programs.disk ? this.programs.disk.bytes : 0 },
           frames: this.frames, draws: this.draws, frameMs: this.lastFrameMs, passMs: this.passMs === undefined ? null : this.passMs, lost: this.lost, failed: this.failed, buffer: [this.gl.drawingBufferWidth, this.gl.drawingBufferHeight], twinMs: this.twinMs === undefined ? null : this.twinMs, twinLabelsDue: this.twinLabelsDue === undefined ? null : this.twinLabelsDue, routeMs: this.programs && this.programs.strokes ? this.programs.strokes.buildMs : null, keepMs: this.keepMs === undefined ? null : this.keepMs, names: this.nameStats || null, tooltip: this.tooltip ? this.tooltip.state() : null, stops: { count: this.stopsStats.count, pending: !!this.stopsPending, refreshes: this.stopsStats.refreshes, ms: this.stopsStats.ms }, pick: { ms: this.moveMs === undefined ? null : this.moveMs, pickMs: this.pickMs === undefined ? null : this.pickMs, version: this.pickVersion || 0 } }
       };
-      // Opt-in (DESIGN-V2-G4.md 5): the disk as the last frame drew it.
+      // Opt-in: the disk as the last frame drew it.
       if (options && options.disk) out.disk = this.diskQuery();
       return out;
     }
-    // The disk as drawn (DESIGN-V2-G4.md 5): null without one; else its state, whether it moves, its scale, opacity and
+    // The disk as drawn: null without one; else its state, whether it moves, its scale, opacity and
     // whether it shows, the sector rules' inner end now (map units; null without guides), its rules ({ angle (radians, in
     // (-π, π] as atan2 gives it), major } in drawn order) and its items drawn ({ id, tier, x, y (box px), r (half the core's width, times the box's
     // fit), ring (its ring's radius in box px, or 0) } in drawn order). A frame still to come is drawn first.
@@ -2413,11 +2411,11 @@
       return !!(value && typeof value === 'object' && 'unlocked' in value ? value.unlocked : node.unlocked);
     }
 
-    // ----- export and print through the SVG renderer (D11) -----------------------------------------------------------
+    // ----- export and print through the SVG renderer -----------------------------------------------------------------
     // A TauGraph in a hidden box beside this one's, of its size and at its place (its code reads computed styles, measures
     // text and reads the page's controls over the map), handed this renderer's state and progress as a renderer switch
     // hands them (app.js, fallBack), and drawn at once until its names are settled. It shares the universe: this
-    // renderer keeps nothing on the universe's objects (D1). { graph, box, destroy() }, or null with no universe or once
+    // renderer keeps nothing on the universe's objects. { graph, box, destroy() }, or null with no universe or once
     // this renderer is destroyed.
     svgTwin() {
       const host = this.container.parentNode, mine = this.container;
@@ -2442,12 +2440,12 @@
       const restore = this.keepUniverse();
       try {
         graph = new TauGraph(box, {});
-        // Seeded with this renderer's widths of the names (3.3): the twin places the names as the screen shows them.
+        // Seeded with this renderer's widths of the names: the twin places the names as the screen shows them.
         this.seedWidths(graph);
         // The twin's clock held at this renderer's moment of capture (graph.js reads its test clock where it reads the
         // time: the twinkle in starLook, restoreState's stamps), so that its export shows the stars as they are now on
         // this page, as the SVG page's own export does at its call; its making (names settled again, settleTwin) takes
-        // long enough to move a twinkle (G3: .97 written as .83). It also asks for no star frames (paintStars).
+        // long enough to move a twinkle (.97 written as .83). It also asks for no star frames (paintStars).
         const at = this.now(), state = this.captureState();
         graph.testClock = at;
         graph.setUniverse(this.universe, { selectedId: state.selectedId, showReferences: state.showReferences, camera: state.camera });
@@ -2471,7 +2469,7 @@
     // cardVisible, moonsVisible and moonNamesVisible on planets, x, y, r, planetId and id on their moons; collectDisk's
     // __named on disk items), which this renderer and a later fallback would then read. Those fields of those objects
     // are kept before a hidden SVG graph is made, and the returned function puts back those that differ when it goes
-    // (a field that was absent is removed): the universe is left as it was found (D1). Fields nobody else writes are
+    // (a field that was absent is removed): the universe is left as it was found. Fields nobody else writes are
     // not rewound. Two hidden graphs on one universe (a page with two renderers printing): only the first keeps and
     // only the last puts back, so the order they go in does not matter. keepMs: the cost of keeping and putting back.
     keepUniverse() {

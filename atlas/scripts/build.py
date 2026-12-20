@@ -404,7 +404,7 @@ def build(output: Path, blueprints: Path | None = None, variant: str | None = No
         "MARKDOWN": "src/markdown.js",
         "UNIVERSE": "src/universe.js",
         "GRAPH": "src/graph.js",
-        # The GL renderer (DESIGN-V2.md), one file per concern, in the order they need each other.
+        # The GL renderer (#renderer=gl), one file per concern, in the order they need each other.
         "GL_CONTEXT": "src/gl/context.js",
         "GL_CAMERA": "src/gl/camera.js",
         "GL_SCENE": "src/gl/scene.js",

@@ -1,4 +1,4 @@
-/* The roadmaps' marks (graph.js, renderConstellations; inventory 1.17): a roadmap far away is a beacon, a small disc
+/* The roadmaps' marks (graph.js, renderConstellations): a roadmap far away is a beacon, a small disc
    of a few pixels with a 1 px stroke (dashed for an area without a roadmap), and once resolved (its radius 18 px on
    screen, the per-frame pass) a faint disc a little larger than itself, under its figure and layers. A roadmap is one
    or the other: the discs (and the beacons within reach of the canvas's edge, pass.js EDGE: a point whose centre is
@@ -126,7 +126,7 @@ void main() {
       },
       maxPoint, beaconReach,
       // runs: the roadmaps to draw (pass.js, runsOf); quadRuns: those of them drawn as quads (resolved, at the edge).
-      // cut: { at, then } (DESIGN-V2-G2C.md 4): the beacons up to roadmap `at`, then then() (its ring), then the rest;
+      // cut: { at, then }: the beacons up to roadmap `at`, then then() (its ring), then the rest;
       // the quads (discs, edge beacons) all come before.
       draw(frame, state, runs, quadRuns, cut) {
         if (!mesh || !count || !runs.length) return cut ? cut.then() : 0;

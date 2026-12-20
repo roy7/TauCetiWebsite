@@ -1,10 +1,10 @@
-/* The names' text atlas (DESIGN-V2-G2B.md section 2; D6): each line of a name rasterised once, per look, with Canvas 2D
+/* The names' text atlas: each line of a name rasterised once, per look, with Canvas 2D
    into a bounded set of RG8 pages (text coverage in R, halo coverage in G), and drawn from there as quads.
 
    Two parts: the allocator (Allocator: where each cell lies, which are kept, which go; pure, tested in Node by
    gl-text-atlas.test.mjs) and the pages themselves (create: measuring, rasterising and uploading; the browser's).
 
-   A frame works in three phases (2.3): touch every cell it draws that exists (it and its shelf get the frame's stamp),
+   A frame works in three phases: touch every cell it draws that exists (it and its shelf get the frame's stamp),
    then allocate and rasterise the missing ones, then build the quads. A cell stamped this frame is never evicted. */
 (function () {
   'use strict';
@@ -104,7 +104,7 @@
     rows() { return Math.max(0, ...this.pages.map(page => page.shelves.reduce((sum, shelf) => sum + (shelf.stamp === this.frame ? shelf.h : 0), 0))); }
   }
 
-  // ----- measuring: lines, faces and widths (2.1) -------------------------------------------------------------------
+  // ----- measuring: lines, faces and widths -------------------------------------------------------------------
   // Every line of text a name can show is interned once to an integer (lineId); a face is a row of the style table at a
   // font size (CSS px); widths are kept per face in an array by line id (NaN until measured), measured with Canvas's
   // measureText at the CSS size, kerned, letter-spaced and in upper case as the row says. No GL: kept across a lost
@@ -118,7 +118,7 @@
       // Checks only: every width times this factor (graph.testNameLooks.widths).
       this.factor = 1;
     }
-    // The context can space letters and kern as SVG text does (2.1): else the renderer is not used (graph-gl.js).
+    // The context can space letters and kern as SVG text does: else the renderer is not used (graph-gl.js).
     static supported() {
       const ctx = document.createElement('canvas').getContext('2d');
       return !!ctx && 'letterSpacing' in ctx && 'fontKerning' in ctx;
@@ -221,7 +221,7 @@
       });
       stats.uploadMs += performance.now() - sent; stats.rastered += cells.length;
     }
-    // A cell's size and pen for a line in a raster face at the present scale (2.2): its ink box from measureText, the
+    // A cell's size and pen for a line in a raster face at the present scale: its ink box from measureText, the
     // halo's half width and two texels round it.
     function layout(rface, line) {
       const { face, colour } = rfaces[rface], f = measure.faces[face], row = TauGLNameStyles.ROWS[f.row], text = TauGLNameStyles.shown(f.row, measure.texts[line]);
@@ -233,15 +233,15 @@
     return {
       measure, textures, alloc, stats,
       get scale() { return scale; },
-      // A new scale (2.3): every cell dropped. Returns whether it changed.
+      // A new scale: every cell dropped. Returns whether it changed.
       setScale(s) { if (s === scale) return false; scale = s; alloc.reset(); return true; },
-      // Rows drawn in their own colour (rasterInColour, 1.2): a set of row names. A change resets the atlas.
+      // Rows drawn in their own colour (rasterInColour): a set of row names. A change resets the atlas.
       // The raster faces' ids are dropped with it (faces counts such changes: ids kept by the caller are stale after one).
       setInColour(names) { const key = [...(names || [])].sort().join(); if (key === (inColour ? [...inColour].sort().join() : '')) return; inColour = names && names.size ? new Set(names) : null; rfaces.length = 0; rfaceIds.clear(); alloc.reset(); this.faces++; },
       faces: 0,
       inColour(rowName) { return !!inColour && inColour.has(rowName); },
       rfaceOf,
-      // A frame's cells (2.3), keys given as [rface, line] pairs flat in want: touched first, then the missing ones
+      // A frame's cells, keys given as [rface, line] pairs flat in want: touched first, then the missing ones
       // allocated, laid out and rasterised; out[i] the cell of the i-th pair, or null where it was dropped.
       frame(want, out) {
         alloc.begin(); out.length = want.length / 2;

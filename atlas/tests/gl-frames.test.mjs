@@ -1,4 +1,4 @@
-// The GL renderer's frame loop (atlas/src/gl/context.js, FrameLoop; DESIGN-V2-G3.md 8.2) in plain Node, with a stub
+// The GL renderer's frame loop (atlas/src/gl/context.js, FrameLoop) in plain Node, with a stub
 // requestAnimationFrame: two kinds of request, a top-only frame never losing a pending map request.
 //   node --test atlas/tests/gl-frames.test.mjs
 import {test} from 'node:test';
@@ -46,7 +46,7 @@ test('stop cancels the frame and the requests; nothing is drawn after', () => {
   L.start(); L.request('top'); tick(); assert.deepEqual(drawn, ['map']);
 });
 
-// ----- G3 review (SONNET-MEDIUM): the corners the mutants found -----
+// ----- the corners mutation testing found -----
 test('a map request asks for the top too; dirty follows either flag', () => {
   const {L, tick} = loop();
   assert.ok(!L.dirty);

@@ -6,12 +6,12 @@ An item opens its panel. Runs on the atlas (index.html) unless given another pag
 
   validate_disk_browser.py [PAGE] [--renderer svg|gl] [--gpu [--chrome PATH]]
 
-Renderer-neutral (DESIGN-V2-G4.md 7, checkpoint 1.4; G0b 2.2, D1-D6): the disk is read through debugState({ disk: true })
+Renderer-neutral: the disk is read through debugState({ disk: true })
 (its state, scale, items drawn, rules, the rules' inner end), its names through labelBoxes, the sun's point through
 screenOf and its stop through tabStops, so that the same checks run on either renderer. --renderer gl adds #renderer=gl
 (and checks that the page draws with GL); its WebGL runs on SwiftShader, or the machine's GPU with --gpu. On GL the
 landmark name's click (the SVG page dispatches a click on the name's rect, which takes no pointer on either renderer)
-is a click on the landmark's star (DESIGN-V2-G4.md 10.3), and says so."""
+is a click on the landmark's star, and says so."""
 import json
 import sys
 from pathlib import Path
@@ -180,7 +180,7 @@ with sync_playwright() as p:
             if RENDERER == 'svg':
                 page.evaluate("() => { const l = document.querySelector('.tau-label-mathlib.is-landmark rect'); l.dispatchEvent(new MouseEvent('click', {bubbles: true})); }")
             else:
-                # GL (DESIGN-V2-G4.md 10.3): a landmark's name takes no pointer and GL has no element for it: the click
+                # GL: a landmark's name takes no pointer and GL has no element for it: the click
                 # goes to the landmark's star, where the reader would click.
                 star = page.evaluate("""() => { const g = TauExplorer.graph, d = g.debugState({ disk: true }), tier = new Map(d.disk.items.map(i => [i.id, i.tier])), b = g.chartBox();
                   const l = d.labelBoxes.find(x => x.kind === 'mathlib' && tier.get(x.nodeId) === 1), p = l && g.screenOf(l.nodeId); return p ? [b.left + p.x, b.top + p.y, l.nodeId] : null; }""")

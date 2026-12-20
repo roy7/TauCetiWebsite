@@ -1,4 +1,4 @@
-// The GL renderer's feel options (DESIGN-GL-LOOK-IDEAS.md, "Roy's picks from the speed audit") in plain Node, with no GL:
+// The GL renderer's feel options in plain Node, with no GL:
 //   node --test atlas/tests/gl-feel.test.mjs
 // The pure parts: the eased wheel's maths (camera.js: ease, easeAt, wheelCamera, isNotch).
 import {test} from 'node:test';

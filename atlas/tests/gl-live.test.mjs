@@ -1,4 +1,4 @@
-// The GL renderer's open pull requests' stars (atlas/src/gl/live-stars.js; DESIGN-V2-G3.md 8.1, 10.4) in plain Node:
+// The GL renderer's open pull requests' stars (atlas/src/gl/live-stars.js) in plain Node:
 //   node --test atlas/tests/gl-live.test.mjs
 // The twinkle and its easing against graph.js's own (cut out of its source), the CSS easings, every row of the look
 // and wake tables, the places and titles against graph.js's template; and (with the fixture record_gl_live_fixture.py
@@ -48,7 +48,7 @@ test('CSS ease-out and ease-in: the cubic-bezier curves, solved to 1e-6 of a bru
 const star = (itemState, extra = {}) => ({key: 'k', period: 6, phase: -2.5, itemState, ...extra});
 const clock = (state, since, born) => ({state, since, born: born === undefined ? since : born});
 
-test('look: every row of the table (8.1), change included', () => {
+test('look: every row of the table, change included', () => {
   const o = {};
   // open: a twinkle with its phase, from when it appeared; change 1.
   LS.look(star('open'), clock('open', 1000, 1000), 4000, false, o);
@@ -123,11 +123,11 @@ test('place: graph.js\'s spot, period, phase and title; an umbrella\'s pull requ
 // its CSS animations' start (cssStart). The twinkle is graph.js's own arithmetic on now(); the nova, appearance and fade
 // are CSS at tl from cssStart: live-stars.js's look at those times equals the samples within .01. One CSS start per run:
 // every star's within 5 ms of the run's. The start lag (CSS start - the clock's since) is the time to the page's next
-// style update after setLive: the design believed it under 20 ms (a frame); measured 137.6 ms on the software rental's
+// style update after setLive: first thought under 20 ms (a frame); measured 137.6 ms on a software-rendering machine's
 // SVG page at 1440x900 (setLive's own frame is long there). The fixture records when setLive returned and the next
 // three animation frames' times: the CSS starts must lie at the frame after the styling one, within 1 ms, which
 // explains the lag with no fixed bound (an older fixture without them: 250 ms). (Changed check,
-// G3 runs 2026-12-15; the clocks start at the state change: declared difference, design 13.)
+// 2026-12-15; the clocks start at the state change: a declared difference.)
 test('fixture: look equals the SVG page\'s sampled looks (CSS at its own start and the timeline\'s time)', {skip: !existsSync(FIXTURE) && 'no fixture (record_gl_live_fixture.py, on a machine for browser runs)'}, () => {
   const fx = JSON.parse(readFileSync(FIXTURE, 'utf8'));
   for (const run of fx.runs) {
@@ -138,7 +138,7 @@ test('fixture: look equals the SVG page\'s sampled looks (CSS at its own start a
       if (run.frames) {
         // The lag explained: CSS starts the animations setLive made at the timeline time of the frame after the one that
         // first styles them (the first frame begun after setLive returned): measured exactly that frame's timestamp
-        // (rh-b, software: setLive 13 ms, the styling frame 83 ms, start at the next frame, 119.6 ms after the clock).
+        // (software rendering: setLive 13 ms, the styling frame 83 ms, start at the next frame, 119.6 ms after the clock).
         // So lag = setLive's own time + the wait for a frame + that frame's own time; bounded by the run's frames, to 1 ms.
         const at = run.frames.findIndex(t => t >= run.setLiveEnd), next = run.frames[at + 1];
         assert.ok(at >= 0 && next !== undefined, `${run.name}: frames ${run.frames} after setLive ${run.setLiveEnd}`);
@@ -156,7 +156,7 @@ test('fixture: look equals the SVG page\'s sampled looks (CSS at its own start a
   }
 });
 
-// The twinkle look reads easeInOut from a table (live-stars.js, easeFast; performance, DESIGN-V2-G3.md 11): within 2e-7
+// The twinkle look reads easeInOut from a table (live-stars.js, easeFast; for speed): within 2e-7
 // of graph.js's exact solve on 100,000 inputs, and twinkleFast within that of twinkle.
 test('easeFast and twinkleFast: within 2e-7 of graph.js\'s easeInOut and twinkle', () => {
   let worst = 0;
@@ -169,7 +169,7 @@ test('easeFast and twinkleFast: within 2e-7 of graph.js\'s easeInOut and twinkle
   assert.ok(worst <= 2e-7, 'worst ' + worst);
 });
 
-// ----- G3 review (SONNET-MEDIUM): the corners the mutants found -----
+// ----- the corners mutation testing found -----
 test('look: a clock read before its since or born (age 0; the twinkle\'s phase taken modulo the period, positive)', () => {
   const star = {period: 6, phase: -1.5, itemState: 'open'}, born = 10000, a = {}, b = {};
   // 2.5 s before it was born is the same point of the twinkle as 3.5 s after (period 6 s).

@@ -1,8 +1,8 @@
-/* Rings (DESIGN-V2-G2C.md 4): a circle's outline round a point of the map, its radius and stroke width in CSS px of the
+/* Rings: a circle's outline round a point of the map, its radius and stroke width in CSS px of the
    chart, a colour at an opacity, antialiased by coverage as the other marks are. The highlight rings of the active
    roadmap (graph.js, renderConstellations: 1.4 px, ACCENT at .9), layer (renderStars: 2.2 radii, 1.6 px) and paper
-   (renderPlanets: 11 px, 1.5 px, under the box's fit), and the sun's focus ring (5.4); later the disk's (G4) and the
-   planets' (G6). A few at most in a frame: one quad each, its place and looks as uniforms. */
+   (renderPlanets: 11 px, 1.5 px, under the box's fit), the sun's focus ring, and in sticky focus
+   the ring of the roadmap whose open pull request is under the mouse. A few at most in a frame: one quad each, its place and looks as uniforms. */
 (function () {
   'use strict';
   const { CAMERA_GLSL, CAMERA_UNIFORMS, COVERAGE_GLSL } = window.TauGL;
@@ -10,7 +10,7 @@
   const VERTEX = `#version 300 es
 precision highp float;
 ${CAMERA_GLSL}
-uniform vec4 u_centre;    // the map point, high and low parts (D7)
+uniform vec4 u_centre;    // the map point, high and low parts
 uniform vec2 u_ring;      // radius, stroke width: CSS px
 in vec2 a_corner;
 out vec2 v_local;

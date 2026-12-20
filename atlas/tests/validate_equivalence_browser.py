@@ -64,13 +64,13 @@ request did not make it fail. A check that cannot do its work never passes.
 to keep covered: coarse-focus-selected, disk-active-items, same-frame). --report FILE writes the
 outcome of every sequence, with its first difference, as JSON. --fail-fast stops at the first sequence that differs.
 
---renderers A,B --site SITE [--scope g2c] [--gpu [--chrome PATH]] (DESIGN-V2-G2C.md 9.1; A and B each svg or gl) runs the
+--renderers A,B --site SITE [--scope picking] [--gpu [--chrome PATH]] (A and B each svg or gl) runs the
 sequences on one site with #renderer=A as the base and #renderer=B as the head. Neither page's DOM is read for the
 record (the SVG page's elementFromPoint gives the cursor at the pointer, the reference); each step records instead,
 through the query API both renderers offer (NEUTRAL):
   - state:    as above, the focus as { id, kind } (an object's stop or mark, else { id: null, kind: <tag> });
   - query:    debugState()'s selection, hover, focus, camera, visible counts, disk state, names' and resolved flags
-              and labelBoxes (boxes' x and w within 1.1 px, y and h within 0.01 px: G2b's limits);
+              and labelBoxes (boxes' x and w within 1.1 px, y and h within 0.01 px, as the GL suite's names checks);
   - stops:    tabStops() as (id, kind, label), in order (as a set, noted "join order", where the SVG's DOM order is not
               its own scene order);
   - reach:    pick() on the 48 px grid, (id, tier) per point;
@@ -79,7 +79,7 @@ through the query API both renderers offer (NEUTRAL):
   - tooltips: tooltipOf() of every object in reach.
 The probes (PICK, POINT, NAMES, BARE, EMPTY, SUN) run on the base page only; the head's pick() at every point they
 give must equal the base's ("probe disagrees" otherwise). The SVG page's names are brought to fully measured before
-each record, and the GL page's keyboard stops to rest (debugState().gl.stops.pending false). --scope g2c leaves out
+each record, and the GL page's keyboard stops to rest (debugState().gl.stops.pending false). --scope picking leaves out
 links (the SVG page's edgeIndex emptied), disk items (grid points and stops) and the sequences that need them.
 --renderers svg,svg proves the mode itself: the same page on both sides must be equal at every step.
 
@@ -124,7 +124,7 @@ from svg_tape import TapeMiss  # noqa: E402
 
 DESKTOP, PHONE = (1500, 950), (390, 844)
 VERBOSE = False
-# --renderers A,B (the GL mode, DESIGN-V2-G2C.md 9.1): (base, head), else None; --scope (g2c), else None.
+# --renderers A,B (the GL mode): (base, head), else None; --scope (picking, links, disk), else None.
 RENDERERS = None
 SCOPE = None
 # The pointer hit grid's spacing, in CSS pixels: about 600 points on the desktop chart. Each point is a hit test over
@@ -372,7 +372,7 @@ SUN_FREE = """() => { const el = document.querySelector('#graph .tau-core-hit');
   const p = pts.find(([x, y]) => { const e = document.elementFromPoint(x, y); return e && (e === el || e.closest('.tau-core-hit') === el); });
   return p ? [Math.round(p[0] * 100) / 100, Math.round(p[1] * 100) / 100] : null; }"""
 # The probes that read the page's DOM: in GL mode they run on the base page only (Run.ev).
-# G4: the disk's probes read the SVG page's DOM too (its items' groups): the base's only, the head's pick() checked there.
+# The disk's probes read the SVG page's DOM too (its items' groups): the base's only, the head's pick() checked there.
 PROBES = {PICK, POINT, NAMES, BARE, EMPTY, SUN, SUN_FREE, DISK_PICK, DISK_POINT}
 FOCUS_ID = """(id) => { const el = document.querySelector('#graph [data-node-id="' + CSS.escape(id) + '"][tabindex]'); if (el) el.focus(); return !!el; }"""
 BLUR = "() => document.activeElement && document.activeElement.blur()"
@@ -618,14 +618,14 @@ LAUNCH_ARGS = ['--hide-scrollbars', '--disable-dev-shm-usage',
 GL_SOFTWARE = ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist']
 GL_GPU = ['--use-gl=angle', '--use-angle=gl-egl', '--ignore-gpu-blocklist', '--enable-gpu']
 
-# ----- the GL mode (--renderers; DESIGN-V2-G2C.md 9.1) ------------------------------------------------------------------
+# ----- the GL mode (--renderers) -----------------------------------------------------------------------------------------
 
-# --scope g2c: the SVG page draws no links. Its graph's edge index is emptied at every setUniverse (a wrap of
+# --scope picking: the SVG page draws no links. Its graph's edge index is emptied at every setUniverse (a wrap of
 # TauGraph.prototype.indexEdges installed before the page's scripts run; graph.js is not changed). An init script.
 NO_LINKS = """(() => { let kept;
   const empty = () => ({ star: new Map(), constellation: new Map(), related: new Map(), artefact: new Map() });
   Object.defineProperty(window, 'TauGraph', { configurable: true, get: () => kept, set: cls => { kept = cls; if (cls && cls.prototype && cls.prototype.indexEdges) cls.prototype.indexEdges = empty; } }); })();"""
-# The SVG page with every shown name measured (G2b's helper: placed again until none is due), so that its width
+# The SVG page with every shown name measured (placed again until none is due), so that its width
 # estimates move no name, hit or hover; the GL page's stops at rest. Then both settle (SETTLE). true when done.
 REST = """async (drag) => { const g = TauExplorer.graph, frame = () => new Promise(r => requestAnimationFrame(r));
   if (typeof g.settlePan === 'function') { g.settlePan(true); for (let i = 0; i < 16; i++) { g.settleNames = true; g.render(); if (!g.labelsDue) break; } if (g.labelsDue) return false; }
@@ -646,12 +646,12 @@ NEUTRAL = """async ([grid, mouse, tip, scope]) => { const g = TauExplorer.graph,
     nameVisible: d.constellations.map(c => c.nameVisible), resolved: d.constellations.map(c => c.resolved), labelBoxes: d.labelBoxes };
   const drawn = !!g.universe && (d.gl ? d.gl.frames > 0 : g.container.querySelectorAll('*').length > 500);
   let stops = g.tabStops().map(s => [s.id, s.kind, s.label]);
-  // The SVG page's DOM order against its own scene order (graph.visible): equal on a fresh scene (inventory 9, 7.14).
+  // The SVG page's DOM order against its own scene order (graph.visible): equal on a fresh scene.
   let joinOrder = false;
   if (g.visible) { const v = g.visible, kinds = new Set(['core', 'constellation', 'star', 'artefact']);
     const scene = [].concat(g.universe.disk && g.universe.core && g.screenOf(g.universe.core.id) ? [g.universe.core.id] : [], (v.constellations || []).map(n => n.id), (v.stars || []).map(n => n.id), (v.artefacts || []).map(n => n.id));
     const dom = stops.filter(s => kinds.has(s[1])).map(s => s[0]); joinOrder = dom.join('\\n') !== scene.filter(id => dom.includes(id)).join('\\n'); }
-  if (scope === 'g2c' || scope === 'g3') stops = stops.filter(s => s[1] !== 'mathlib');
+  if (scope === 'picking' || scope === 'links') stops = stops.filter(s => s[1] !== 'mathlib');
   const reach = [];
   for (let y = grid / 2; y < box.height; y += grid) for (let x = grid / 2; x < box.width; x += grid) { const p = g.pick(x, y); reach.push([Math.round(box.left + x) + ',' + Math.round(box.top + y), p ? p.id : null, p ? p.tier : null]); }
   let pointer = null;
@@ -662,13 +662,13 @@ NEUTRAL = """async ([grid, mouse, tip, scope]) => { const g = TauExplorer.graph,
   const t = g.transform, D = g.universe && g.universe.disk, fit = typeof g.boxFit === 'function' ? g.boxFit() : { fit: 1, x: 0, y: 0 };
   // The disk's disc on screen (box px; it is centred on the map's origin), for the names rule while it is open or peeks.
   const diskDisc = D ? [fit.x + t.x * fit.fit, fit.y + t.y * fit.fit, D.outer * t.k * fit.fit] : null;
-  // G3 (DESIGN-V2-G3.md 10.1): the links drawn, the card, the open pull requests' stars drawn (null where a page's graph
+  // The links drawn, the card, the open pull requests' stars drawn (null where a page's graph
   // has no such query: an older build).
-  const g3 = d.links === undefined ? null : { links: d.links, card: d.card, live: d.live,
+  const linkCardLive = d.links === undefined ? null : { links: d.links, card: d.card, live: d.live,
     nova: (d.live || []).filter(s => s.state === 'merged' && s.scale > 1).map(s => [box.left + s.x, box.top + s.y, s.r, s.scale]) };
-  return { state, query, stops, joinOrder, reach, pointer, tooltips, drawn, g3, renderer: TauExplorer.renderer.drawing, box: [box.left, box.top], fit: fit.fit, diskDisc,
+  return { state, query, stops, joinOrder, reach, pointer, tooltips, drawn, linkCardLive, renderer: TauExplorer.renderer.drawing, box: [box.left, box.top], fit: fit.fit, diskDisc,
     now: Date.now(), suppress: g.suppressClicksUntil === Infinity ? 'held' : (g.suppressClicksUntil || 0) }; }"""
-# Scope g2c, at a step that differs: the SVG page's widthCache given the GL page's widths for its frame's name lines
+# Scope picking, at a step that differs: the SVG page's widthCache given the GL page's widths for its frame's name lines
 # ([key, width], nameWidths, first in placement order wins as seedWidths has it) and the names placed again; UNSEED puts
 # its own widths back and places them again. Run.measured compares the page so placed.
 # While seeded and until UNSEED's names have settled (HOLD_OFF), every mouse and pointer event is stopped at the window
@@ -685,7 +685,7 @@ UNSEED = """() => { const g = TauExplorer.graph, own = window.__ownWidths; if (!
   window.__ownWidths = null; g.labelsDue = true; g.render(); for (let i = 0; i < 16 && g.labelsDue; i++) g.render(); return true; }"""
 # The head's pick() at each point a probe gave on the base: [[id, tier] or null].
 PICKS_AT = """(points) => { const g = TauExplorer.graph, b = g.chartBox(); return points.map(([x, y]) => { const p = g.pick(x - b.left, y - b.top); return p ? [p.id, p.tier] : null; }); }"""
-# Scope g3, GL mode: how far each point (client px) is from the edge of the named links' 7 px bands or cap lines, on
+# Scope links, GL mode: how far each point (client px) is from the edge of the named links' 7 px bands or cap lines, on
 # the GL page's exact cut curves (min over the ids; Infinity for no link): a grid point within .06 px of one is
 # knife-edge (Blink's stroke hit test and the hit polyline, sag <= .05 px, are each that close to the exact curve).
 KNIFE = """(rows) => { const g = TauExplorer.graph, st = g.linkState, t = g.transform, f = g.boxFit(), L = TauGLLinks, b = g.chartBox();
@@ -701,7 +701,7 @@ KNIFE = """(rows) => { const g = TauExplorer.graph, st = g.linkState, t = g.tran
     return Math.min(side, Math.abs(((px - p[0]) * tx + (py - p[1]) * ty) / tl * t.k * f.fit)); })); }); }"""
 
 
-# Scope g4, GL mode: how far each point (client px) is from the 7 px hit circle of the named Mathlib disk items, at the
+# Scope disk, GL mode: how far each point (client px) is from the 7 px hit circle of the named Mathlib disk items, at the
 # GL page's exact places, less what the SVG page's centres may be off: its hit path is written to hundredths of a map
 # unit (graph.js, tau-disk-hit: toFixed(2)), up to .005 * sqrt 2 map units, so many px as the camera's scale makes them
 # (min over the ids; Infinity for an item not drawn).
@@ -725,10 +725,10 @@ def near(a, b, tol):
 NOVA_SKIPPED = [0]
 
 
-def g3_diff(a, b):
+def link_card_live_diff(a, b):
     """debugState().links (equal), .card (its and its ends' boxes within 1.1 px in x and w, as the names' labelBoxes, .01
     in y and h; caption, prefixes and names exact) and .live (state exact, place .01 px, opacity, scale and group within
-    .01) of a step (DESIGN-V2-G3.md 10.1). Left out where either page has no such query."""
+    .01) of a step. Left out where either page has no such query."""
     if a is None or b is None:
         return []
     out = []
@@ -765,7 +765,7 @@ def name_edge(point, side, record):
     return False
 
 
-# The disk's own names on the SVG page (G4: the GL renderer does not draw them yet).
+# The disk's own names on the SVG page (left out where the scope leaves the disk's names out).
 DISK_NAME_KINDS = ('disksector', 'mathlib')
 
 
@@ -807,10 +807,10 @@ def transform_noise(x, y):
 
 def neutral_diff(a, b, tip=False, focus_head=None, notes=None, drag=False):
     """What differs between two neutral records of the same step (GL mode), most telling first: [text]. focus_head:
-    the head's own expected focus at a step where it may differ from the base's (DESIGN-V2-G2C.md 9.1). notes: a list
-    that gets a line for each difference left out as declared (scope g2c: names while the disk is open or peeks, grid
+    the head's own expected focus at a step where it may differ from the base's. notes: a list
+    that gets a line for each difference left out as declared (scopes picking and links: names while the disk is open or peeks, grid
     points on a name's edge strip; for names placed apart by text measurement see Run.measured). drag: a step taken with the button held in a drag,
-    where the GL page's stops wait for the drag's end (DESIGN-V2-G2C.md 5.2: a drag gives no refresh until it ends), so
+    where the GL page's stops wait for the drag's end (a drag gives no refresh until it ends), so
     the stops are not compared."""
     out = []
     excused = []
@@ -830,7 +830,7 @@ def neutral_diff(a, b, tip=False, focus_head=None, notes=None, drag=False):
         da, db = a['suppress'], b['suppress']
         # The flags differ: excused only where both deadlines were set by a pinch's end (numbers), within 1.5 s of each
         # other (the pages' pinches end apart by however long the two browsers took to take its touches: 0.6 s seen at
-        # load 60, 1.05 s at load 70 with GPU pages, rh-b), and each page was read within 1.5 s of its own deadline (the
+        # load 60, 1.05 s at load 70 with GPU pages), and each page was read within 1.5 s of its own deadline (the
         # window's end fell between the two reads). That the tap in the window did nothing is compared (selectedId); that each deadline is the pinch's
         # end + 700 ms is checked in the pinch sequence (pinch_deadlines).
         num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
@@ -842,16 +842,16 @@ def neutral_diff(a, b, tip=False, focus_head=None, notes=None, drag=False):
         if num(da) and num(db) and abs(da - db) <= 1500 and 'now' in a and 'now' in b and abs(a['now'] - da) <= 1500 and abs(b['now'] - db) <= 1500:
             qa.pop('clicksSuppressed', None); qb.pop('clicksSuppressed', None)
             excused.append(f'clicksSuppressed read on either side of the window\'s end (deadlines {db - da:+d} ms apart)')
-    # By id, as G2b's checks compare them (the order collected differs between the renderers: the SVG's DOM order).
+    # By id, as the GL suite's names checks compare them (the order collected differs between the renderers: the SVG's DOM order).
     la, lb = sorted(qa.pop('labelBoxes'), key=lambda x: x['id']), sorted(qb.pop('labelBoxes'), key=lambda x: x['id'])
     boxes_a, boxes_b = la, lb
-    names_out = None  # scopes g2c, g3: why the names are not compared at this step, or None
-    disk_rule = False  # scopes g2c, g3, the disk open or peeking: compared without the SVG page's disk names
+    names_out = None  # scopes picking, links: why the names are not compared at this step, or None
+    disk_rule = False  # scopes picking, links, the disk open or peeking: compared without the SVG page's disk names
     room_nodes = set()  # with disk_rule: the nodes of names shown, hidden or moved where the SVG page's disk names lie
-    if SCOPE in ('g2c', 'g3', 'g4'):  # declared in G2c, still so in G3; in G4 the mid-drag rule only (the disk's names are GL's)
+    if SCOPE in ('picking', 'links', 'disk'):  # scope disk: the mid-drag rule only (the disk's names are compared)
         disk = {sa.get('disk'), sb.get('disk')} - {None, 'closed'}
-        if disk and not drag and SCOPE != 'g4':
-            # The disk open or peeking: the SVG page names its items and sectors (G4); the GL page does not yet. Those
+        if disk and not drag and SCOPE != 'disk':
+            # The disk open or peeking: the SVG page names its items and sectors; in these scopes the GL page's are not compared. Those
             # names are left out of the SVG side (DISK_NAME_KINDS); every other name the GL page shows must be one the
             # SVG page shows, at the same box; a name the SVG page shows and GL does not is one its disk names displaced
             # (counted, said); the grid's name picks are compared outside the disk's disc.
@@ -912,8 +912,8 @@ def neutral_diff(a, b, tip=False, focus_head=None, notes=None, drag=False):
         i = next((i for i, (x, y) in enumerate(zip(st_a, st_b)) if x != y), min(len(st_a), len(st_b)))
         out.append(f'tab stops at {i + 1} of {len(st_a)}/{len(st_b)}: base {clip(st_a[i] if i < len(st_a) else "(end)")} / head {clip(st_b[i] if i < len(st_b) else "(end)")}')
     ra, rb = a['reach'], b['reach']
-    if SCOPE in ('g2c', 'g3', 'g4'):  # g2c, g3: disk items left out on both sides (points where either page reaches one); g4 compares them
-        if SCOPE != 'g4':
+    if SCOPE in ('picking', 'links', 'disk'):  # picking, links: disk items left out on both sides (points where either page reaches one); disk compares them
+        if SCOPE != 'disk':
             keep = [i for i in range(min(len(ra), len(rb))) if ra[i][2] != 'disk' and rb[i][2] != 'disk']
             ra, rb = [ra[i] for i in keep] + ra[len(rb):], [rb[i] for i in keep] + rb[len(ra):]
         # Points on a name's edge strip, and names at all where they are not compared (above).
@@ -930,7 +930,7 @@ def neutral_diff(a, b, tip=False, focus_head=None, notes=None, drag=False):
     # Grid points on the link card's edge strip, where one page has the card and the other what lies under it: within
     # the boxes' width tolerance (1.1 px, as the names': text measurement) plus the grid key's rounding (.5 px) of a side
     # edge of the card on the page that picks it, inside it vertically (.6): left out (noted).
-    cards = [(a.get('g3') or {}).get('card'), (b.get('g3') or {}).get('card')]
+    cards = [(a.get('linkCardLive') or {}).get('card'), (b.get('linkCardLive') or {}).get('card')]
     if any(cards):
         def card_edge(i):
             for c, p, rec in ((cards[0], ra[i], a), (cards[1], rb[i], b)):
@@ -943,9 +943,9 @@ def neutral_diff(a, b, tip=False, focus_head=None, notes=None, drag=False):
         if strip:
             excused.append(f'{len(strip)} grid point(s) on the link card\'s edge strip left out, first base {ra[strip[0]]} / head {rb[strip[0]]}')
             ra, rb = [x for i, x in enumerate(ra) if i not in strip], [x for i, x in enumerate(rb) if i not in strip]
-    # A merged star's hit grows with its nova's scale on the SVG page only (inventory 7.10, declared): grid points within
+    # A merged star's hit grows with its nova's scale on the SVG page only (declared): grid points within
     # the scaled radius and outside the nominal one are left out (counted in NOVA_SKIPPED).
-    nova = ((a.get('g3') or {}).get('nova') or []) + ((b.get('g3') or {}).get('nova') or [])
+    nova = ((a.get('linkCardLive') or {}).get('nova') or []) + ((b.get('linkCardLive') or {}).get('nova') or [])
     if nova:
         def in_ring(key):
             x, y = map(float, key.split(','))
@@ -968,7 +968,7 @@ def neutral_diff(a, b, tip=False, focus_head=None, notes=None, drag=False):
             for side, rec, renderer in (('base', pa, RENDERERS[0]), ('head', pb, RENDERERS[1])):
                 if renderer == 'gl' and rec['shown'] != want:
                     out.append(f'the {side} page\'s tooltip shows {clip(rec["shown"])}, the SVG page\'s tooltipOf gives {clip(want)}')
-    out += g3_diff(a.get('g3'), b.get('g3'))
+    out += link_card_live_diff(a.get('linkCardLive'), b.get('linkCardLive'))
     ta = {k: v for k, v in a['tooltips'].items() if k in b['tooltips']}
     tb = {k: v for k, v in b['tooltips'].items() if k in a['tooltips']}
     if ta != tb:
@@ -1042,7 +1042,7 @@ class Side:
         # GL's sticky focus and live names off (graph-gl.js, stickyFocus, liveNames): GL must follow the SVG renderer's rules here. The SVG page
         # reads nothing of it.
         ctx.add_init_script('window.TauGLStickyFocus = false; window.TauGLLiveNames = false; ' + FEEL_OFF)
-        if SCOPE == 'g2c' and self.renderer == 'svg':
+        if SCOPE == 'picking' and self.renderer == 'svg':
             ctx.add_init_script(NO_LINKS)
         page = ctx.new_page()
         if on_request:
@@ -1245,9 +1245,9 @@ class Run:
         self.where = f'after step {self.count}, "{name}"'
 
     def knife(self, a, b, problems, tip, focus_head, drag):
-        """Scopes g3, g4: grid points where the pages pick apart and a link is either's answer, within .06 px of that
+        """Scopes links, disk: grid points where the pages pick apart and a link is either's answer, within .06 px of that
         link's band edge or cap line on the GL page's exact curve (KNIFE), are knife-edge: taken as equal (noted). Scope
-        g4, the same for a Mathlib disk item either page answers whose 7 px hit circle (at the GL page's exact place) the
+        disk, the same for a Mathlib disk item either page answers whose 7 px hit circle (at the GL page's exact place) the
         point lies within .06 px of, plus what the SVG path's centre, written to hundredths of a map unit (graph.js,
         tau-disk-hit), may be off on screen (DISK_KNIFE); validate_gl_browser.py's disk picking skips .5 px there.
         Returns (the problems left, the head's record with the knife-edge points put to the base's answers): the record so
@@ -1263,7 +1263,7 @@ class Run:
             return box['value']
         near, kinds = set(), []
         for tier, js in (('link', KNIFE), ('disk', DISK_KNIFE)):
-            if tier == 'disk' and SCOPE != 'g4': continue
+            if tier == 'disk' and SCOPE != 'disk': continue
             pairs = [(x, y) for x, y in zip(ra, rb) if x != y and tier in (x[2], y[2])]
             if not pairs: continue
             got = ask(js, [[*exact(x[0]), [p[1] for p in (x, y) if p[2] == tier]] for x, y in pairs])
@@ -1285,9 +1285,9 @@ class Run:
         return left, b2
 
     def measured(self, a, b, problems, tip, pointer, focus_head, drag):
-        """Scope g2c: whether a step's differences all come from text measurement. The renderers measure names apart
+        """Scopes picking, links, disk: whether a step's differences all come from text measurement. The renderers measure names apart
         (SVG getComputedTextLength into a widthCache keyed by font and text only, GL measureText by style: widths within
-        the boxes' 1.1 px, more where the SVG key held another style's width: declared, DESIGN-V2 D6, inventory 7.13), and
+        the boxes' 1.1 px, more where the SVG key held another style's width: declared), and
         a name at the edge of a free spot goes one way or the other. The SVG page is given the GL page's widths and places
         its names again (SEED); if its record then equals the GL page's, the step passes with a note; if not, its own widths
         are put back (UNSEED); if so, the GL page's are kept for the rest of the sequence (see below). Returns the problems left (the original ones when the seeded record differs too)."""
@@ -1358,9 +1358,9 @@ class Run:
         self.count += 1
         before = len(self.notes)
         problems = neutral_diff(a, b, tip, focus_head, self.notes, drag)
-        if problems and SCOPE in ('g3', 'g4') and RENDERERS == ('svg', 'gl'):
+        if problems and SCOPE in ('links', 'disk') and RENDERERS == ('svg', 'gl'):
             problems, b = self.knife(a, b, problems, tip, focus_head, drag)
-        if problems and SCOPE in ('g2c', 'g3', 'g4') and RENDERERS == ('svg', 'gl'):
+        if problems and SCOPE in ('picking', 'links', 'disk') and RENDERERS == ('svg', 'gl'):
             problems = self.measured(a, b, problems, tip, pointer, focus_head, drag)
         self.notes[before:] = [f'step {self.count}: {n}' for n in self.notes[before:]]
         if VERBOSE:
@@ -1406,8 +1406,8 @@ class Run:
 
     def onto_link(self, o, tag, click=False):
         """From the hovered object o onto one of its links, along it, then (optionally) click it and click it again.
-        Not with --scope g2c (no links)."""
-        if SCOPE == 'g2c':
+        Not with --scope picking (no links)."""
+        if SCOPE == 'picking':
             return None
         self.move(o['x'], o['y'])
         link = self.ev(LINK, [o['id'], [.3, .5, .4, .2, .6, .12, .7], 0])
@@ -1512,7 +1512,7 @@ def seq_focus(r):
     r.key('Shift+Tab', 'Shift+Tab')
     r.do(BLUR); r.snap('blur')
     r.move(picks[0]['x'], picks[0]['y']); r.snap(f'hover {picks[0]["id"]}')
-    if SCOPE != 'g2c':  # no links in G2c's scope
+    if SCOPE != 'picking':  # no links in scope picking
         r.do(FOCUS_LINK_OF, picks[0]['id'])
         r.snap('focus() on its first link')
         r.key('Enter', 'Enter on the link (its card)')
@@ -1720,7 +1720,7 @@ def seq_same_frame(r):
     """A full render and a highlight paint requested in the same frame: a layer's progress set by hand (which
     recolours the map) and the pointer entering or leaving an area's name, in one task, in either order. The full
     render must win. (GL mode: the GL page gets a mousemove on its canvas at the name's middle for an enter and at a
-    bare point for a leave, DESIGN-V2-G2C.md 9.1; the names are two that take the pointer at their middle.)"""
+    bare point for a leave; the names are two that take the pointer at their middle.)"""
     r.off('loaded')
     stages = r.ev("""(rid) => { const u = TauExplorer.getUniverse(); return u.byId.get(rid).starIds.map(id => (""" + STAGE_OF + """)(id)).filter(Boolean).slice(0, 2); }""", r.ev(BIG_ROADMAP))
     places = {}
@@ -1756,7 +1756,7 @@ def seq_same_frame(r):
 
 
 
-# ----- G2c's sequences (DESIGN-V2-G2C.md 9.2) ---------------------------------------------------------------------
+# ----- picking, hover, clicks, focus and tooltips sequences ------------------------------------------------------
 # Probes for them read only the query API (pick, debugState), so either renderer can answer; in GL mode they run on the
 # SVG page (the reference) and the GL page's pick() is checked at their points (Run.ev).
 # Across an edge from an object of kind a to one of kind b ('roadmap', 'name', 'bare'): a press point 1.5 px inside a
@@ -1815,7 +1815,7 @@ def head_gl(r, js, arg=None):
 
 
 def seq_hover_travel(r):
-    """Hover after a travel (1.4.2, 3.1): a roadmap clicked (reduced motion: the camera travels at once) under the
+    """Hover after a travel: a roadmap clicked (reduced motion: the camera travels at once) under the
     resting mouse; 1 and 2 px moves; off and back; a wheel notch under a still mouse; a wheel out over a hovered small
     roadmap until it is dropped; setProgress under the resting mouse."""
     r.off('loaded')
@@ -1929,7 +1929,7 @@ def pinch_deadlines(deadlines):
 
 
 def seq_click_across(r):
-    """Clicks whose press and release are on different objects (1.4.5, 3.2), then a held-button drag across objects
+    """Clicks whose press and release are on different objects, then a held-button drag across objects
     (hover and disk recorded after each move), then a script's click on the bare map."""
     r.off('loaded')
     overview = lambda: r.ev("() => { const t = TauExplorer.graph.transform; return [t.x, t.y, t.k]; }")
@@ -1963,7 +1963,7 @@ def seq_click_across(r):
 
 
 def seq_focus_press(r):
-    """Focus by presses and Tab (1.4.6, 5.4): a roadmap clicked; Tab; a press on the bare map; Tab into the chart from the
+    """Focus by presses and Tab: a roadmap clicked; Tab; a press on the bare map; Tab into the chart from the
     control before it and Shift+Tab from the one after; Tab out of the last stop; a click on the bare map; Tab."""
     r.off('loaded')
     picks = r.ev(PICK, ['constellation', 2, False])
@@ -2065,7 +2065,7 @@ def seq_tooltips_phone(r):
 #
 # The minimum step counts are what the sequences take on today's pages; a sequence that takes fewer has skipped part
 # of what it is for, and that is an error of the check (exit status 3), not a pass.
-# ----- G3 (DESIGN-V2-G3.md 10.1): references, paper links, the link card, link keys, open pull requests ----------------
+# ----- references, paper links, the link card, link keys, open pull requests -----------------------------------------
 # Focus a link of an object on either renderer: its hit path (SVG) or its stop (GL), the first in drawn order.
 FOCUS_LINK_OF = """(id) => { const g = TauExplorer.graph, ls = (g.debugState().links || []).filter(l => l.source === id || l.target === id); if (!ls.length) return false;
   const el = g.stops ? g.stops.elements.get(ls[0].id) : [...document.querySelectorAll('#graph path.tau-link-hit')].find(h => h.__data__ && h.__data__.id === ls[0].id); if (el) el.focus(); return !!el; }"""
@@ -2088,7 +2088,7 @@ STARS_AT = """() => { const g = TauExplorer.graph, b = g.chartBox(); return g.de
 PROBES |= {REF_LINK, CARD_AT, STARS_AT, LINK}
 # Test papers and paper links on both pages (the published map has none): four papers on the roadmap, links from three
 # other roadmaps to the first.
-PAPERS_G3 = """(id) => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), c = u.byId.get(id), ring = c.r * 1.16, step = Math.min(Math.PI / 9, Math.PI * .8 / 4);
+PAPERS_AND_LINKS = """(id) => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), c = u.byId.get(id), ring = c.r * 1.16, step = Math.min(Math.PI / 9, Math.PI * .8 / 4);
   if (!u.byId.has('test:paper-0')) { u.artefacts = u.artefacts || [];
     c.artefactIds = [0, 1, 2, 3].map(index => { const angle = Math.PI / 2 + (index - 1.5) * step, a = { id: 'test:paper-' + index, label: 'Test paper ' + index, level: 'artefact', constellationId: id, x: c.x + Math.cos(angle) * ring, y: c.y + Math.sin(angle) * ring };
       u.artefacts.push(a); u.byId.set(a.id, a); return a.id; });
@@ -2103,7 +2103,7 @@ PAPERS_G3 = """(id) => { const g = TauExplorer.graph, u = TauExplorer.getUnivers
   g.setUniverse(u, { camera: g.captureCamera() }); }"""
 RELATED_OF = """() => { const u = TauExplorer.getUniverse(), n = new Map(); (u.relatedEdges || []).forEach(e => [e.source, e.target].forEach(id => n.set(id, (n.get(id) || 0) + 1))); return [...n.keys()]; }"""
 PROBES.add(RELATED_OF)
-# The open pull requests at fixed ages and a frozen clock (10.3), on either renderer: testClock, restoreState, and on the
+# The open pull requests at fixed ages and a frozen clock, on either renderer: testClock, restoreState, and on the
 # SVG page each star's CSS animations paused at its age.
 LIVE_SETUP = """([id, ages]) => { const g = TauExplorer.graph, item = (n, state, fresh) => ({ key: n + '@' + id, roadmapId: id, number: n, title: 'Check ' + n, url: 'https://example.invalid/' + n, user: 'checker', state, fresh });
   const items = [item(93001, 'open', false), item(93002, 'open', true), item(93003, 'merged', false), item(93004, 'closed', false), item(93005, 'open', false)], stars = {};
@@ -2120,7 +2120,7 @@ LIVE_TICK = """(ms) => { const g = TauExplorer.graph; g.testClock += ms;
   if (g.layers) for (const s of g.layers.live.node().children) { if (!s.__data__) continue; if (s.getAnimations) s.getAnimations({ subtree: true }).forEach(a => { if (a.animationName !== 'tau-live-twinkle') a.currentTime = Math.max(0, g.testClock - s.__since); }); } }"""
 
 
-def g3_select(r, rid, lid=None):
+def select_link(r, rid, lid=None):
     r.do("([rid, lid]) => { const g = TauExplorer.graph; g.select(rid); if (lid) { g.selectedLinkId = lid; } if (g.scheduleHighlight) g.scheduleHighlight(); else g.scheduleRender(); }", [rid, lid])
 
 
@@ -2158,7 +2158,7 @@ def seq_paper_links(r):
     card, with its count or 'the whole roadmap'); wheel in and out with it selected (the end, the cut and the card
     follow); the card's source end clicked (the camera travels, the card goes)."""
     rid = r.ev(BIG_ROADMAP)
-    r.do(PAPERS_G3, rid); r.snap('test papers and paper links', 400)
+    r.do(PAPERS_AND_LINKS, rid); r.snap('test papers and paper links', 400)
     r.zoom_to(rid, 'roadmap')
     p = r.ev(POINT, 'test:paper-0')
     need(p, 'the test paper is not on the chart')
@@ -2202,7 +2202,7 @@ def seq_link_card(r):
     lid = r.ev("() => TauExplorer.graph.debugState().links.map(l => l.id)")
     first = next((l for l in lid), None)
     def card(name):
-        g3_select(r, o['id'], first); r.off(); r.snap(name)
+        select_link(r, o['id'], first); r.off(); r.snap(name)
     def press(a, b, name):
         r.move(a['x'], a['y']); r.page.mouse.down(); r.move(b['x'], b['y']); r.page.mouse.up(); r.snap(name)
     card('a link selected: its card')
@@ -2238,7 +2238,7 @@ def seq_link_keys(r):
     """Keyboard over links: a roadmap selected; focus its first link; Enter (selected, its card); Tab on; Shift+Tab
     back; another roadmap hovered and Tab within 90 ms (its links reached); a link of a hovered, unselected roadmap
     focused (focus falls to the body after the refresh); a link hovered, the active roadmap changed by focusing
-    another's stop (its links go with no leave), back: the link drawn hovered on both (1.1)."""
+    another's stop (its links go with no leave), back: the link drawn hovered on both."""
     r.off('loaded')
     picks = r.ev(PICK, ['constellation', 3, True])
     need(len(picks) >= 2, 'fewer than two roadmaps whose mark takes the pointer')
@@ -2276,7 +2276,7 @@ def seq_link_keys(r):
 
 
 def seq_live(r):
-    """Open pull requests at fixed ages and a frozen clock (10.3): each star hovered (its tooltip); from a roadmap onto a
+    """Open pull requests at fixed ages and a frozen clock: each star hovered (its tooltip); from a roadmap onto a
     star (the hover cleared); a click (window.open stubbed: the same page asked for on both); a click within 700 ms of a
     pinch (opens); the clock moved to 1 ms after the closed star's fade ends and pick() at its centre on both with no
     frame between."""
@@ -2324,7 +2324,7 @@ SEQUENCES = [
     ('disk', '/atlas/', DESKTOP, False, True, False, 16, seq_disk),
     ('phone', '/atlas/', PHONE, True, True, False, 4, seq_phone),
     ('tauceti', '/atlas/tauceti/', DESKTOP, False, False, False, 8, seq_tauceti),
-    # G2c (DESIGN-V2-G2C.md 9.2).
+    # Hover, clicks, focus, tooltips.
     ('hover-travel', '/atlas/', DESKTOP, False, True, False, 14, seq_hover_travel),
     ('touch-hits', '/atlas/', PHONE, True, True, False, 30, seq_touch_hits),
     ('pinch', '/atlas/', PHONE, True, True, False, 4, seq_pinch),
@@ -2333,7 +2333,7 @@ SEQUENCES = [
     ('keys', '/atlas/', DESKTOP, False, True, False, 10, seq_keys),
     ('tooltips', '/atlas/', DESKTOP, False, True, False, 8, seq_tooltips),
     ('tooltips-phone', '/atlas/', PHONE, True, True, False, 2, seq_tooltips_phone),
-    # G3 (DESIGN-V2-G3.md 10.1); least step counts provisional until the first svg,svg run.
+    # Links, the link card, open pull requests.
     ('references', '/atlas/', DESKTOP, False, True, False, 7, seq_references),
     ('paper-links', '/atlas/', DESKTOP, False, True, False, 12, seq_paper_links),
     ('link-card', '/atlas/', DESKTOP, False, True, False, 14, seq_link_card),
@@ -2418,19 +2418,19 @@ def flags_back(*keys, carried=False):
 
 # Declared differences met at steps whose names start with a prefix (data-dependent names): (sequence, prefix) -> (why, matcher).
 KNOWN_PREFIXES = {
-    # G4 checkpoint 2 (rh-b): the release of a pan drag over the open disk. graph.js's render at a drag's release keeps the
+    # The release of a pan drag over the open disk. graph.js's render at a drag's release keeps the
     # released wide scene (cullRect: the sliding pan's overscan), and its collectScene writes an area's headingVisible for
     # every area of that scene within its reach and 40 / k of the view and 15% (close), and a roadmap's resolved flag for
     # every roadmap of that scene; the GL page has no overscan and writes the flags of what its pass culls to the view and
     # 15% (pass.js, names.js). An object between the two keeps its last flag on the GL page. Flags only: what is drawn,
     # picked and named (labelBoxes) is compared as at every step.
     ('disk-active-items', 'pan by dragging until '): (
-        'the released drag\'s wide scene (SVG overscan) writes the flags (headingVisible, resolved) of objects just beyond the GL page\'s cull: flags only (G2b, sliding pan)',
+        'the released drag\'s wide scene (SVG overscan) writes the flags (headingVisible, resolved) of objects just beyond the GL page\'s cull: flags only (sliding pan)',
         flags_back('headingVisible', 'labelVisible', 'resolved', 'nameVisible')),
     # The flags so left stale stay so at the later steps, until either page's cull reaches them again: excused only for
     # the objects excused at the release, with the same values there.
     ('disk-active-items', ''): (
-        'flags left stale by the drag\'s release (the same objects, the same values): flags only (G2b, sliding pan)',
+        'flags left stale by the drag\'s release (the same objects, the same values): flags only (sliding pan)',
         flags_back('headingVisible', 'labelVisible', 'resolved', 'nameVisible', carried=True)),
 }
 
@@ -2438,31 +2438,31 @@ KNOWN_DIFFERENCES = {
     ('touch-hits', 'tap test:paper-1 ray 2, outside its edge'): (
         'SVG: the tap selects nothing (Blink\'s touch adjustment scores the roadmap group\'s DOM box, disc and select ring, '
         'over the paper\'s and re-hit-tests at the tap: background, selection cleared, camera moved); GL picks the paper '
-        '(its own hit boxes; matching the DOM box made the grid taps worse, 814 vs 836 of 841). DESIGN-V2-G2C.md, implementation decisions',
+        '(its own hit boxes; matching the DOM box made the grid taps worse, 814 vs 836 of 841). A declared difference',
         gl_picks_paper('test:paper-1')),
     # The same paper on its fourth ray (step 48; reached once step 44 no longer stops the sequence): the tap lies inside
-    # the roadmap group's DOM box (score 0 against the paper's .54, diag9b on rh-b), the same mechanism.
+    # the roadmap group's DOM box (score 0 against the paper's .54), the same mechanism.
     ('touch-hits', 'tap test:paper-1 ray 3, outside its edge'): (
         'as ray 2: SVG selects nothing (the tap lies inside ModularCurves\' group box, score 0 against the paper\'s .54, and its '
-        're-hit-test finds nothing); GL picks the paper. DESIGN-V2-G2C.md, implementation decisions',
+        're-hit-test finds nothing); GL picks the paper. A declared difference',
         gl_picks_paper('test:paper-1')),
 }
 
-# --scope g2c (DESIGN-V2-G2C.md 9.1): the sequences run, with their least step counts once the link steps are left out
-# (the counts of an svg,svg run, rh-b, 2026-12-15).
-# Not run: disk and disk-active-items (G4), phone (its link taps are required; G3).
-G2C_LEAST = {'overview': 12, 'names': 17, 'stars': 6, 'focus': 11, 'selected': 13, 'tauceti': 5, 'camera': 10, 'coarse-focus-selected': 13, 'same-frame': 7,
-             'hover-travel': 32, 'touch-hits': 49, 'pinch': 4, 'click-across': 36, 'focus-press': 12, 'keys': 13, 'tooltips': 11, 'tooltips-phone': 2}
-# --scope g3 (DESIGN-V2-G3.md 10.1): links on in both pages, their steps back (the full least counts), phone with its link
-# taps, and G3's own sequences. Not run: disk and disk-active-items (G4).
-# The counts of an svg,svg --scope g3 run (rh-b, v2-g3-4, 2026-12-15).
-G3_LEAST = {'overview': 17, 'coarse-focus-selected': 13, 'same-frame': 7, 'names': 22, 'stars': 11, 'focus': 14, 'selected': 18, 'camera': 10, 'phone': 4,
-            'tauceti': 10, 'hover-travel': 32, 'touch-hits': 49, 'pinch': 4, 'click-across': 36, 'focus-press': 12, 'keys': 13, 'tooltips': 11,
-            'tooltips-phone': 2, 'references': 9, 'paper-links': 16, 'link-card': 23, 'link-keys': 17, 'live': 13}
-# --scope g4 (DESIGN-V2-G4.md 7, checkpoint 2.3): g3's set and the disk's sequences, with the disk's items (grid picks,
-# stops) and names compared (scope g3's disk exclusions off). The disk's sequences' least counts: their own (None: the
+# --scope picking: the sequences run, with their least step counts once the link steps are left out
+# (the counts of an svg,svg run, 2026-12-15).
+# Not run: disk and disk-active-items, phone (its link taps are required).
+PICKING_LEAST = {'overview': 12, 'names': 17, 'stars': 6, 'focus': 11, 'selected': 13, 'tauceti': 5, 'camera': 10, 'coarse-focus-selected': 13, 'same-frame': 7,
+                 'hover-travel': 32, 'touch-hits': 49, 'pinch': 4, 'click-across': 36, 'focus-press': 12, 'keys': 13, 'tooltips': 11, 'tooltips-phone': 2}
+# --scope links: links on in both pages, their steps back (the full least counts), phone with its link taps, and the
+# links' own sequences. Not run: disk and disk-active-items.
+# The counts of an svg,svg --scope links run (2026-12-15).
+LINKS_LEAST = {'overview': 17, 'coarse-focus-selected': 13, 'same-frame': 7, 'names': 22, 'stars': 11, 'focus': 14, 'selected': 18, 'camera': 10, 'phone': 4,
+               'tauceti': 10, 'hover-travel': 32, 'touch-hits': 49, 'pinch': 4, 'click-across': 36, 'focus-press': 12, 'keys': 13, 'tooltips': 11,
+               'tooltips-phone': 2, 'references': 9, 'paper-links': 16, 'link-card': 23, 'link-keys': 17, 'live': 13}
+# --scope disk: scope links' set and the disk's sequences, with the disk's items (grid picks, stops) and names compared
+# (scope links' disk exclusions off). The disk's sequences' least counts: their own (None: the
 # sequence's in SEQUENCES).
-G4_LEAST = {**G3_LEAST, 'disk': None, 'disk-active-items': None}
+DISK_LEAST = {**LINKS_LEAST, 'disk': None, 'disk-active-items': None}
 
 
 # ----- serving, running, reporting -------------------------------------------------------------------------------
@@ -2515,9 +2515,9 @@ def main():
                     'does not end its sequence; behaviour, with the chart as drawn, is still compared at every step (exit status 5 when only the structure differs)')
     ap.add_argument('--list', action='store_true', help='list the sequences and exit')
     ap.add_argument('--verbose', action='store_true', help='print every step as it is recorded')
-    ap.add_argument('--renderers', help='GL mode: BASE,HEAD renderers (svg or gl) on the one --site (DESIGN-V2-G2C.md 9.1); the base must be svg')
+    ap.add_argument('--renderers', help='GL mode: BASE,HEAD renderers (svg or gl) on the one --site; the base must be svg')
     ap.add_argument('--site', type=Path, help='GL mode: the site both pages load')
-    ap.add_argument('--scope', choices=['g2c', 'g3', 'g4'], help='GL mode: leave out what the GL renderer does not draw yet (g2c: links, disk items; g3: disk items; g4: nothing: the disk\'s items, names and stops compared)')
+    ap.add_argument('--scope', choices=['picking', 'links', 'disk'], help='GL mode: what is compared (picking: no links, no disk items; links: no disk items; disk: everything, the disk\'s items, names and stops included)')
     ap.add_argument('--gpu', action='store_true', help='GL mode: GL pages on the machine\'s GPU (else SwiftShader)')
     ap.add_argument('--chrome', help='GL mode with --gpu: the browser to run GL pages in')
     ap.add_argument('--svg-refs', choices=['auto', 'record', 'use', 'off'], default='auto', help='GL mode (svg,gl): the SVG base recorded and played back (svg_tape.py)')
@@ -2549,12 +2549,12 @@ def main():
     if unknown:
         ap.error(f'unknown sequence(s): {", ".join(sorted(unknown))}')
     chosen = [s for s in SEQUENCES if (s[0] in only if only else (s[5] or not args.quick))]
-    if SCOPE == 'g2c':
-        chosen = [s[:6] + (G2C_LEAST[s[0]],) + s[7:] for s in chosen if s[0] in G2C_LEAST]
-    elif SCOPE == 'g3':
-        chosen = [s[:6] + (G3_LEAST[s[0]],) + s[7:] for s in chosen if s[0] in G3_LEAST]
-    elif SCOPE == 'g4':
-        chosen = [s[:6] + (G4_LEAST[s[0]] if G4_LEAST[s[0]] is not None else s[6],) + s[7:] for s in chosen if s[0] in G4_LEAST]
+    if SCOPE == 'picking':
+        chosen = [s[:6] + (PICKING_LEAST[s[0]],) + s[7:] for s in chosen if s[0] in PICKING_LEAST]
+    elif SCOPE == 'links':
+        chosen = [s[:6] + (LINKS_LEAST[s[0]],) + s[7:] for s in chosen if s[0] in LINKS_LEAST]
+    elif SCOPE == 'disk':
+        chosen = [s[:6] + (DISK_LEAST[s[0]] if DISK_LEAST[s[0]] is not None else s[6],) + s[7:] for s in chosen if s[0] in DISK_LEAST]
 
     report, failed, structural, error, t0 = [], 0, 0, None, time.time()
     servers, sides = [serve(args.base), serve(args.head)], []
@@ -2728,7 +2728,7 @@ def main():
         # failure of the run (the names would then be mostly unchecked). Counted before the report is written, so that
         # its status agrees with the exit status.
         steps_all, reseeded = sum(e.get('steps', 0) for e in report), sum(e.get('reseeded', 0) for e in report)
-        if RENDERERS == ('svg', 'gl') and SCOPE in ('g2c', 'g3', 'g4'):
+        if RENDERERS == ('svg', 'gl') and SCOPE in ('picking', 'links', 'disk'):
             disk_steps = [n for e in report for n in e.get('notes', []) if 'DISK NAMES RULE' in n]
             moved = sum(int(m.group(1)) for n in disk_steps for m in [re.search(r'(\d+) of \d+ shown, hidden or moved', n)] if m)
             print(f'names re-placed with the GL page\'s widths (Run.measured): {reseeded} of {steps_all} steps; declared differences met: {sum(len(e.get("declared", [])) for e in report)}; '
@@ -2740,8 +2740,8 @@ def main():
             args.report.write_text(json.dumps({'status': status(error, failed, structural), 'error': error, 'past_structure': args.past_structure, 'sequences': report}, indent=1))
     said = (f'{failed} where behaviour differs, {structural} where only the structure differs' if args.past_structure else f'{failed} with differences')
     print(f'{len(report)} sequences, {sum(e.get("steps", 0) for e in report)} steps, {said}{", stopped by an error" if error else ""} ({time.time() - t0:.0f} s)')
-    if SCOPE in ('g3', 'g4') and NOVA_SKIPPED[0]:
-        print(f'grid points in a merged star\'s nova ring left out (declared, inventory 7.10): {NOVA_SKIPPED[0]}')
+    if SCOPE in ('links', 'disk') and NOVA_SKIPPED[0]:
+        print(f'grid points in a merged star\'s nova ring left out (declared): {NOVA_SKIPPED[0]}')
     return status(error, failed, structural)
 
 

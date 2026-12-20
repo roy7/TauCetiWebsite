@@ -1,15 +1,15 @@
-/* The GL renderer's per-frame pass (DESIGN-V2.md D7; inventory part 3): what graph.js's collectScene decides for each
-   frame about the marks, done again over arrays (D13), on the objects near the view only, and written as flags for the
-   shaders. No DOM is read or written, and nothing is written onto the universe (D1).
+/* The GL renderer's per-frame pass: what graph.js's collectScene decides for each frame
+   about the marks, done again over arrays, on the objects near the view only, and written as flags for the
+   shaders. No DOM is read or written, and nothing is written onto the universe.
 
    It decides which roadmaps, layers and papers are drawn (the cull) and which roadmaps are resolved (a disc with its
-   layers, papers and figure in place of a beacon). Names and the name solver (step G2b) and hit radii (G2c) are to be
-   added here, on the same lists. Pure: the scene's arrays (scene.js, layoutMarks) and the camera in, the flags and the
-   lists out, so that it can be run without a GL context (the Node fixtures of design section 3). */
+   layers, papers and figure in place of a beacon). The names (names.js) and picking (pick.js) work on the same
+   lists. Pure: the scene's arrays (scene.js, layoutMarks) and the camera in, the flags and the
+   lists out, so that it can be run without a GL context (the Node fixtures, gl-pass.test.mjs). */
 (function () {
   'use strict';
   // Flags in the state texture's first channel (context.js, stateTexture). Its second channel is the marks' highlight:
-  // ACTIVE (1) on the mark of graph.activeId() (DESIGN-V2-G2C.md 4), written by graph-gl.js (markHighlight).
+  // ACTIVE (1) on the mark of graph.activeId(), written by graph-gl.js (markHighlight).
   // EDGE: a beacon (a roadmap not resolved) whose centre lies within reach of the canvas's edge, drawn as a quad (a point
   // whose centre is outside the viewport is dropped whole, so its visible part would be lost: program-roadmap.js).
   const SHOWN = 1, RESOLVED = 2, EDGE = 4;
@@ -78,8 +78,8 @@
     return out;
   }
 
-  // Runs (flat: first, count, ...) cut at an instance: those up to and including it, and those after (DESIGN-V2-G2C.md
-  // 4: a highlight ring is drawn between them, as in SVG it belongs to its mark's group).
+  // Runs (flat: first, count, ...) cut at an instance: those up to and including it, and those after (a
+  // highlight ring is drawn between them, as in SVG it belongs to its mark's group).
   function split(runs, index) {
     const before = [], after = [];
     for (let i = 0; i < runs.length; i += 2) {

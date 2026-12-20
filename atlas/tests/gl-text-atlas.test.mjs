@@ -1,4 +1,4 @@
-// The names' text atlas allocator (atlas/src/gl/text-atlas.js; DESIGN-V2-G2B.md 2.3) in plain Node:
+// The names' text atlas allocator (atlas/src/gl/text-atlas.js) in plain Node:
 //   node --test atlas/tests/gl-text-atlas.test.mjs
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
