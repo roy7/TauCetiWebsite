@@ -8,9 +8,7 @@
 
 Usage: validate_gl_browser.py [PAGE_URL] [--shots DIR] [--only PART] [--no-stop] [--gpu [--chrome PATH]]   (default
 page: index.html beside atlas/, as the other suites). --shots DIR keeps each camera's svg, gl and diff images there (PNG).
---only runs one part: screenshots, clouds, pixels, marks, export, shapes, camera, fallback or session (run_gl_parts.py
-runs the parts side by side), or a piece of one (marks-core, marks-deep, marks-variants; names-place, names-more, names-atlas;
-namestiming, the names pass's cost alone). --no-stop reports every failed check and goes on (for measuring).
+--only runs one part: pixels. --no-stop reports every failed check and goes on (for measuring).
 --fixed-settle: every settle a fixed wait, as before the quiet settles (for comparing).
 --gpu draws both pages
 on the machine's GPU (ANGLE over its GL driver) instead of SwiftShader, in the Chrome at --chrome PATH (or $GL_CHROME;
@@ -297,6 +295,8 @@ with sync_playwright() as p:
     numbers['context'] = info
     record('A WebGL2 context is available', bool(info), info)
     PARTS_RUN = (('pixels', pixels),)
+    if only is not None and only not in dict(PARTS_RUN):
+        sys.exit('validate_gl_browser.py: --only %s: no such part (parts: %s)' % (only, ', '.join(dict(PARTS_RUN))))
     for part, run in PARTS_RUN:
         if only == part or only is None:
             profile_mark(part)
