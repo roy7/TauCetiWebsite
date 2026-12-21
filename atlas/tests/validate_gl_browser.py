@@ -1541,10 +1541,6 @@ def highlight(browser):
 
 
 # ----- stops ----------------------------------------------------------------------------------------------------------
-# The SVG page without links, as the equivalence checker's scope picking has it: its Tab order is then the marks'.
-NO_LINKS = """(() => { let kept;
-  const empty = () => ({ star: new Map(), constellation: new Map(), related: new Map(), artefact: new Map() });
-  Object.defineProperty(window, 'TauGraph', { configurable: true, get: () => kept, set: cls => { kept = cls; if (cls && cls.prototype && cls.prototype.indexEdges) cls.prototype.indexEdges = empty; } }); })();"""
 STOP_KINDS = "['core', 'constellation', 'star', 'artefact']"
 TAB_STOPS = "() => TauExplorer.graph.tabStops().filter(s => " + STOP_KINDS + ".includes(s.kind)).map(s => [s.id, s.kind, s.label])"
 # At rest: the SVG's names measured (its marks follow every render), GL's stops refreshed (none pending).
@@ -3351,6 +3347,12 @@ SVG_HIT = """id => { const g = TauExplorer.graph, u = g.universe, n = u.byId.get
   return null; }"""
 
 
+# The SVG page without links, as the equivalence checker's scope picking has it: its Tab order is then the marks'.
+NO_LINKS = """(() => { let kept;
+  const empty = () => ({ star: new Map(), constellation: new Map(), related: new Map(), artefact: new Map() });
+  Object.defineProperty(window, 'TauGraph', { configurable: true, get: () => kept, set: cls => { kept = cls; if (cls && cls.prototype && cls.prototype.indexEdges) cls.prototype.indexEdges = empty; } }); })();"""
+
+
 def picking_pages(browser, viewport, coarse=False, ratio=1):
     pages = []
     for renderer in ('svg', 'gl'):
@@ -3413,11 +3415,12 @@ def picking_compare(name, svg, gl, test=None, record_it=True):
     edge_s, edge_g = (svg.evaluate(PICKS, pts), gl.evaluate(PICKS, pts)) if pts else ([], [])
     for p, a, b in zip(edge_points, edge_s, edge_g):
         if a != b: problems.append(['edge', *p, a, b])
-    # Names, GL against itself: inside its own boxes (with the band) .3 px from each edge, the name; outside, not it.
-    own = gl.evaluate(NAME_RECTS)
+    # Names, GL against itself: inside its own boxes (with the band, half a pixel times the box's fit as pick.js has it)
+    # .3 px from each edge, the name; outside, not it.
+    own, fit = gl.evaluate(NAME_RECTS), gl.evaluate("() => TauExplorer.graph.boxFit().fit")
     name_points = []
     for rx, ry, w, h, id_ in own:
-        b = .5
+        b = .5 * fit
         for inside, (px, py) in ((True, (rx - b + .3, ry + h / 2)), (False, (rx - b - .3, ry + h / 2)), (True, (rx + w + b - .3, ry + h / 2)), (False, (rx + w + b + .3, ry + h / 2)),
                                  (True, (rx + w / 2, ry - b + .3)), (False, (rx + w / 2, ry - b - .3)), (True, (rx + w / 2, ry + h + b - .3)), (False, (rx + w / 2, ry + h + b + .3))):
             name_points.append((px, py, inside, id_))
@@ -3571,19 +3574,6 @@ def picking(browser):
         picking_compare(label, svg, gl)
         screen_and_tooltips(label, svg, gl)
         ctx_svg.close(); ctx_gl.close()
-
-# ===== links, the link card, open pull requests' stars ===============================================================
-# The roadmap with the most roadmap links (its links span the chart when it is selected).
-MOST_LINKED_ROADMAP = """() => { const u = TauExplorer.getUniverse(), n = new Map();
-  (u.constellationEdges || []).forEach(e => [e.source, e.target].forEach(id => n.set(id, (n.get(id) || 0) + 1)));
-  return u.constellations.filter(c => !c.unmapped && n.get(c.id)).sort((a, b) => n.get(b.id) - n.get(a.id) || (a.id < b.id ? -1 : 1))[0].id; }"""
-# Only the links shown, on the background (SVG page): every other layer, the names, the card and the stars' canvas hidden.
-LINKS_ONLY_SVG = '#graph .tau-viewport > g:not(.tau-layer-link), #graph svg.tau-above, #graph canvas.tau-live-canvas, .graph-tools, .graph-hint, .atlas-progress { visibility: hidden !important; }'
-# A link's drawn curve (graph.js, renderLinks: its data's ends a, m, b) and the camera that puts a point of it (t along
-# the curve) at the chart's centre at scale k.
-LINK_AT = """([id, t, k]) => { const g = TauExplorer.graph, p = [...document.querySelectorAll('#graph path.tau-link')].find(e => e.__data__.id === id), [x0, y0, x1, y1, x2, y2] = p.__data__.ends;
-  const u = 1 - t, x = u * u * x0 + 2 * u * t * x1 + t * t * x2, y = u * u * y0 + 2 * u * t * y1 + t * t * y2, dx = 2 * u * (x1 - x0) + 2 * t * (x2 - x1), dy = 2 * u * (y1 - y0) + 2 * t * (y2 - y1), L = Math.hypot(dx, dy) || 1;
-  return { camera: { x: g.width / 2 - x * k, y: g.height / 2 - y * k, k, width: g.width, height: g.height }, dir: [dx / L, dy / L], centre: [g.width / 2, g.height / 2] }; }"""
 
 
 # ----- part liveclock on the SVG page --------------------------------------------------------------------------------
@@ -3882,7 +3872,7 @@ def live_timing(browser):
     numbers['livetiming export'] = exported
     ops = sorted(o for _, o in exported['live'])
     ex = sorted(o for o in exported['exported'] if o is not None and o > 0)
-    record('Livetiming: the export\'s circles\' opacities equal debugState().live within .02', len(ops) == len(ex) and all(abs(a - b) <= .02 for a, b in zip(ops, ex)), exported)
+    record('Livetiming: the export\'s circles\' opacities equal debugState().live within .02', len(ops) > 0 and len(ops) == len(ex) and all(abs(a - b) <= .02 for a, b in zip(ops, ex)), exported)
     ctx_gl.close()
     # Reduced motion: no frame in 2 s.
     (ctx_gl, gl), = live_pages(browser, {'width': 1440, 'height': 900}, 1, 'reduce', renderers=('gl',))
