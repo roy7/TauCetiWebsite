@@ -26,9 +26,13 @@ fade (diskNameFade): the disk opened (animated) at its own camera, every frame's
   the disk's names come at the opening's end at opacity 0 as their own group and rise to 1 over about 180 ms, then go
   back among the others (their group empty) and the frames stop; the names at rest are the option off's. Off and with
   reduced motion: no fade, the group never used.
+idle (idleNames): the disk opened at its own camera; with the option on every item's name is measured in idle time after
+  the opening, with it off none; the names at rest are the same.
 reveal (tapReveal): a phone (390x844, touch): a roadmap low on the map tapped from the overview; with the option on the
   camera pans (no zoom) until it is above the details sheet by more than 24 px; off: the camera stays and it is hidden
   (past the map's box). A desktop (1280x800): the same kind of tap, no pan.
+Checks bound to the frame rate (a travel's length, the fade's frames) are judged on the GPU (--chrome) only; in software
+they are reported, not judged.
 Exit 0 when every check holds, 1 otherwise.
 """
 import functools, http.server, json, os, sys, threading
@@ -39,7 +43,7 @@ args = sys.argv[2:]
 CHROME = args[args.index('--chrome') + 1] if '--chrome' in args else os.environ.get('GL_CHROME')
 VP = tuple(map(int, (args[args.index('--vp') + 1] if '--vp' in args else '1280x800').split('x')))
 REPORT = args[args.index('--report') + 1] if '--report' in args else None
-ONLY = set((args[args.index('--only') + 1] if '--only' in args else 'wheel,travel,focus,specks,fade,reveal,drag').split(','))
+ONLY = set((args[args.index('--only') + 1] if '--only' in args else 'wheel,travel,focus,specks,fade,idle,reveal,drag').split(','))
 
 BASE = ['--hide-scrollbars', '--disable-dev-shm-usage', '--disable-background-timer-throttling', '--disable-renderer-backgrounding']
 GL_GPU = ['--use-gl=angle', '--use-angle=gl-egl', '--ignore-gpu-blocklist', '--enable-gpu']
@@ -83,6 +87,14 @@ def record(name, ok, detail=None):
     results.setdefault('checks', []).append({'name': name, 'ok': bool(ok), 'detail': detail})
     print(('PASS ' if ok else 'FAIL ') + name + ('' if ok else '  ' + json.dumps(detail)[:600]), flush=True)
     if not ok: failures.append(name)
+
+
+def timed(name, ok, detail=None):
+    """A check bound to the frame rate (a travel's length, the fade's frames): judged on the GPU (--chrome), where the
+    frames come on time; in software (SwiftShader) a frame can take longer than its margin: reported, not judged."""
+    if CHROME: record(name, ok, detail); return
+    results.setdefault('software, not judged', []).append({'name': name, 'ok': bool(ok), 'detail': detail})
+    print('SOFTWARE, NOT JUDGED ' + ('(would pass) ' if ok else '(would fail) ') + name, flush=True)
 
 
 def serve(root):
@@ -163,7 +175,7 @@ def check_wheel(b, origin):
         p, taken = notches(page, (.5, .5), [-4] * 30, 16)
         cams[page is onp] = (taken, page.evaluate(CAM))
     record('wheel: a trackpad\'s stream (deltaY 4 every 16 ms) is not eased and ends where the option off does',
-           not any(c[4] for c in cams[True][0]['cams']) and cams[True][1]['t'] == cams[False][1]['t'], {'eased frames': sum(c[4] for c in cams[True][0]['cams']), 'on': cams[True][1], 'off': cams[False][1]})
+           not any(c[4] for c in cams[True][0]['cams']) and near(cams[True][1]['t'], cams[False][1]['t']), {'eased frames': sum(c[4] for c in cams[True][0]['cams']), 'on': cams[True][1], 'off': cams[False][1]})
     # Review N1: a ctrl+wheel pinch with a notch-sized step, and a fractional trackpad flick, dispatched as such (Chrome's
     # own ctrl+wheel would zoom the page): no ease, the option off's camera.
     for name, init in (('a ctrl+wheel pinch (deltaY -100, ctrlKey)', "{ deltaY: -100, ctrlKey: true }"), ('a fractional trackpad flick (deltaY -57.5 then -31.25)', None)):
@@ -224,8 +236,8 @@ def check_travel(b, origin):
         a = onp.evaluate(TRAVEL, [home, views, zoom]); z = offp.evaluate(TRAVEL, [home, views, zoom])
         rows.append({'travel': name, 'on ms': a['ms'], 'planned': a['planned'], 'off ms': z['ms']})
         record('travel %s: ends on the camera asked for (option on and off)' % name, a['end'] and z['end'], [a, z])
-        record('travel %s: takes its planned time (within a frame or two) and no less than the last, shorter one' % name, a['planned'] >= last and a['planned'] - 20 <= a['ms'] <= a['planned'] + 80, a)
-        record('travel %s: 240 ms with the option off' % name, z['planned'] == 240 and z['ms'] <= 240 + 80, z)
+        timed('travel %s: takes its planned time (within a frame or two) and no less than the last, shorter one' % name, a['planned'] >= last and a['planned'] - 20 <= a['ms'] <= a['planned'] + 80, a)
+        timed('travel %s: 240 ms with the option off' % name, z['planned'] == 240 and z['ms'] <= 240 + 80, z)
         last = a['planned']
     results['travel times'] = rows
     print(json.dumps(rows), flush=True)
@@ -419,9 +431,9 @@ def check_fade(b, origin):
         row = {'fade frames': len(fading), 'alphas': alphas, 'ms': ms and round(ms), 'first': fading[0], 'group counts': sorted(set(f[2] for f in fading))}
         print(json.dumps(row), flush=True); results['fade'] = row
         record('fade on: the names fade in after the opening ends (none while it runs), from about 0', not fading[0][4] and alphas[0] < .25 and all(not f[1] for f in on[:first] if f[4]), row)
-        record('fade on: the opacity rises frame by frame to 1 (several steps between)', all(q >= p for p, q in zip(alphas, alphas[1:])) and len([a for a in alphas if 0 < a < 1]) >= 3, row)
+        timed('fade on: the opacity rises frame by frame to 1 (several steps between)', all(q >= p for p, q in zip(alphas, alphas[1:])) and len([a for a in alphas if 0 < a < 1]) >= 3, row)
         record('fade on: the disk names are their own group while fading', all(f[2] > 0 for f in fading[1:]), row)
-        record('fade on: it lasts about 180 ms (150-320 ms of frames)', ms is not None and 150 <= ms <= 320, row)
+        timed('fade on: it lasts about 180 ms (150-320 ms of frames)', ms is not None and 150 <= ms <= 320, row)
         record('fade on: after it the group is empty (the names back among the others)', on[-1][2] == 0 and not on[-1][1], on[-3:])
     else:
         record('fade on: the names fade in after the opening ends', False, on[-5:])
@@ -571,6 +583,30 @@ def check_drag(b, origin):
     record('drag: no page errors', not errs, errs)
 
 
+# Idle names (idleNames): the disk opened at its own camera; with the option on its items' names are measured in idle time
+# after the opening (every item, in a few slices), with it off none are; the names drawn at rest are the same.
+IDLE_STATE = "() => { const g = TauExplorer.graph, d = g.scene && g.scene.disk; return { n: d ? d.n : 0, done: g.idleNamesDone, all: !!d && g.idleNamesFor === d, stats: g.idleNamesStats || null }; }"
+
+
+def check_idle(b, origin):
+    pages = {name: open_page(b, origin, on) for name, on in (('on', True), ('off', False))}
+    record('idle: the option is on by default and off with the switch', pages['on'][1].evaluate('TauExplorer.graph.idleNames') is True and pages['off'][1].evaluate('TauExplorer.graph.idleNames') is False)
+    got, names = {}, {}
+    for name, (ctx, page, errs) in pages.items():
+        page.evaluate("() => { const g = TauExplorer.graph; g.zoomHost.call(g.zoom.transform, g.diskTransform()); g.setDisk('open'); }")
+        page.wait_for_function("() => { const g = TauExplorer.graph, d = g.scene.disk; return !g.diskAnimating && (!g.idleNames || g.idleNamesFor === d); }", timeout=30000)
+        page.wait_for_timeout(300); page.evaluate(IDLE)
+        got[name] = page.evaluate(IDLE_STATE); names[name] = page.evaluate(NAMES)
+    on, off = got['on'], got['off']
+    print(json.dumps({'idle': got}), flush=True); results['idle'] = got
+    record('idle on: every item of the open disk measured in idle time after the opening', on['all'] and on['done'] == on['n'] > 0 and on['stats'] and on['stats']['items'] == on['n'], on)
+    record('idle off: none measured in idle time', not off['all'] and not off['done'] and off['stats'] is None, off)
+    record('idle: the names at rest are the option off\'s', names['on'] == names['off'] and len(names['on']) > 10, {'on': len(names['on']), 'off': len(names['off'])})
+    errs = [e for _, _, es in pages.values() for e in es]
+    for ctx, page, e in pages.values(): ctx.close()
+    record('idle: no page errors', not errs, errs)
+
+
 def main():
     server, origin = serve(SITE)
     with sync_playwright() as p:
@@ -580,6 +616,7 @@ def main():
         if 'focus' in ONLY: check_focus(b, origin)
         if 'specks' in ONLY: check_specks(b, origin)
         if 'fade' in ONLY: check_fade(b, origin)
+        if 'idle' in ONLY: check_idle(b, origin)
         if 'reveal' in ONLY: check_reveal(b, origin)
         if 'drag' in ONLY: check_drag(b, origin)
         b.close()

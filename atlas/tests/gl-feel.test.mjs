@@ -101,6 +101,25 @@ test('eased wheel: notches (Chrome 100/120 px, Firefox lines) eased; trackpad st
   assert.ok(C.isNotch({deltaMode: 1, deltaX: 0, deltaY: -3}));
 });
 
+// A notch at a fractional display scale or page zoom: Chrome sends 100 (or 120) device px a notch as deltaY / ratio in
+// CSS px (66.67 at 150%, 57.14 at 175%, 90.91 at 110%), in double or float precision. Each such notch is one at its ratio;
+// a trackpad's stream of small or fractional steps and a pinch never are, at any ratio.
+test('eased wheel: a notch at every display scale (1, 1.1, 1.25, 1.5, 1.75, 2); a trackpad stream and a pinch at none', () => {
+  const trackpad = [4.000244140625, 1.5, -2.25, 57.5, -143.25, 0.5, 4, 12.75];
+  for (const r of [1, 1.1, 1.25, 1.5, 1.75, 2]) {
+    for (const size of [100, -100, 120, -200]) {
+      assert.ok(C.isNotch({deltaMode: 0, deltaY: size / r}, r), `${size}/${r}`);
+      assert.ok(C.isNotch({deltaMode: 0, deltaY: Math.fround(size / r)}, r), `${size}/${r} as a float`);
+    }
+    assert.ok(C.isNotch({deltaMode: 1, deltaY: 3}, r), `lines at ${r}`);
+    for (const y of trackpad) assert.ok(!C.isNotch({deltaMode: 0, deltaY: y}, r), `trackpad ${y} at ${r}`);
+    assert.ok(!C.isNotch({deltaMode: 0, deltaY: 100 / r, ctrlKey: true}, r), `pinch at ${r}`);
+    assert.ok(!C.isNotch({deltaMode: 0, deltaX: 2, deltaY: 100 / r}, r), `sideways at ${r}`);
+  }
+  // Without a ratio (1): as before.
+  assert.ok(C.isNotch({deltaMode: 0, deltaY: 100})); assert.ok(!C.isNotch({deltaMode: 0, deltaY: 100 / 1.5}));
+});
+
 // ----- 2. travel timed by distance -----
 const D3 = (() => { const c = vm.createContext({}); c.self = c; c.window = c; vm.runInContext(readFileSync(join(ROOT, 'atlas/vendor/d3.v5.15.0.min.js'), 'utf8'), c); return c.d3; })();
 const cam = (cx, cy, k, w = 1204, h = 782) => ({x: w / 2 - cx * k, y: h / 2 - cy * k, k});

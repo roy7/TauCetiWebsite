@@ -46,7 +46,7 @@
     graph.zoom.on('start.ease', () => {
       const source = d3.event.sourceEvent;
       // Not under a test clock: the ease runs on performance.now(), the frames a check draws do not.
-      graph.wheelEasing = !!(graph.easedWheel && graph.testClock == null && source && source.type === 'wheel' && isNotch(source) && !(graph.reducedMotion && graph.reducedMotion.matches));
+      graph.wheelEasing = !!(graph.easedWheel && graph.testClock == null && source && source.type === 'wheel' && isNotch(source, window.devicePixelRatio || 1) && !(graph.reducedMotion && graph.reducedMotion.matches));
     });
     // A press or a touch during an ease starts its gesture from the camera drawn, not the target (settleWheel).
     // Only a press d3-zoom's filter would take: the main button, no ctrl; a right click leaves the ease be.
@@ -95,8 +95,16 @@
   const easeTime = gap => Math.max(WHEEL_FAST_MS, Math.min(WHEEL_EASE_MS, 3 * gap));
   // Not a notch: a pinch (ctrlKey: trackpads send pinches as ctrl+wheel), a scroll with a sideways part
   // (deltaX, two fingers), or a fractional pixel step (mouse notches come in whole pixels; trackpads in fractions). A
-  // mouse wheel turned with ctrl held is direct too, as is a notch Chrome scales to fractions (page zoom): no ease.
-  const isNotch = event => !event.ctrlKey && !event.deltaX && (event.deltaMode !== 0 || (Math.abs(event.deltaY) >= NOTCH_PX && Number.isInteger(event.deltaY)));
+  // mouse wheel turned with ctrl held is direct too. At a display scale or page zoom (ratio, devicePixelRatio) Chrome
+  // sends a notch's 100 or 120 device px divided by the ratio, a fraction: a step that is a whole number of those notches
+  // at the ratio (to .02 device px, past float rounding) is one; a trackpad's fractions are not.
+  const isNotch = (event, ratio = 1) => {
+    if (event.ctrlKey || event.deltaX) return false;
+    if (event.deltaMode !== 0) return true;
+    const y = Math.abs(event.deltaY), device = y * ratio;
+    if (y >= NOTCH_PX && Number.isInteger(event.deltaY)) return true;
+    return [100, 120].some(size => { const n = Math.round(device / size); return n >= 1 && Math.abs(device - n * size) <= .02; });
+  };
   // The ease of the scale's log (log2 k): a cubic from where it is (x, with its speed v per ms) to the target, over d ms,
   // ending at rest. From rest the curve is the cubic ease-out (start slope 3 times the distance); a new notch during an
   // ease starts the next curve at the present speed (no restart from rest), capped at the ease-out's slope so that it
