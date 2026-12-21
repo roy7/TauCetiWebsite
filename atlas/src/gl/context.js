@@ -243,12 +243,6 @@ float strokeCover(float d, float w) { return clamp(min(d + w * .5, .5) - max(d -
 float discCover(float d, float r) { float e = max(r, .75); return clamp(sqrt(e * e - 1. / 12.) - d + .5, 0., 1.) * (r * r) / (e * e); }
 `;
 
-  // A straight piece of a stroke `width` CSS px wide from s0 to s1 (screen px), drawn on an instanced quad (corner x: -1
-  // at its start, 1 at its end; y: the side). Where it meets the piece before or after it on its curve (joins: their
-  // unit tangents, 0, 0 at a butt end) the quads share a mitred edge, so that no pixel is drawn twice and none is
-  // missed. Returns the vertex's screen place; place: (along, across) the piece in CSS px from its start, for the
-  // fragment's coverage; len: the piece's length in px. Shared by the routes' and figures' strokes (program-stroke.js)
-  // and the links (program-link.js).
   // The specks' spread (graph-gl.js, speckSpread): a speck of the dust or the landed clouds is drawn at
   // its class's width times sqrt(.35 + 1.3 u), u in [0, 1) from a hash of its map place (the high floats of a_pos), so
   // that its area, and so its light, is spread evenly over .35 to 1.65 of its class's, the mean unchanged; on 0 or 1.
@@ -270,6 +264,12 @@ float speckWidth(vec2 p, float on) { return on > .5 ? sqrt(.35 + 1.3 * float(spe
   };
   const speckWidth = (x, y) => Math.sqrt(.35 + 1.3 * (speckHash(x, y) >>> 8) / 16777216);
 
+  // A straight piece of a stroke `width` CSS px wide from s0 to s1 (screen px), drawn on an instanced quad (corner x: -1
+  // at its start, 1 at its end; y: the side). Where it meets the piece before or after it on its curve (joins: their
+  // unit tangents, 0, 0 at a butt end) the quads share a mitred edge, so that no pixel is drawn twice and none is
+  // missed. Returns the vertex's screen place; place: (along, across) the piece in CSS px from its start, for the
+  // fragment's coverage; len: the piece's length in px. Shared by the routes' and figures' strokes (program-stroke.js)
+  // and the links (program-link.js).
   const STROKE_PIECE_GLSL = `
 vec2 strokePiece(vec2 corner, vec2 s0, vec2 s1, vec4 joins, float width, out vec2 place, out float len) {
   float s = devicePx(), halfW = width * .5 + 1. / s;

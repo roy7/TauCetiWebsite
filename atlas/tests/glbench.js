@@ -17,7 +17,7 @@
   const phaseTimers = typeof g.timing === 'function';
   if (!phaseTimers) g.timing = function (on) {
     const old = this.timingState;
-    if (old) { delete this.render; cancelAnimationFrame(old.raf); if (old.observer) old.observer.disconnect(); this.timingState = null; }
+    if (old) { delete this.render; cancelAnimationFrame(old.raf); if (old.observer) old.observer.disconnect(); old.pending.forEach(([, q]) => this.gl.deleteQuery(q)); this.timingState = null; }
     if (!on) return;
     const gl = this.gl, ext = gl.getExtension('EXT_disjoint_timer_query_webgl2'), st = this.timingState = { frames: [], gaps: [], long: [], pending: [] }, render = Object.getPrototypeOf(this).render;
     this.render = function (part) {

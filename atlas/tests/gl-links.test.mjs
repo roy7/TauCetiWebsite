@@ -5,7 +5,7 @@
 // dashed clip's phase; and (with the fixture record_gl_links_fixture.py writes) the SVG page's recorded links.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync, existsSync} from 'node:fs';
+import {readFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import vm from 'node:vm';
@@ -191,7 +191,7 @@ test('look: widths, opacities and colours as graph.js paints them', () => {
 
 // The SVG page's links (record_gl_links_fixture.py): at each recorded camera and active object, list equals the drawn
 // links (ids, paths, hits with the recorded resolved flags), labels and captions equal.
-test('fixture: list and cut equal the SVG page\'s links', {skip: !existsSync(FIXTURE) && 'no fixture (record_gl_links_fixture.py, on a machine for browser runs)'}, () => {
+test('fixture: list and cut equal the SVG page\'s links', () => {
   const fx = JSON.parse(readFileSync(FIXTURE, 'utf8'));
   const u = fx.universe;
   u.byId = new Map(u.nodes.map(n => [n.id, n]));

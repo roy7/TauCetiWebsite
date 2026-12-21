@@ -5,7 +5,7 @@
 // writes) the SVG page's sampled looks, CSS timing included.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync, existsSync} from 'node:fs';
+import {readFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import vm from 'node:vm';
@@ -128,7 +128,7 @@ test('place: graph.js\'s spot, period, phase and title; an umbrella\'s pull requ
 // three animation frames' times: the CSS starts must lie at the frame after the styling one, within 1 ms, which
 // explains the lag with no fixed bound (an older fixture without them: 250 ms). (Changed check,
 // 2026-12-15; the clocks start at the state change: a declared difference.)
-test('fixture: look equals the SVG page\'s sampled looks (CSS at its own start and the timeline\'s time)', {skip: !existsSync(FIXTURE) && 'no fixture (record_gl_live_fixture.py, on a machine for browser runs)'}, () => {
+test('fixture: look equals the SVG page\'s sampled looks (CSS at its own start and the timeline\'s time)', () => {
   const fx = JSON.parse(readFileSync(FIXTURE, 'utf8'));
   for (const run of fx.runs) {
     const stars = new Map(run.stars.map(s => [s.key, s]));

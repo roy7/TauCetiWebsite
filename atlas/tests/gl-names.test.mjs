@@ -7,7 +7,6 @@ import {readFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import vm from 'node:vm';
-import {existsSync} from 'node:fs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const load = (files, extra = {}) => { const context = vm.createContext({...extra}); context.window = context; files.forEach(f => vm.runInContext(readFileSync(join(ROOT, f), 'utf8'), context)); return context; };
@@ -46,7 +45,8 @@ test('the style table: a row for every kind, rows by flags', () => {
 
 // ----- the fixture (record_gl_names_fixture.py): the SVG renderer's names at each camera -------------------------------
 const FIXTURE = join(ROOT, 'atlas/tests/fixtures/gl/names.json');
-const fixture = existsSync(FIXTURE) ? JSON.parse(readFileSync(FIXTURE, 'utf8')) : null;
+const fixture = JSON.parse(readFileSync(FIXTURE, 'utf8'));
+test('the fixture is of the shape this test reads (version 1)', () => assert.equal(fixture.version, 1, 'fixture of another version: re-record with atlas/tests/record_gl_names_fixture.py'));
 // The GL scripts the names read, in a context of their own (as the page loads them).
 const G = load(['atlas/src/gl/context.js', 'atlas/src/gl/scene.js', 'atlas/src/gl/pass.js', 'atlas/src/gl/name-styles.js', 'atlas/src/gl/names.js']);
 

@@ -28,3 +28,6 @@ research/blueprint/issues-preview/
 research/blueprint/.drain-*
 campaign/
 data/tauceti-prs-readmes.json
+
+# Scratch of the checks (svg_tape.py references, run_gl_parts.py runs).
+/tmp/

@@ -9,7 +9,8 @@
    ("() => { TauExplorer.graph.fitAll(false); }"). validate_equivalence_browser.py's do() already drops the answer.
 2. The change map (gl_parts_map.json, run_gl_parts.py --changed) lists every file of src/gl/ (a new file cannot be
    left unmapped: it would select everything, silently slow), and names only parts the runner knows.
-3. Every --smoke part has its marker (validate_gl_browser.py SMOKE_UNTIL).
+3. Every --smoke part has its marker (validate_gl_browser.py SMOKE_UNTIL), and every part the runner names is one the
+   suite runs (PARTS_RUN).
 """
 import ast
 import json
@@ -54,6 +55,16 @@ def change_map():
             if n not in known:
                 out.append('gl_parts_map.json: %s names an unknown part %s' % (where, n))
     gl_suite = (HERE / 'validate_gl_browser.py').read_text()
+    # Every part the runner lists is one the suite runs (PARTS_RUN, its marks and names pieces).
+    run = re.search(r"^    PARTS_RUN = \((.*?)\)$\n    (?:if only|for part, run in PARTS_RUN)", gl_suite, re.M | re.S)
+    suite = set(re.findall(r"\('([a-z-]+)', ", run.group(1))) if run else set()
+    for groups in ('MARK_GROUPS', 'NAME_GROUPS'):
+        found = re.search(r"^%s = (\{.*?\})$" % groups, gl_suite, re.M | re.S)
+        if found:
+            suite |= set(ast.literal_eval(found.group(1)))
+    runner = set(run_gl_parts.PARTS + run_gl_parts.PARTS_LINKS + run_gl_parts.PARTS_DISK + run_gl_parts.TIMING_PARTS)
+    for p in sorted(runner - suite):
+        out.append('run_gl_parts.py names a part %s that validate_gl_browser.py does not run' % p)
     until = re.search(r"^SMOKE_UNTIL = (\{.*?\})$", gl_suite, re.M | re.S)
     markers = ast.literal_eval(until.group(1)) if until else {}
     for p in run_gl_parts.SMOKE_PARTS:

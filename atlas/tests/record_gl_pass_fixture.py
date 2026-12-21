@@ -18,6 +18,8 @@ from playwright.sync_api import sync_playwright
 REPO = Path(__file__).resolve().parents[1]
 args = [a for a in sys.argv[1:]]
 url = (args[0] if args else (REPO / 'index.html').as_uri()).split('#')[0]
+# The fixture's shape: raised when it changes, and checked first by the Node test that reads it.
+FIXTURE_VERSION = 1
 out = Path(args[1]) if len(args) > 1 else REPO / 'tests' / 'fixtures' / 'gl' / 'pass.json'
 
 # Cameras: the overview, an area framed, a roadmap framed, the same roadmap just under and just over the resolve
@@ -70,6 +72,6 @@ with sync_playwright() as p:
     inputs = page.evaluate(INPUTS, sorted({c for camera in cameras for c in camera['resolved']}))
     browser.close()
 out.parent.mkdir(parents=True, exist_ok=True)
-out.write_text(json.dumps({'source': 'record_gl_pass_fixture.py: the SVG renderer\'s collectScene at each camera, and the GL scene\'s pass inputs',
+out.write_text(json.dumps({'source': 'record_gl_pass_fixture.py: the SVG renderer\'s collectScene at each camera, and the GL scene\'s pass inputs', 'version': FIXTURE_VERSION,
                            'resolve': 18, 'subject': subject, 'inputs': inputs, 'cameras': cameras}, separators=(',', ':')) + '\n')
 print('wrote', out, out.stat().st_size, 'bytes,', [(c['name'], len(c['roadmaps']), len(c['resolved']), len(c['stars'])) for c in cameras])

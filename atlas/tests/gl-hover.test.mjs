@@ -5,7 +5,7 @@
 // bookkeeping. Each mutation of the machine (its test hooks) must make (1) or (2) fail.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync, existsSync} from 'node:fs';
+import {readFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import vm from 'node:vm';
@@ -174,7 +174,7 @@ test('the press\'s bookkeeping: used once, cleared by cancel, a script\'s click 
 
 // ----- (2) the recorded SVG path -----
 const FIXTURE = join(ROOT, 'atlas/tests/fixtures/gl/pick.json');
-const fixture = existsSync(FIXTURE) ? JSON.parse(readFileSync(FIXTURE, 'utf8')) : null;
+const fixture = JSON.parse(readFileSync(FIXTURE, 'utf8'));
 const asPick = p => p ? {id: p[0], tier: p[1], kind: p[2], index: -1} : null;
 
 // Replays the path: each event through the machine with the SVG's pick at the mouse after it, the app's and the
@@ -231,7 +231,7 @@ function replayFailures(mtest) {
   return out;
 }
 
-test('the recorded SVG path replays through the machine', {skip: !fixture && 'no fixture (record_gl_pick_fixture.py)'}, () => {
+test('the recorded SVG path replays through the machine', () => {
   assert.ok(fixture.path.length >= 40, `only ${fixture.path.length} events`);
   assert.deepEqual(replayFailures().slice(0, 8), []);
 });

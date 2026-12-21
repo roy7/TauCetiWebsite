@@ -12,7 +12,7 @@
  "files": {
   "src/gl/program-dust.js": ["base pictures", "disk"],
   "src/gl/program-polar.js": ["base pictures", "disk"],
-  "src/gl/disk.js": ["disk", "pointer", "names-place"],
+  "src/gl/disk.js": ["disk", "pointer", "names-place", "screenshots"],
   "src/gl/program-disk.js": ["disk"],
   "src/gl/program-field.js": ["base pictures"],
   "src/gl/program-sun.js": ["base pictures"],

@@ -6,7 +6,7 @@
 // candidates against the SVG renderer's at its cameras.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync, existsSync} from 'node:fs';
+import {readFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import vm from 'node:vm';
@@ -150,8 +150,8 @@ test('the rings: the active and the selected item while drawn, in the list\'s or
 
 // ----- the fixture (record_gl_disk_fixture.py): the SVG renderer's items and disk names at its cameras ------------------
 const FIXTURE = join(ROOT, 'atlas/tests/fixtures/gl/disk.json');
-const fixture = existsSync(FIXTURE) ? JSON.parse(readFileSync(FIXTURE, 'utf8')) : null;
-test('the items drawn and the disk\'s name candidates are the SVG renderer\'s (fixture)', { skip: !fixture && 'no fixture (record_gl_disk_fixture.py)' }, () => {
+const fixture = JSON.parse(readFileSync(FIXTURE, 'utf8'));
+test('the items drawn and the disk\'s name candidates are the SVG renderer\'s (fixture)', () => {
   const u = { core: fixture.core, disk: fixture.disk }, p = G.TauGLScene.packDisk(u), out = new Int32Array(p.n);
   const texts = [], ids = new Map(), intern = t => { let id = ids.get(t); if (id === undefined) { id = texts.length; ids.set(t, id); texts.push(t); } return id; };
   const lines = new Array(p.n), linesOf = i => lines[i] || (lines[i] = Int32Array.from(p.items[i].tier === 1 ? G.TauGLNameStyles.wrapText(p.items[i].title, 28, 2) : [D.leanLabel(p.items[i].name)], intern));
@@ -267,8 +267,8 @@ test('sticky: an item\'s click selects it where the camera is (onPick), a second
 
 // ----- a phone's taps over the open disk (fixtures/gl/disk-taps.json: 926 taps recorded on the SVG page) ------------------
 const TAPS = join(ROOT, 'atlas/tests/fixtures/gl/disk-taps.json');
-const taps = existsSync(TAPS) ? JSON.parse(readFileSync(TAPS, 'utf8')) : null;
-test('a phone\'s taps over the open disk land where Blink\'s touch adjustment put them on the SVG page (fixture)', { skip: !taps && 'no fixture' }, () => {
+const taps = JSON.parse(readFileSync(TAPS, 'utf8'));
+test('a phone\'s taps over the open disk land where Blink\'s touch adjustment put them on the SVG page (fixture)', () => {
   const items = taps.items, n = items.length, top = taps.top;
   const input = { camera: { x: 0, y: 0, k: 1 }, fit: { fit: 1, x: 0, y: 0 }, box: [390, 734], coarse: true, lists: { roadmaps: [], stars: [], artefacts: [] }, flags: new Uint8Array(0), offsets: { roadmaps: 0, stars: 0, artefacts: 0 },
     roadmaps: { x: [], y: [], r: [], unmapped: [], spacing: [] }, stars: { x: [], y: [], r: [], nearest: [], progress: [] }, artefacts: { x: [], y: [] }, ids: { roadmaps: [], stars: [], artefacts: [] },

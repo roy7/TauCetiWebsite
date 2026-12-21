@@ -4,7 +4,7 @@
 // and (with the fixture record_gl_pick_fixture.py writes) TauGLPick.at against the SVG page's pick at recorded points.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync, existsSync} from 'node:fs';
+import {readFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import vm from 'node:vm';
@@ -244,7 +244,7 @@ test('labels and titles as graph.js writes them', () => {
 
 // ----- the fixture: the SVG page's pick at grid and edge points, at the picking cameras ------------------------------
 const FIXTURE = join(ROOT, 'atlas/tests/fixtures/gl/pick.json');
-const fixture = existsSync(FIXTURE) ? JSON.parse(readFileSync(FIXTURE, 'utf8')) : null;
+const fixture = JSON.parse(readFileSync(FIXTURE, 'utf8'));
 
 // A recorded camera's frame as pick.js reads it, from the recorded lists by id and the marks' fields.
 function inputOf(c) {
@@ -266,7 +266,7 @@ function inputOf(c) {
   };
 }
 
-test('fixture: TauGLPick.at equals the SVG page\'s pick at every recorded point', {skip: !fixture && 'no fixture (record_gl_pick_fixture.py)'}, () => {
+test('fixture: TauGLPick.at equals the SVG page\'s pick at every recorded point', () => {
   let points = 0;
   for (const c of fixture.cameras) {
     const input = inputOf(c), wrong = [];
@@ -282,7 +282,7 @@ test('fixture: TauGLPick.at equals the SVG page\'s pick at every recorded point'
   assert.ok(points > 1000, `only ${points} points recorded`);
 });
 
-test('fixture controls: radius 1.05, firstWins, order each change some recorded answer', {skip: !fixture && 'no fixture'}, () => {
+test('fixture controls: radius 1.05, firstWins, order each change some recorded answer', () => {
   for (const [control, test] of [['radius', {radius: 1.05}], ['firstWins', {firstWins: true}], ['order', {order: ['roadmap', 'star']}], ...(P.BAND ? [['band', {band: 0}]] : [])]) {
     let changed = 0;
     for (const c of fixture.cameras) {
@@ -298,7 +298,7 @@ test('fixture controls: radius 1.05, firstWins, order each change some recorded 
 // and the pick where the tap's events land, nothing where the page's controls lie there. Taps on the page's controls
 // are not the map's (left out). Against the object the SVG page's click landed on.
 const TOUCH_FIXTURE = join(ROOT, 'atlas/tests/fixtures/gl/touch.json');
-const touch = existsSync(TOUCH_FIXTURE) ? JSON.parse(readFileSync(TOUCH_FIXTURE, 'utf8')) : null;
+const touch = JSON.parse(readFileSync(TOUCH_FIXTURE, 'utf8'));
 // The taps where GL and the SVG page differ (declared differences): knife-edge choices
 // between near boxes in the overview's dense middle (1 px snap offsets), a tap Blink moved off one mark onto another, a
 // tap it moved onto a field's name (names are not targets here); at the roadmap, taps inside a resolved roadmap's
@@ -325,7 +325,7 @@ function touchReplay(c, test) {
   return {compared, differ};
 }
 
-test('touch fixture: the SVG phone page\'s taps, as GL adjusts them, land where Blink\'s did but for the declared ones', {skip: !touch && 'no fixture (record_gl_touch_fixture.py)'}, () => {
+test('touch fixture: the SVG phone page\'s taps, as GL adjusts them, land where Blink\'s did but for the declared ones', () => {
   const counts = {};
   for (const c of touch.cameras) {
     const {compared, differ} = touchReplay(c);
@@ -335,7 +335,7 @@ test('touch fixture: the SVG phone page\'s taps, as GL adjusts them, land where 
   assert.deepEqual(counts, {overview: [494, 513], roadmap: [740, 745]});
 });
 
-test('touch fixture controls: an 18 or 22 px square, the distance alone, each change some tap', {skip: !touch && 'no fixture'}, () => {
+test('touch fixture controls: an 18 or 22 px square, the distance alone, each change some tap', () => {
   for (const test of [{touchSize: 18}, {touchSize: 22}, {touchNearest: true}]) {
     const changed = touch.cameras.reduce((n, c) => n + touchReplay(c, test).differ.filter(t => !TOUCH_KNOWN[c.name].includes(t)).length, 0);
     assert.ok(changed > 0, JSON.stringify(test));
@@ -421,7 +421,7 @@ test('link tier: under layers and names, over roadmaps; present while listed; co
 
 // The SVG page's picks along, across and beyond each recorded link (record_gl_links_fixture.py).
 const LINKS_FIXTURE = join(ROOT, 'atlas/tests/fixtures/gl/links.json');
-test('fixture: the link tier equals the SVG page\'s picks at the recorded points', {skip: !existsSync(LINKS_FIXTURE) && 'no fixture (record_gl_links_fixture.py)'}, () => {
+test('fixture: the link tier equals the SVG page\'s picks at the recorded points', () => {
   const fx = JSON.parse(readFileSync(LINKS_FIXTURE, 'utf8')), u = fx.universe;
   u.byId = new Map(u.nodes.map(n => [n.id, n]));
   const index = LK.index(u);

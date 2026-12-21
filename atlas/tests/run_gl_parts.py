@@ -5,12 +5,18 @@
                   [--times FILE] [--shards N] [--pin] [--stop] [--software | --gpu] [--svg-refs MODE]
                   [--svg-refs-check N] [SUITE ARGS...]
 
+Flags it does not know, and values it does not take, are refused (exit status 2); -h or --help prints this. Each part
+runs in a process group of its own, stopped with the runner (and after --timeout S seconds, default three hours: the
+part fails). The run's own folder is made under --tmp DIR (default atlas/tmp, on disk): each part's temp folder there
+goes at the end, the logs stay (there, or in --logs DIR).
+
 Everyday runs. NEITHER IS A GATE: the full run (every part, the link and disk parts and equivalence-links included)
 stays the gate before a commit goes out.
   --changed [BASE]  the parts the files changed against BASE touch (select_gl_parts.py, the map gl_parts_map.json;
-                    default BASE: the merge-base with the tracked branch, else HEAD~1; A..B for two commits): prints
-                    what was selected and why. A file not in the map, or a shared file, selects everything (every
-                    part and every equivalence-links sequence). Needs git (run it where the worktree
+                    default BASE: the merge-base with origin/main, else main, else HEAD~1; A..B for two commits):
+                    prints what was selected and why. A file not in the map, or a shared file, selects everything (every
+                    part and every equivalence-links sequence). Nothing changed, or changed files that select no part
+                    while some are not ones no part reads, is an error, not a pass. Needs git (run it where the worktree
                     is; --list prints the selection as --parts and exits, for a run elsewhere).
   --smoke           a fixed short set touching every layer once (SMOKE_PARTS: each GL suite part stops after its
                     first camera, validate_gl_browser.py --smoke; one equivalence sequence). Plays recorded SVG
@@ -70,6 +76,8 @@ import math
 import os
 import random
 import re
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -208,10 +216,16 @@ def is_rev(text):
 def changed_parts(base, jobs, with_timing):
     """--changed: the parts selected (select_gl_parts.py), as names for this runner."""
     import select_gl_parts
-    got, _ = select_gl_parts.select(base, all_seqs=list(EQUIVALENCE_LINKS), out=lambda t: print(t, flush=True))
+    got, _, info = select_gl_parts.select(base, all_seqs=list(EQUIVALENCE_LINKS), out=lambda t: print(t, flush=True))
     if got == select_gl_parts.EVERYTHING:
-        got = PARTS + PARTS_LINKS + PARTS_DISK + OTHER_PARTS + ['equivalence-links']
-        print('selected: everything (every part, sticky, equivalence-links)', flush=True)
+        got = PARTS + PARTS_LINKS + PARTS_DISK + OTHER_PARTS + (['equivalence-links'] if EQUIVALENCE_LINKS else [])
+        print('selected: everything (%s)' % ', '.join(['every part'] + (['sticky'] if OTHER_PARTS else []) + (['equivalence-links'] if EQUIVALENCE_LINKS else [])), flush=True)
+    elif not got:
+        # Nothing selected is a pass only where every file changed is one no browser part reads.
+        if not info['files']:
+            sys.exit('nothing changed against %s: nothing to run (give the base: --changed BASE)' % info['base'])
+        if info['none'] < info['files']:
+            sys.exit('the files changed select no part, yet not all of them are ones no part reads: run the parts by --parts')
     timing = [p for p in got if p in TIMING_PARTS]
     if timing and not with_timing:
         print('timing parts selected but not run (add --with-timing on a quiet machine): ' + ', '.join(timing), flush=True)
@@ -224,40 +238,115 @@ def changed_parts(base, jobs, with_timing):
     return list(dict.fromkeys(out))
 
 
+# The runner's own flags (those with a value marked) and the suite's, passed on to every part.
+OWN = {'--jobs': int, '--times': str, '--shards': int, '--svg-refs-check': int, '--eq-site': str, '--logs': str, '--parts': str,
+       '--timeout': int, '--tmp': str, '--with-timing': None, '--pin': None, '--stop': None, '--software': None, '--list': None,
+       '--smoke': None, '--changed': None}
+SUITE = {'--gpu': None, '--chrome': str, '--shots': str, '--svg-refs': str, '--no-stop': None, '--fixed-settle': None, '--no-readback': None,
+         '--readback-proof': None}
+
+
+def known_parts():
+    """Every name --parts takes: the suite's parts and pieces, the aliases, the equivalence scopes and their sequences."""
+    out = set(PARTS + PARTS_LINKS + PARTS_DISK + OTHER_PARTS + TIMING_PARTS) | set(PIECES) | set(ALIASES)
+    for scope, seqs in (('equivalence-gl', EQUIVALENCE), ('equivalence-links', EQUIVALENCE_LINKS), ('equivalence-disk', EQUIVALENCE_DISK)):
+        if seqs:
+            out |= {scope} | {scope + ':' + s for s in seqs}
+    return out
+
+
+def bad(message):
+    """A flag or value the runner does not take: said, exit status 2."""
+    print(message, file=sys.stderr)
+    sys.exit(2)
+
+
+def parse(argv):
+    """(the runner's options, the suite's arguments) from argv; exits with status 2 on a flag or value it does not take,
+    and prints this help (exit 0) for -h or --help."""
+    if '-h' in argv or '--help' in argv:
+        print(__doc__)
+        sys.exit(0)
+    opts, suite, i = {}, [], 0
+    while i < len(argv):
+        a = argv[i]
+        name, eq, inline = a.partition('=') if a.startswith('--') else (a, '', '')
+        kind = OWN.get(name, SUITE.get(name, 0)) if name.startswith('--') else 0
+        if name.startswith('-') and kind == 0 and name not in OWN and name not in SUITE:
+            bad('run_gl_parts.py: unknown flag %s (--help lists them)' % a)
+        if not name.startswith('-'):
+            suite.append(a)  # the page's URL
+        elif name == '--changed':
+            # An optional base: the next argument if it does not start with '-'; it must name a commit (or A..B).
+            nxt = inline or (argv[i + 1] if i + 1 < len(argv) and not argv[i + 1].startswith('-') else None)
+            if nxt is not None and not inline:
+                i += 1
+            if nxt is not None and not is_rev(nxt):
+                bad('run_gl_parts.py: --changed %s: not a commit here' % nxt)
+            opts['--changed'] = nxt or ''
+        elif kind is None:
+            (opts.__setitem__(name, True) if name in OWN else suite.append(name))
+        else:
+            value = inline if eq else (argv[i + 1] if i + 1 < len(argv) else None)
+            if not eq:
+                i += 1
+            if value is None or (not eq and value.startswith('--')):
+                bad('run_gl_parts.py: %s needs a value' % name)
+            if kind is int:
+                try:
+                    value = int(value)
+                except ValueError:
+                    bad('run_gl_parts.py: %s takes a whole number, not %s' % (name, value))
+                if value < (0 if name == '--svg-refs-check' else 1):
+                    bad('run_gl_parts.py: %s must be at least %d' % (name, 0 if name == '--svg-refs-check' else 1))
+            (opts.__setitem__(name, value) if name in OWN else suite.extend([name, value]))
+        i += 1
+    picks = [k for k in ('--parts', '--changed', '--smoke') if k in opts]
+    if len(picks) > 1:
+        bad('run_gl_parts.py: %s: one of them at a time' % ' and '.join(picks))
+    if '--times' in opts and ('--changed' in opts or '--smoke' in opts):
+        bad('run_gl_parts.py: --times writes measured times back: only from a full run, not with --changed or --smoke')
+    if '--parts' in opts:
+        unknown = [p for p in opts['--parts'].split(',') if p not in known_parts()]
+        if unknown:
+            bad('run_gl_parts.py: unknown part(s) %s (--list prints the default parts)' % ', '.join(unknown))
+    return opts, suite
+
+
 def main():
-    args = sys.argv[1:]
-    take = lambda flag, default: (args.pop(args.index(flag) + 1), args.remove(flag))[0] if flag in args else default
-    flag = lambda name: (args.remove(name), True)[1] if name in args else False
-    jobs = int(take('--jobs', 4))
-    times_file = Path(take('--times', str(TIMES)))
-    write_times = '--times' in sys.argv
-    shards = int(take('--shards', jobs))
-    with_timing, pin_parts, stop = flag('--with-timing'), flag('--pin'), flag('--stop')
+    opts, args = parse(sys.argv[1:])
+    jobs = opts.get('--jobs', 4)
+    times_file = Path(opts.get('--times', str(TIMES)))
+    write_times = '--times' in opts
+    shards = opts.get('--shards', jobs)
+    with_timing, pin_parts, stop = opts.get('--with-timing', False), opts.get('--pin', False), opts.get('--stop', False)
     if not stop and '--no-stop' not in args:
         args.append('--no-stop')
-    software = flag('--software')
-    refs_check = int(take('--svg-refs-check', 0))
+    software = opts.get('--software', False)
+    if software and '--gpu' in args:
+        bad('run_gl_parts.py: --software or --gpu, not both')
+    refs_check = opts.get('--svg-refs-check', 0)
+    part_timeout = opts.get('--timeout', 3 * 3600)
     if '--gpu' not in args and not software and gpu_present():
         args.append('--gpu')
     mode = 'gpu' if '--gpu' in args else 'software'
     print('mode %s (%s)' % (mode, 'asked' if software or '--gpu' in sys.argv else 'a GPU found: --software for SwiftShader' if mode == 'gpu' else 'no GPU found'), flush=True)
     # The pieces of marks and names pay their own browser starts and page loads: used when there are slots for them.
-    default = PARTS if jobs >= 6 else [p for p in PARTS if not p.startswith(('marks-', 'names-'))] + ['marks', 'names']
-    listing, smoke = flag('--list'), flag('--smoke')
-    EQ_SITE[0] = take('--eq-site', None)
-    if '--changed' in args:
-        i = args.index('--changed'); args.pop(i)
-        base = args.pop(i) if i < len(args) and not args[i].startswith('--') and is_rev(args[i]) else None
-        chosen = changed_parts(base, jobs, with_timing)
+    default = PARTS if jobs >= 6 else [p for p in PARTS if not p.startswith(('marks-', 'names-'))] + [p for p in ('marks', 'names') if p in PIECES and set(PIECES[p]) & set(PARTS)]
+    listing, smoke = opts.get('--list', False), opts.get('--smoke', False)
+    EQ_SITE[0] = opts.get('--eq-site')
+    requested = opts.get('--parts')
+    if '--changed' in opts:
+        chosen = changed_parts(opts['--changed'] or None, jobs, with_timing)
         if not chosen:
             print('nothing to run: no browser part reads the files changed', flush=True)
             sys.exit(0)
-        args += ['--parts', ','.join(chosen)]
+        requested = ','.join(chosen)
         with_timing = False  # the timing parts selected are in the list (alone at the end), not all of them
     elif smoke:
         print('smoke: %s (not a gate: the full run is)' % ', '.join(SMOKE_PARTS), flush=True)
-        args += ['--parts', ','.join(SMOKE_PARTS)]
-    parts = expand(take('--parts', ','.join(default)).split(','), jobs >= 6)
+        requested = ','.join(SMOKE_PARTS)
+    parts = expand((requested or ','.join(default)).split(','), jobs >= 6)
     if listing:
         print('--parts ' + ','.join(parts), flush=True)
         sys.exit(0)
@@ -270,9 +359,15 @@ def main():
     except (OSError, ValueError):
         known = {}
     measured = known.get(mode, {})
-    base = Path(tempfile.gettempdir())
-    logs = Path(take('--logs', str(base)))
+    # A folder of this run's own (two runs never share a part's folder or Chrome profile): under --tmp DIR, else
+    # atlas/tmp (on disk: the system's temp folder may be memory). Each part's temp folder in it goes at the end; the
+    # logs stay (in it, or in --logs DIR).
+    tmp_root = Path(opts.get('--tmp', str(HERE.parent / 'tmp')))
+    tmp_root.mkdir(parents=True, exist_ok=True)
+    base = Path(tempfile.mkdtemp(prefix='gl-parts-', dir=tmp_root))
+    logs = Path(opts.get('--logs', str(base / 'logs')))
     logs.mkdir(parents=True, exist_ok=True)
+    print('logs in %s' % logs, flush=True)
 
     # Equivalence sequences: shards (one process each) of balanced --only lists.
     jobs_list = []
@@ -314,8 +409,11 @@ def main():
         log = open(logs / ('gl-%s.log' % name), 'w')
         report = tmp / 'report.json' if part.startswith('equivalence-') else None
         mask = slots[slot] if slots and slot is not None else None
-        cmd = command(part, args, report) + (['--svg-refs-check', '1'] if part in checked or (refs_check and part.startswith('equivalence-')) else [])
-        proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, env={**os.environ, 'TMPDIR': str(tmp)},
+        own = list(args)
+        if '--shots' in own:  # each part's pictures in a folder of their own
+            own[own.index('--shots') + 1] = str(Path(own[own.index('--shots') + 1]) / name)
+        cmd = command(part, own, report) + (['--svg-refs-check', '1'] if part in checked or (refs_check and part.startswith('equivalence-')) else [])
+        proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, env={**os.environ, 'TMPDIR': str(tmp)}, start_new_session=True,
                                 preexec_fn=(lambda: os.sched_setaffinity(0, mask)) if mask else None)
         running[part] = {'proc': proc, 'log': log, 'path': logs / ('gl-%s.log' % name), 't0': time.time(), 'slot': slot, 'report': report}
 
@@ -329,11 +427,17 @@ def main():
             print(part, json.dumps(done[part]), flush=True)
             return
         if not part.startswith('equivalence-'):
-            done[part] = {'rc': r['proc'].returncode, 'pass': len(re.findall(r'^PASS ', text, re.M)),
-                          'fail': len(re.findall(r'^FAIL ', text, re.M)), 'wall': wall}
+            rc, passes, fails = r['proc'].returncode, len(re.findall(r'^PASS ', text, re.M)), len(re.findall(r'^FAIL ', text, re.M))
+            # A part that ended badly or checked nothing (a crash before its first check) is failed whatever it printed.
+            if rc != 0 or not passes:
+                rc, fails = rc or 3, max(fails, 1)
+            done[part] = {'rc': rc, 'pass': passes, 'fail': fails, 'wall': wall, **({'timeout': True} if r.get('timedout') else {})}
             found = re.search(r'^timing (.*)$', text, re.M)
             if found:
-                done[part]['timing'] = json.loads(found.group(1))['parts'].get(part)
+                try:
+                    done[part]['timing'] = json.loads(found.group(1))['parts'].get(part)
+                except (ValueError, KeyError, AttributeError):
+                    pass
             print(part, json.dumps(done[part]), flush=True)
             return
         scope, seqs = part.split(':', 1)
@@ -359,6 +463,55 @@ def main():
         if ',' in seqs:
             print('shard %s %s' % (seqs, json.dumps({'rc': r['proc'].returncode, 'wall': wall})), flush=True)
 
+    def stop_part(r):
+        """A part's process group (its browser with it): terminated, then killed."""
+        for sig, wait in ((signal.SIGTERM, 10), (signal.SIGKILL, 5)):
+            try:
+                os.killpg(r['proc'].pid, sig)
+            except (ProcessLookupError, PermissionError):
+                return
+            try:
+                r['proc'].wait(wait)
+                return
+            except subprocess.TimeoutExpired:
+                continue
+
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    try:
+        run_loop(locals())
+    finally:
+        for r in running.values():
+            stop_part(r)
+            try:
+                r['log'].close()
+            except OSError:
+                pass
+        for folder in base.glob('p*'):
+            shutil.rmtree(folder, ignore_errors=True)
+        if not any(base.iterdir()):
+            base.rmdir()
+    total = {'parts': len(done), 'pass': sum(d['pass'] for d in done.values()), 'fail': sum(d['fail'] for d in done.values()),
+             'wall': round(time.time() - started), 'jobs': jobs, 'pinned': bool(pinning)}
+    print('all', json.dumps(total), flush=True)
+    ok = all(d['rc'] == 0 for d in done.values()) and bool(done)
+    if write_times and ok:
+        for p, d in done.items():
+            if not isinstance(d.get('wall'), (int, float)) or ',' in p:
+                continue
+            if p.startswith('equivalence-'):
+                known.setdefault('equivalence ' + mode, {})[p.split(':', 1)[1]] = d['wall']
+            else:
+                known.setdefault(mode, {})[p] = d['wall']
+        times_file.write_text(json.dumps(known, indent=1, sort_keys=True) + '\n')
+    elif write_times:
+        print('times not written: not every part passed', flush=True)
+    sys.exit(0 if ok else 1)
+
+
+def run_loop(v):
+    """main()'s loop over the parts (its names in v): start, time limit, finish."""
+    waiting, running, serial, eq_rerun, free, slots = v['waiting'], v['running'], v['serial'], v['eq_rerun'], v['free'], v['slots']
+    count, jobs, started, start, finish, stop_part, part_timeout = v['count'], v['jobs'], v['started'], v['start'], v['finish'], v['stop_part'], v['part_timeout']
     while waiting or running or serial or eq_rerun:
         if not waiting and eq_rerun:
             waiting += eq_rerun; eq_rerun.clear()
@@ -370,8 +523,16 @@ def main():
             # The timing parts: alone, one at a time, on every core this runner has (no slot, no pinning).
             start(serial.pop(0), None)
         for part, r in list(running.items()):
+            if r['proc'].poll() is None and time.time() - r['t0'] > part_timeout:
+                print('%s: over its time limit (%d s): stopped' % (part, part_timeout), flush=True)
+                r['timedout'] = True
+                stop_part(r)
             if r['proc'].poll() is not None:
-                finish(part, r)
+                try:
+                    finish(part, r)
+                except Exception as error:  # noqa: BLE001 - a part's log that cannot be read is that part's failure
+                    v['done'][part] = {'rc': 3, 'pass': 0, 'fail': 1, 'wall': round(time.time() - r['t0']), 'error': '%s: %s' % (type(error).__name__, error)}
+                    print(part, json.dumps(v['done'][part]), flush=True)
                 del running[part]
                 if r['slot'] is not None:
                     free.append(r['slot'])
@@ -382,19 +543,6 @@ def main():
                         if q['slot'] is not None:
                             pin(q['proc'].pid, slots[q['slot']] + spare[i::len(running)])
         time.sleep(1)
-    total = {'parts': len(done), 'pass': sum(d['pass'] for d in done.values()), 'fail': sum(d['fail'] for d in done.values()),
-             'wall': round(time.time() - started), 'jobs': jobs, 'pinned': bool(pinning)}
-    print('all', json.dumps(total), flush=True)
-    if write_times:
-        for p, d in done.items():
-            if not isinstance(d.get('wall'), (int, float)) or ',' in p:
-                continue
-            if p.startswith('equivalence-'):
-                known.setdefault('equivalence ' + mode, {})[p.split(':', 1)[1]] = d['wall']
-            elif d['rc'] == 0 or d['pass']:
-                known.setdefault(mode, {})[p] = d['wall']
-        times_file.write_text(json.dumps(known, indent=1, sort_keys=True) + '\n')
-    sys.exit(0 if all(d['rc'] == 0 for d in done.values()) and done else 1)
 
 
 if __name__ == '__main__':

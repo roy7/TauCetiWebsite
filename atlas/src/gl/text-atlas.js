@@ -35,7 +35,7 @@
     // Phase 2: a place for a new cell of w × h texels, listed in fresh; null when it fits nowhere (counted in dropped).
     allocate(key, w, h) {
       if (this.cells.has(key)) return this.touch(key);
-      if (!(w <= this.width && h <= this.height)) { this.dropped++; return null; }
+      if (!(w > 0 && h > 0 && w <= this.width && h <= this.height)) { this.dropped++; return null; }
       const cell = { key, page: -1, x: 0, y: 0, w, h, stamp: this.frame, shelf: null, freshAt: 0 };
       if (!this.place(cell)) { this.dropped++; return null; }
       this.cells.set(key, cell); this.texels += w * h;
