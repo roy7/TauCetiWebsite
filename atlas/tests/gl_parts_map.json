@@ -1,0 +1,33 @@
+{
+ "_note": "run_gl_parts.py --changed: which parts a changed file selects (select_gl_parts.py). Paths relative to atlas/ (others to the repository's root, prefixed '/'). 'everything': the whole gate set. 'files': a file's parts; 'equivalence-links' stands for all its sequences. 'by_function': test programs whose changed top-level functions and tables select the parts that use them (a change outside every part's reach selects all of that program's parts). 'none': files no browser part reads. A file in none of these selects everything. check_gl_tests.py: every src/gl file is listed.",
+ "everything": ["src/gl/context.js", "src/gl/graph-gl.js", "src/gl/scene.js", "src/gl/camera.js", "src/gl/pass.js", "src/graph.js", "src/app.js",
+                "tests/svg_tape.py", "tests/run_gl_parts.py", "tests/select_gl_parts.py"],
+ "groups": {
+  "base pictures": ["screenshots", "clouds", "pixels", "export", "fallback", "marks-core", "marks-deep", "marks-variants"],
+  "mark pictures": ["marks-core", "marks-deep", "marks-variants", "screenshots", "clouds", "export", "fallback"],
+  "name pictures": ["names-place", "names-more", "names-atlas", "namepix", "export", "fallback"],
+  "pointer": ["fallback", "session"]
+ },
+ "files": {
+  "src/gl/program-dust.js": ["base pictures"],
+  "src/gl/program-polar.js": ["base pictures"],
+  "src/gl/disk.js": ["pointer", "names-place"],
+  "src/gl/program-field.js": ["base pictures"],
+  "src/gl/program-sun.js": ["base pictures"],
+  "src/gl/program-landed.js": ["clouds", "export", "fallback"],
+  "src/gl/program-stroke.js": ["mark pictures"],
+  "src/gl/program-roadmap.js": ["mark pictures"],
+  "src/gl/program-star.js": ["mark pictures"],
+  "src/gl/program-artefact.js": ["mark pictures"],
+  "src/gl/program-names.js": ["name pictures"],
+  "src/gl/text-atlas.js": ["name pictures", "namestiming"],
+  "src/gl/name-styles.js": ["name pictures"],
+  "src/gl/names.js": ["name pictures", "namestiming"],
+  "tests/validate_gl_browser.py": "by_function",
+  "tests/validate_equivalence_browser.py": "by_function"
+ },
+ "none": ["tests/*.test.mjs", "tests/fixtures/*", "tests/test_*.py", "tests/record_gl_*.py", "tests/validate_browser.py", "tests/validate_blueprints_browser.py",
+          "tests/validate_disk_browser.py", "tests/validate_gl_feel_browser.py", "tests/validate_items_browser.py", "tests/validate_lazy_browser.py", "tests/validate_live_snapshot_browser.py",
+          "tests/validate_query_browser.py", "tests/validate_tauceti_browser.py", "tests/check_gl_tests.py", "tests/glbench.js", "tests/gl_parts_map.json", "tests/gl_part_times.json",
+          "*.md", "/*.md", "/review/*", "/tracker/*", "/examples/*"]
+}

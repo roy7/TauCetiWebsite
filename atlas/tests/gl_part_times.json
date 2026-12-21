@@ -1,0 +1,15 @@
+{
+ "_note": "seconds per part (software: 8 cores, jobs 4, unpinned, quiet, 2026-12-16 baseline; marks/names pieces unknown: run first). run_gl_parts.py --times FILE writes measured walls back.",
+ "equivalence software": {},
+ "software": {
+  "camera": 282,
+  "clouds": 984,
+  "export": 334,
+  "fallback": 133,
+  "namepix": 911,
+  "pixels": 507,
+  "screenshots": 994,
+  "session": 69,
+  "shapes": 10
+ }
+}
