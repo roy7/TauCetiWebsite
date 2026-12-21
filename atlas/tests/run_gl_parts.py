@@ -37,9 +37,10 @@ GPU or software: on the machine's GPU by default when it has one (an NVIDIA devi
 (the thresholds were measured there), --gpu asks for the GPU. Each mode has its own recorded SVG
 references and its own measured times.
 
-Recorded SVG references (svg_tape.py): --svg-refs MODE (auto, record, use, off; default auto) goes to every part;
---svg-refs-check N picks N of the parts at random (GL suite parts that do not always run live) and has each check its
-played-back SVG references against a live run (validate_gl_browser.py --svg-refs-check 1).
+Recorded SVG references (svg_tape.py): --svg-refs MODE (auto, record, use, off; default auto) goes to every part and
+equivalence shard; --svg-refs-check N picks N of the parts at random (GL suite parts that do not always run live) and
+has each check its played-back SVG references against a live run (validate_gl_browser.py --svg-refs-check 1), and
+gives each equivalence shard --svg-refs-check 1 when N is 1 or more.
 
 Timing parts (TIMING_PARTS: hovercost, namestiming) measure milliseconds of the page's main thread and must
 run on a quiet machine: they are not in the default list; --with-timing runs them one at a time after the others
@@ -72,8 +73,8 @@ from pathlib import Path
 # cores: marks 1428 s, screenshots 1089, clouds 1006, pixels 539, camera 285, export 284, fallback 134, session 104,
 # shapes 12; names 2446 at 6 processes, 2026-12-15). marks runs as its three pieces, names as two; names timing and hover
 # cost are timing parts (TIMING_PARTS).
-PARTS = ['names-more', 'names-place', 'names-atlas', 'clouds', 'screenshots', 'namepix', 'marks-variants', 'marks-core', 'marks-deep', 'pixels', 'picking', 'export', 'camera',
-         'fallback', 'session', 'shapes']
+PARTS = ['names-more', 'names-place', 'names-atlas', 'clouds', 'screenshots', 'namepix', 'marks-variants', 'marks-core', 'marks-deep', 'pixels', 'picking', 'stops', 'export', 'camera',
+         'highlight', 'fallback', 'session', 'shapes']
 # The parts of links, the link card and open pull requests' stars: --parts link-parts.
 PARTS_LINKS = []
 # The Mathlib disk's parts: --parts disk-parts.
@@ -88,7 +89,8 @@ PIECES = {'marks': ['marks-core', 'marks-deep', 'marks-variants'], 'names': ['na
 HERE = Path(__file__).resolve().parent
 TIMES = HERE / 'gl_part_times.json'
 # The sequences of the checker's scope picking (validate_equivalence_browser.py, PICKING_LEAST).
-EQUIVALENCE = []
+EQUIVALENCE = ['overview', 'names', 'stars', 'focus', 'selected', 'tauceti', 'camera', 'coarse-focus-selected', 'same-frame',
+               'hover-travel', 'touch-hits', 'pinch', 'click-across', 'focus-press', 'keys', 'tooltips', 'tooltips-phone']
 # The sequences of scope links and their steps (LINKS_LEAST): the shards' weights when no seconds are known.
 EQUIVALENCE_LINKS = {}
 # Scope disk: the links scope's and the disk's two sequences (their least step counts: the checker's own).
@@ -97,7 +99,7 @@ STAGGER = 2.5  # seconds between the first starts
 # --smoke: one camera's picture per layer (base map, clouds, marks, rings, names, links, open pull requests, the card),
 # one pick per tier (marks and names, links, live stars), the keyboard stops, one equivalence sequence. Each GL suite part
 # runs with --smoke (validate_gl_browser.py SMOKE_UNTIL: it ends after its first camera's checks).
-SMOKE_PARTS = ['screenshots', 'clouds', 'marks-core', 'namepix', 'names-place', 'picking']
+SMOKE_PARTS = ['screenshots', 'clouds', 'marks-core', 'highlight', 'namepix', 'names-place', 'picking', 'stops']
 
 
 def expand(parts, pieces=True):

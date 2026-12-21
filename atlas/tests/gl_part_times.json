@@ -6,12 +6,14 @@
   "clouds": 984,
   "export": 334,
   "fallback": 133,
+  "highlight": 247,
   "hovercost": 66,
   "namepix": 911,
   "picking": 453,
   "pixels": 507,
   "screenshots": 994,
   "session": 69,
-  "shapes": 10
+  "shapes": 10,
+  "stops": 437
  }
 }

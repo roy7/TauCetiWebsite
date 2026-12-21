@@ -1,6 +1,6 @@
 /* TauGraphGL: the map drawn with WebGL2, behind the same surface as TauGraph, chosen with #renderer=gl in the address
    (app.js). It has: the context, its size and its loss, frames on demand, the camera and its gestures, the background
-   (the field, the sector map's guides and areas, their dust), the sun (which opens the disk on hover and click), the landed clouds, and export and print through the SVG renderer; the roadmaps' marks (routes, roadmaps, figures, layers' stars, papers), with the per-frame pass (pass.js); the names; picking (pick.js), hover, clicks and the cursor (hover.js) and the tooltip. The rest of the surface exists and keeps its state.
+   (the field, the sector map's guides and areas, their dust), the sun (which opens the disk on hover and click), the landed clouds, and export and print through the SVG renderer; the roadmaps' marks (routes, roadmaps, figures, layers' stars, papers), with the per-frame pass (pass.js); the names; picking (pick.js), hover, clicks and the cursor (hover.js), the highlight looks (program-ring.js), the keyboard stops (stops.js) and the tooltip. The rest of the surface exists and keeps its state.
 
    The renderer never writes onto the universe's objects: its own records (progress, the stars' clocks) are kept
    here, so that an SVG graph built beside it, or after it, shares the universe safely. */
@@ -10,6 +10,13 @@
   const BACKGROUND = [11 / 255, 16 / 255, 22 / 255];
   const LABEL = 'Interactive mathematics universe. Tab to an object and press Enter to open it.';
   const SVG_NS = 'http://www.w3.org/2000/svg';
+  // The keyboard stops' elements changed (made, removed, reordered, renamed) in one slice of a refresh at most
+  // (sliceStops): where the browser keeps an accessibility tree (a screen reader, or a Windows tool that asks for one),
+  // it follows each change, in a batch after the slice's frame; a thousand changes at once made a task of 50-130 ms
+  // (Chrome with accessibility forced on), a hundred keep it under the 50 ms of a long task.
+  const STOPS_SLICE_CHANGES = 100;
+  // A refresh run whole (Tab, tabStops) with more stops than this leaves their boxes to idle slices (refreshStops).
+  const STOPS_PLACE_LATER = 1500;
   // A context lost for longer than this is given up for the SVG renderer.
   const LOSS_GRACE_MS = 2000;
   const hasProgress = node => TauGLScene.progressValue(node.progress) !== null;
@@ -26,6 +33,8 @@
     if (!rgba) { rgba = [1, 3, 5].map(i => Math.round(parseInt(hex.slice(i, i + 2), 16) * alpha)).concat(Math.round(255 * alpha)); PREMULTIPLIED.set(key, rgba); }
     return rgba;
   };
+  // The highlight rings' colour (graph.js, ACCENT) and the sun's focus ring's (its :focus-visible stroke), 0-1 straight.
+  const ACCENT_RGBA = [0xdf / 255, 0xc1 / 255, 0x86 / 255, 1], SUN_FOCUS = [240 / 255, 228 / 255, 200 / 255, .5];
   const NO_HALO = [0, 0, 0, 0], HALO_RGBA = premultiplied(TauGLNameStyles.HALO, 1);
   // The marks' looks as drawn: the beacons' radius, the strokes' width, the routes' and roadmap discs' opacity, the
   // figure lines' opacity, the layers' stars' size and the papers' size, each times 1. The checks set graph.testLooks to
@@ -49,6 +58,9 @@
       this.isCoarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
       this.showReferences = false; this.lastFocus = null; this.busy = false;
       this.selectedLinkId = null; this.hoveredLinkId = null; this.diskAnimating = false;
+      // focusHover: the hover was set by a keyboard stop's focus (stopFocus), not the mouse: the keyboard's path keeps
+      // graph.js's rule (the focused object's links, so that Tab reaches them) with or without sticky focus.
+      this.focusHover = false;
       this.liveItems = []; this.liveClocks = new Map(); this.landedCounts = new Map(); this.landedOwners = new Map(); this.progressValues = new Map();
       this.frames = 0; this.draws = 0; this.lastFrameMs = 0; this.lost = false; this.failed = null;
       this.loop = new TauGL.FrameLoop(part => this.render(part));
@@ -83,6 +95,9 @@
       this.scale.setAttribute('aria-hidden', 'true');
       Object.assign(this.scale.style, { position: 'absolute', left: 0, top: 0, width: '100%', height: '100%', visibility: 'hidden', pointerEvents: 'none' });
       container.appendChild(this.scale);
+      // The keyboard stops (stops.js), owned by the canvas's group.
+      this.stops = TauGLStops.create(container, { focus: (id, el) => this.stopFocus(id, el), blur: (id, el) => this.stopBlur(id, el), key: (id, event) => this.stopKey(id, event) });
+      canvas.setAttribute('aria-owns', this.stops.layer.id);
       this.stopsStats = { count: 0, refreshes: 0, ms: null }; this.listsVersion = 0;
 
       TauGLCamera.bindZoom(this);
@@ -112,7 +127,7 @@
       this.scratch = TauGL.scratch(gl);
       if (this.mapTex) this.mapTex.release();
       this.mapTex = TauGL.mapTarget(gl); this.mapCopy = TauGL.mapCopy(gl); this.mapValid = false;
-      this.programs = { field: TauGLField.create(gl), polar: TauGLPolar.create(gl), sun: TauGLSun.create(gl), dust: TauGLDust.create(gl, this.scratch), landed: TauGLLanded.create(gl, this.scratch), strokes: TauGLStrokes.create(gl), roadmaps: TauGLRoadmaps.create(gl), stars: TauGLStars.create(gl), artefacts: TauGLArtefacts.create(gl), names: TauGLNames.program.create(gl) };
+      this.programs = { field: TauGLField.create(gl), polar: TauGLPolar.create(gl), sun: TauGLSun.create(gl), dust: TauGLDust.create(gl, this.scratch), landed: TauGLLanded.create(gl, this.scratch), strokes: TauGLStrokes.create(gl), roadmaps: TauGLRoadmaps.create(gl), stars: TauGLStars.create(gl), artefacts: TauGLArtefacts.create(gl), names: TauGLNames.program.create(gl), rings: TauGLRings.create(gl) };
       // The names' text atlas (text-atlas.js): its pages are the context's, made again with it (2.3: a context restored
       // resets the atlas). testAtlasSize (checks only): its pages' size in texels.
       if (this.textAtlas) this.textAtlas.destroy();
@@ -236,6 +251,13 @@
         this.freshFrame(); this.pressPoint = [event.clientX, event.clientY];
         const pick = this.eventPick(event).hit;
         TauGLHover.press(this.hover, pick);
+        // A press focuses what it lands on if that has a stop; elsewhere the browser's default focuses the body.
+        const id = TauGLHover.pressFocus(pick);
+        if (id != null) {
+          if (this.stopsPending && !this.stops.elements.has(id)) this.refreshStops();
+          const el = this.stops.elements.get(id);
+          if (el) { event.preventDefault(); this.pressFocusing = true; try { el.focus({ preventScroll: true }); } finally { this.pressFocusing = false; } }
+        }
       };
       // The release, wherever it is: its pick if on the canvas (a click may follow, in this task), else none (no click
       // comes to the canvas). A release that no click uses is cleared at the next task.
@@ -260,8 +282,9 @@
       };
       this.onCancel = () => { this.held = null; this.pointerHit = null; clearTimeout(this.pressTimer); TauGLHover.cancel(this.hover); this.tooltip.hide(); };
       this.onTooltipHide = () => this.tooltip.hide();
+      // Tab flushes a due refresh of the stops before the browser moves focus, as graph.js's tabKey settles a drag.
       // Any key may open something over the resting mouse (a dialog): the remembered cover test (covered) is dropped.
-      this.onTabKey = event => { this.tooltip.hide(); this.coverMemo = null; };
+      this.onTabKey = event => { this.tooltip.hide(); this.coverMemo = null; if (event.key === 'Tab') this.flushStops(); };
       document.addEventListener('keydown', this.onTabKey, true);
       window.addEventListener('mousemove', this.onMouseMove, true);
       // What lies over the resting mouse changed (Chrome's hover update after a layout change sends boundary events): the
@@ -480,6 +503,15 @@
     // (camera.js, stepWheel). The page's swap to SVG (app.js, fallBack) waits on gesturing() alone, as it waits for
     // d3-zoom's end event.
     moving() { return !!this.container.__zooming || !!this.wheelEase; }
+    // Whether the keyboard stops wait (a drag gives no refresh until it ends): a wheel's ease, or a
+    // gesture that has moved the camera since it started. A press held still (the button down on the bare map, a click
+    // under way) moves nothing, so a refresh due then is done as at rest, not left pending until the release.
+    stopsHeld() {
+      if (this.wheelEase) return true;
+      if (!this.container.__zooming) return false;
+      const f = this.gestureFrom, t = this.transform;
+      return !f || f.x !== t.x || f.y !== t.y || f.k !== t.k;
+    }
 
     // ----- size ------------------------------------------------------------------
     // The chart's size, as the SVG renderer takes it (graph.js, resize): at least 160 by 160 (a smaller box shows the map
@@ -663,6 +695,7 @@
         const table = this.galaxyTable();
         this.markColours();
         const marks = this.markPass(frame);
+        const lit = this.markHighlight(frame);
         this.diskPass(frame);
         this.namesPass(frame);
         this.pickFrame();
@@ -672,6 +705,8 @@
         // The distance rings' names, with the guides (graph.js, drawField: after the rules, under everything else).
         draws += p.names.draw(frame, 'rings', this.textAtlas.textures);
         draws += p.sun.draw(frame);
+        // The sun's focus ring, while its stop is focused and shows its focus (stops).
+        if (this.sunRing && this.scene.sun) { const sun = this.scene.sun; draws += p.rings.draw(frame, { x: sun.x, y: sun.y, radius: sun.r * 2.1 * frame.k, width: 2, rgba: SUN_FOCUS, opacity: 1 }); }
         draws += p.polar.draw(frame, 'tints', table);
         draws += p.dust.draw(frame, 'far', table);
         draws += p.dust.draw(frame, 'near', table);
@@ -679,10 +714,12 @@
         draws += p.landed.draw(frame);
         // The roadmaps' layers (graph.js's order: route, constellation, figure, then link, star, planet, artefact).
         if (area != null) { const v = this.visibleRect(0), m = 4 / frame.k; draws += p.strokes.drawRoutes(frame, this.state, area, { x: v.x - m, y: v.y - m, w: v.w + 2 * m, h: v.h + 2 * m }); }
-        draws += p.roadmaps.draw(frame, this.state, marks.roadmaps, marks.quads, null);
+        // The active mark's ring between the marks of its layer up to it and those after.
+        const ring = () => p.rings.draw(frame, lit.ring), cutAt = (runs, draw) => { const [before, after] = TauGLPass.split(runs, lit.index); return draw(before) + ring() + draw(after); };
+        draws += p.roadmaps.draw(frame, this.state, marks.roadmaps, marks.quads, lit && lit.tier === 'roadmap' ? { at: lit.index, then: ring } : null);
         draws += p.strokes.drawFigures(frame, this.state, marks.figures);
-        draws += p.stars.draw(frame, this.state, marks.stars);
-        draws += p.artefacts.draw(frame, this.state, marks.artefacts);
+        draws += lit && lit.tier === 'star' ? cutAt(marks.stars, runs => p.stars.draw(frame, this.state, runs)) : p.stars.draw(frame, this.state, marks.stars);
+        draws += lit && lit.tier === 'artefact' ? cutAt(marks.artefacts, runs => p.artefacts.draw(frame, this.state, runs)) : p.artefacts.draw(frame, this.state, marks.artefacts);
         this.lastFrame = frame; this.mapValid = !direct;
         this.frames++;
       }
@@ -697,6 +734,7 @@
       if (mapPart) { this.draws = draws; this.lastFrameMs = performance.now() - started; } else this.topMs = performance.now() - started;
       if (!mapPart) return;
       this.hoverFrame();
+      this.stopsFrame();
       // The sector rules' inner end follows the disk while it opens or closes (setDisk): a frame each until it is there
       // (none asked for under a test clock: a check moves the clock and draws).
       const clock = this.now();
@@ -1121,6 +1159,29 @@
       }
       return base;
     }
+    // The highlight of this frame: ACTIVE in the state texture's second channel on the mark of
+    // activeId() (one texel written when it changes), and its ring if the pass shows it: { tier, index, ring }, or null.
+    // Rings (graph.js): a roadmap's at 1.16 r once resolved, else max(.9 r, 7 / k), 1.4 px at .9; a layer's at 2.2 r,
+    // 1.6 px; a paper's 11 px and 1.5 px under the box's fit. graph.testHighlight (checks only): { width } times the
+    // ring's width, { ring: false } no ring, { disc } the active disc's opacity.
+    markHighlight(frame) {
+      const base = this.markBase(), id = this.activeId(), where = id == null ? null : base.index.get(id), off = this.scene.marks.pass.offsets, bytes = this.state.bytes;
+      const global = where ? off[where[0] === 'roadmap' ? 'roadmaps' : where[0] === 'star' ? 'stars' : 'artefacts'] + where[1] : -1;
+      if (global !== this.activeIndex || this.activeState !== this.state) {
+        if (this.activeState === this.state && this.activeIndex >= 0) { bytes[this.activeIndex * 2 + 1] = 0; this.state.uploadOne(this.activeIndex); }
+        if (global >= 0) { bytes[global * 2 + 1] = TauGLPass.ACTIVE; this.state.uploadOne(global); }
+        this.activeIndex = global; this.activeState = this.state;
+      }
+      const test = this.testHighlight || {};
+      frame.activeDisc = test.disc === undefined ? .12 : test.disc;
+      if (!where || !(bytes[global * 2] & TauGLPass.SHOWN) || test.ring === false) return where ? { tier: where[0], index: where[1], ring: null } : null;
+      const node = this.universe.byId.get(id), k = this.transform.k, fit = frame.k / frame.scale, w = test.width || 1;
+      let radius, width, opacity = 1;
+      if (where[0] === 'roadmap') { radius = (bytes[global * 2] & TauGLPass.RESOLVED ? node.r * 1.16 : Math.max(node.r * .9, 7 / k)) * frame.k; width = 1.4; opacity = .9; }
+      else if (where[0] === 'star') { radius = node.r * 2.2 * frame.k; width = 1.6; }
+      else { radius = 11 * fit; width = 1.5 * fit; }
+      return { tier: where[0], index: where[1], ring: { x: node.x, y: node.y, radius, width: width * w, rgba: ACCENT_RGBA, opacity } };
+    }
     pickFrame() {
       const scene = this.scene, marks = scene.marks, pass = marks.pass, base = this.markBase();
       if (base.progressVersion !== this.progressVersion) { base.progressVersion = this.progressVersion; base.starProgress = Uint8Array.from(marks.stars, s => hasProgress({ progress: this.progressOf(s) }) ? 1 : 0); }
@@ -1219,6 +1280,143 @@
         this.texts.set(id, texts);
       }
       return texts;
+    }
+    // ----- keyboard stops -----------------------------------------------------------------------------------------
+    // After a drawn frame: a refresh is due when the lists, the progress, the disk or the universe changed (stopsKey), or
+    // the camera, the view or the fit since the last placement; it runs once things are still (scheduleStops). The
+    // focused stop follows a moving camera meanwhile. testStops.key 'pickVersion' (checks only): due at every frame.
+    stopsFrame() {
+      const t = this.transform, fit = this.boxFit(), test = this.testStops || {};
+      const key = [this.listsVersion, this.linksVersion, this.progressVersion, this.diskState, this.universe, test.key === 'pickVersion' ? this.pickVersion : 0, this.diskVersion];
+      // The disk's scale as drawn (its items' boxes move with it while it opens or closes): a refresh is due again after
+      // its tween, so that no box of a mid-tween frame is kept.
+      const placement = [t.x, t.y, t.k, this.width, this.height, fit.fit, fit.x, fit.y, this.diskDrawn ? this.diskDrawn.s : 0];
+      const same = (a, b) => !!a && a.length === b.length && a.every((v, i) => v === b[i]);
+      if (!same(this.stopsKey, key) || !same(this.stopsPlacement, placement)) { this.stopsWanted = [key, placement]; this.scheduleStops(); }
+      const focused = document.activeElement;
+      if (focused && focused.__stop && this.stops.elements.get(focused.__stop.id) === focused) this.stops.place(focused.__stop.id, this.screenOf(focused.__stop.id));
+    }
+    // 90 ms after the last change, then when the browser is idle (at most 200 ms on), and only with no gesture, travel or
+    // frame under way; the layer's elements are then made, written and ordered in slices of a few ms of idle time
+    // (stops.js, steps), so that a rest after a zoom over a thousand objects does not hold the page for one long task. A
+    // change, a gesture or a travel before the last slice drops the work and starts again; a refresh asked for at once
+    // (flushStops: Tab, tabStops; a stop wanted that is not there yet) is done whole, as before.
+    scheduleStops() {
+      // A placing of boxes still under way (placeStops) is of an older refresh: dropped, so it writes no stale box.
+      this.stopsPending = true; this.stopsJob = null; this.stopsPlacing = null;
+      clearTimeout(this.stopsTimer);
+      if (this.stopsIdle && window.cancelIdleCallback) window.cancelIdleCallback(this.stopsIdle);
+      this.stopsIdle = null;
+      this.stopsTimer = setTimeout(() => {
+        if (this.destroyed) return;
+        const run = () => { this.stopsIdle = null; if (this.destroyed || !this.stopsPending) return; if (this.stopsHeld() || this.busy || this.renderScheduled || this.diskAnimating) { this.scheduleStops(); return; } this.sliceStops(); };
+        if (window.requestIdleCallback) this.stopsIdle = window.requestIdleCallback(run, { timeout: 200 }); else run();
+      }, 90);
+    }
+    // The stops of the last drawn frame, in Tab order (stops.js, order).
+    stopEntries() {
+      const u = this.universe, base = this.markBase(), test = this.testStops || {};
+      const open = this.diskState === 'open', sun = u.core && u.disk ? { id: u.core.id, label: TauGLPick.sunLabel(open), title: TauGLPick.SUN_TITLE, expanded: String(open) } : null;
+      return TauGLStops.order({ disk: [], sun, ids: base.ids, lists: this.visibleMarks, links: [], textsOf: id => this.textsOf(id), boxOf: id => this.screenOf(id), test });
+    }
+    // The refresh (stops.js) whole, now: the stops of the last drawn frame.
+    // Thousands of stops (the open disk's items at a fine scale): the flush makes, names and
+    // orders them, and their boxes are placed in idle slices after it (placeStops), so that a Tab or tabStops() is not
+    // one long task. Fewer: placed at once, as before.
+    refreshStops() {
+      if (!this.pickInput || !this.universe || this.destroyed) return;
+      const started = performance.now(), entries = this.stopEntries(), later = entries.length > STOPS_PLACE_LATER;
+      this.stopsJob = null; this.stopsPlacing = null;
+      this.stops.refresh(entries, (this.testStops || {}).reorder === 'rebuild', later);
+      this.stopsDone(entries.length, performance.now() - started);
+      if (later) this.placeStops(entries);
+    }
+    placeStops(entries) {
+      const job = this.stopsPlacing = { entries, next: 0 };
+      const slice = deadline => {
+        if (this.destroyed || this.stopsPlacing !== job) return;
+        // As sliceStops: nothing placed during a gesture or a travel; the slice asked for again (a camera moved by it asks
+        // for a new refresh, which drops this job).
+        if (this.stopsHeld() || this.busy) { if (window.requestIdleCallback) window.requestIdleCallback(slice, { timeout: 100 }); else setTimeout(slice, 50); return; }
+        const from = performance.now(), budget = Math.max(3, Math.min(8, deadline && deadline.timeRemaining ? deadline.timeRemaining() : 8));
+        while (job.next < entries.length && performance.now() - from < budget) for (let n = 0; n < 200 && job.next < entries.length; n++, job.next++) this.stops.place(entries[job.next].id, entries[job.next].box);
+        if (job.next < entries.length) { if (window.requestIdleCallback) window.requestIdleCallback(slice, { timeout: 100 }); else setTimeout(slice, 0); }
+        else this.stopsPlacing = null;
+      };
+      if (window.requestIdleCallback) window.requestIdleCallback(slice, { timeout: 100 }); else setTimeout(slice, 0);
+    }
+    // The refresh in slices of idle time (scheduleStops): each slice works until the idle period's time is used (3 to 8
+    // ms) or it has changed STOPS_SLICE_CHANGES elements, then asks for the next; without requestIdleCallback, whole.
+    sliceStops() {
+      if (!this.pickInput || !this.universe || this.destroyed) return;
+      this.stopsPlacing = null;
+      if (!window.requestIdleCallback) { this.refreshStops(); return; }
+      const started = performance.now(), entries = this.stopEntries();
+      const job = this.stopsJob = { steps: this.stops.steps(entries, (this.testStops || {}).reorder === 'rebuild'), count: entries.length, ms: performance.now() - started };
+      const slice = deadline => {
+        this.stopsIdle = null;
+        if (this.destroyed || this.stopsJob !== job) return;
+        if (this.stopsHeld() || this.busy) { this.scheduleStops(); return; }
+        const from = performance.now(), budget = Math.max(3, Math.min(8, deadline && deadline.timeRemaining ? deadline.timeRemaining() : 0));
+        let step, changes = 0;
+        do { step = job.steps.next(); if (step.value === true) changes++; } while (!step.done && changes < STOPS_SLICE_CHANGES && performance.now() - from < budget);
+        job.ms += performance.now() - from;
+        if (step.done) this.stopsDone(job.count, job.ms);
+        else this.stopsIdle = window.requestIdleCallback(slice, { timeout: 100 });
+      };
+      slice(null);
+    }
+    stopsDone(count, ms) {
+      clearTimeout(this.stopsTimer);
+      if (this.stopsIdle && window.cancelIdleCallback) window.cancelIdleCallback(this.stopsIdle);
+      this.stopsIdle = null; this.stopsPending = false; this.stopsJob = null;
+      if (this.stopsWanted) { [this.stopsKey, this.stopsPlacement] = this.stopsWanted; this.stopsWanted = null; }
+      this.stopsStats = { count, refreshes: this.stopsStats.refreshes + 1, ms };
+    }
+    // A stop's focus: the object hovered (graph.js, bindInteractions), on coarse pointers too; the sun's shows its ring
+    // while its focus is visible (by the keyboard, or by script where :focus-visible matches; not by a press).
+    stopFocus(id, el) {
+      // Its box at once: a stop of a refresh whose boxes are still being placed in idle slices (placeStops)
+      // may have none yet; stopsFrame keeps it in place from the next frame on, as before.
+      if (el && el.__stop && this.stops.elements.get(id) === el) this.stops.place(id, this.screenOf(id));
+      if (this.universe && this.universe.core && id === this.universe.core.id) {
+        let visible = false;
+        try { visible = !this.pressFocusing && el.matches(':focus-visible'); } catch (error) { visible = !this.pressFocusing; }
+        this.sunRing = visible;
+      } else { this.hoveredId = id; this.focusHover = true; }
+      this.scheduleRender();
+    }
+    stopBlur(id, el) {
+      if (this.universe && this.universe.core && id === this.universe.core.id) this.sunRing = false;
+      else { this.hoveredId = null; this.focusHover = false; }
+      this.scheduleRender();
+    }
+    // Enter or Space: the object selected (onSelect), the sun's disk opened or closed.
+    stopKey(id, event) {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault(); event.stopPropagation();
+      const u = this.universe;
+      if (!u) return;
+      if (u.core && id === u.core.id) { this.toggleDisk(); return; }
+      this.choose(u.byId.get(id));
+    }
+    // The objects Tab walks through, in its order, with their names (graph.js, tabStops): a due refresh flushed first.
+    tabStops() {
+      this.flushStops();
+      return this.stops.list();
+    }
+    // A due refresh run now (Tab, tabStops), outside a gesture: a frame still to come (a camera, a progress or a disk set
+    // since the last) is drawn first, so that the stops are those of the present camera, not of the last frame.
+    flushStops() {
+      if (this.destroyed || this.stopsHeld()) return;
+      if (this.renderScheduled) this.render();
+      if (this.stopsPending) this.refreshStops();
+    }
+    // The object of an element of the chart (graph.js, pickOf): a stop's.
+    pickOf(element) {
+      const stop = element && element.__stop;
+      if (!stop || this.stops.elements.get(stop.id) !== element) return element === this.container || element === this.canvas ? null : undefined;
+      return { id: stop.id, kind: stop.kind, tier: { constellation: 'roadmap', star: 'star', artefact: 'artefact', core: 'core', link: 'link', mathlib: 'disk' }[stop.kind] };
     }
     // The text the browser shows over an object as its tooltip (graph.js, tooltipOf): a roadmap's, layer's or paper's
     // drawn in the last frame, the sun's while there is a disk; else null.
