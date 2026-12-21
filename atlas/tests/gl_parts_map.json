@@ -6,7 +6,7 @@
   "base pictures": ["screenshots", "clouds", "pixels", "export", "fallback", "marks-core", "marks-deep", "marks-variants", "highlight"],
   "mark pictures": ["marks-core", "marks-deep", "marks-variants", "screenshots", "clouds", "highlight", "export", "fallback"],
   "name pictures": ["names-place", "names-more", "names-atlas", "namepix", "export", "fallback"],
-  "pointer": ["picking", "highlight", "fallback", "stops", "session", "hovercost"]
+  "pointer": ["picking", "picking-live", "highlight", "fallback", "stops", "session", "hovercost"]
  },
  "files": {
   "src/gl/program-dust.js": ["base pictures"],
@@ -24,6 +24,8 @@
   "src/gl/text-atlas.js": ["name pictures", "picking", "namestiming"],
   "src/gl/name-styles.js": ["name pictures", "picking"],
   "src/gl/names.js": ["name pictures", "picking", "stops", "namestiming"],
+  "src/gl/live-stars.js": ["live", "picking-live", "liveclock", "livetiming"],
+  "src/gl/program-live.js": ["live", "liveclock", "livetiming"],
   "src/gl/pick.js": ["pointer"],
   "src/gl/hover.js": ["pointer"],
   "src/gl/tooltip.js": ["pointer"],

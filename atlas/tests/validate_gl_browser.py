@@ -3586,6 +3586,389 @@ LINK_AT = """([id, t, k]) => { const g = TauExplorer.graph, p = [...document.que
   return { camera: { x: g.width / 2 - x * k, y: g.height / 2 - y * k, k, width: g.width, height: g.height }, dir: [dx / L, dy / L], centre: [g.width / 2, g.height / 2] }; }"""
 
 
+# ----- part liveclock on the SVG page --------------------------------------------------------------------------------
+# The fixture's stars (open, new, merged, closed) beside a roadmap, and the SVG's clock frozen at T: graph.testClock, and
+# each star's CSS animations (nova, appearance, fade) paused at its age at T (the twinkle is computed, not read back).
+LIVE_ITEMS = """id => { const item = (n, state, fresh) => ({ key: n + '@' + id, roadmapId: id, number: n, title: 'Check ' + n, url: 'https://example.invalid/' + n, user: 'checker', state, fresh });
+  return [item(92001, 'open', false), item(92002, 'open', true), item(92003, 'merged', false), item(92004, 'closed', false)]; }"""
+FREEZE_SVG = """T => { const g = TauExplorer.graph; g.testClock = T;
+  for (const star of g.layers.live.node().children) { if (!star.__data__) continue; const age = T - star.__since;
+    if (star.getAnimations) star.getAnimations({ subtree: true }).forEach(a => { if (a.animationName === 'tau-live-twinkle') return; a.pause(); a.currentTime = Math.max(0, age); }); }
+  g.render(); if (g.paintStars) g.paintStars(); }"""
+# The fixture's stars given at fixed ages (restoreState), then frozen at their clocks' T on either renderer.
+# T fixed (was performance.now()): each star's since and born are T less its age, so every look (twinkle from born,
+# CSS from since) is the same as before; only the run-to-run float noise of a moving T is gone.
+LIVE_AT = """([items, ages]) => { const g = TauExplorer.graph, now = 100000, stars = {};
+  items.forEach((it, i) => { const state = it.state === 'merged' ? 'merged' : it.state === 'closed' ? 'closed' : it.fresh ? 'new' : 'open'; stars[it.key] = { state, age: ages[i], born: ages[i] + 1234 }; });
+  if (!g.__ownSetLive) { g.__ownSetLive = g.setLive; g.setLive = function (list) { return window.__liveHeld ? this : this.__ownSetLive(list); }; }
+  g.testClock = now; const st = g.captureState(); st.live = items; st.stars = stars; window.__liveHeld = false; g.restoreState(st); window.__liveHeld = true; return now; }"""
+SVG_LOOKS = """() => { const g = TauExplorer.graph, still = !!(g.reducedMotion && g.reducedMotion.matches), out = {};
+  for (const s of g.layers.live.node().children) { if (!s.__data__) continue; const l = g.starLook(s, g.now(), still, {}); out[s.__data__.key] = [l.opacity, l.scale, l.group]; } return out; }"""
+GL_LOOK_AT = """() => { const g = TauExplorer.graph, still = !!(g.reducedMotion && g.reducedMotion.matches), out = {};
+  const recs = TauGLLiveStars.place(g.liveItems, g.universe, g.landedOwners || new Map(), g.umbrellaChildren(), s => s);
+  for (const s of g.layers.live.node().children) { if (!s.__data__) continue; const r = recs.find(x => x.key === s.__data__.key);
+    const l = TauGLLiveStars.look(r, { state: s.__state, since: s.__since, born: s.__born }, g.now(), still, {}); out[s.__data__.key] = [l.opacity, l.scale, l.group]; } return out; }"""
+
+
+def live_clock(browser):
+    ctx, svg = open_page(browser, 'svg', viewport={'width': 1440, 'height': 900}, device_scale_factor=1)
+    roadmap = svg.evaluate(MOST_LINKED_ROADMAP)
+    items = svg.evaluate(LIVE_ITEMS, roadmap)
+    for ages in ([1500, 1500, 500, 2000], [800, 400, 960, 3900], [5000, 4000, 4000, 1000]):
+        T = svg.evaluate(LIVE_AT, [items, ages])
+        svg.evaluate(FREEZE_SVG, T)
+        a = svg.evaluate(SVG_LOOKS); svg.wait_for_timeout(500); b = svg.evaluate(SVG_LOOKS)
+        record('Live clock %s: with testClock set and the CSS animations paused, starLook read 500 ms apart is equal' % ages, a == b and len(a) == 4, [a, b])
+        want = svg.evaluate(GL_LOOK_AT)
+        worst = max(abs(x - y) for k in a for x, y in zip(a[k], want[k]))
+        numbers['live clock %s' % ages] = {'svg': a, 'live-stars.js': want, 'worst': worst}
+        record('Live clock %s: the paused SVG look equals live-stars.js\'s at that age within .01' % ages, worst <= .01, numbers['live clock %s' % ages])
+    # A travel started with testClock set reaches its end (the camera keeps the real clock). Polled every 100 ms for up
+    # to 6 s (was one read after a fixed 2 s: the software SVG page was still travelling then, k 2.94), and the
+    # camera must have moved (a travel that never started is not one that completed).
+    # Controls (mode): 'stuck', the travel's end never comes (busy held true: the check must see it busy at 6 s);
+    # 'none', no travel (an id not on the map: the camera does not move).
+    travel = """async ([id, mode]) => { const g = TauExplorer.graph, k0 = g.transform.k, t0 = performance.now(); g.testClock = 5; g.zoomTo(mode === 'none' ? 'no-such-node' : id, true);
+      if (mode === 'stuck') Object.defineProperty(g, 'busy', { configurable: true, get: () => true, set: () => {} });
+      await new Promise(r => setTimeout(r, 100)); while (g.busy && performance.now() - t0 < 6000) await new Promise(r => setTimeout(r, 100));
+      const out = { busy: g.busy, k0, k: g.transform.k, ms: Math.round(performance.now() - t0) }; if (mode === 'stuck') { delete g.busy; g.busy = false; } g.testClock = null; return out; }"""
+    done = lambda e: not e['busy'] and e['k'] != e['k0']
+    end = svg.evaluate(travel, [roadmap, None])
+    record('Live clock: a camera travel started with testClock set completes (polled, up to 6 s) and moved the camera', done(end), end)
+    svg.evaluate("() => { TauExplorer.graph.fitAll(false); }"); settle(svg, 300)
+    for mode in ('stuck', 'none'):
+        bad = svg.evaluate(travel, [roadmap, mode])
+        numbers['live clock travel control %s' % mode] = bad
+        record('Live clock control, a travel %s fails the check' % ('whose end never comes' if mode == 'stuck' else 'that never starts'), not done(bad), bad)
+        svg.evaluate("() => { TauExplorer.graph.fitAll(false); }"); settle(svg, 300)
+    ctx.close()
+
+
+# ----- parts live and livetiming -------------------------------------------------------------------------------------
+# From the first software run (2026-12-15) at about 1.8 times the largest measured: stars of grow 2 or
+# more (the roadmap framed; ratio 2 and the phone also at the overview) mean <= .77, light <= .005 -> 1.4 and .01.
+# 'Small live': the overview (grow 1: halo 5.5 CSS px, core 1.15) at ratio 1 mean 4.8-5.8, light .17-.32 (GL less
+# light than the SVG's canvas sprites, quarter-octave sprites drawn down: antialiasing of shapes of a few px, declared
+# as such, but over 10% of light: reported for a look); at ratio 2 and the phone mean 1.2-3.6 -> 10.4 and .58.
+# A later run: the live core filled as the canvas fills its arc (an earlier change, undone 2026-12-16: below): the overview's numbers fell to mean
+# 1.0-1.5 (reduced motion 1.8 software), light .003-.013 (reduced motion software .023); GPU mean <= 1.54, light <= .004.
+# 'Small live' tightened to about 1.8 times those: mean 3.3, light .04 (were 10.4 and .58). The ordinary 'Live' limits
+# (mean 1.4, light .01) are not met by the software overview (mean 1.43-1.81) and stay for the other cameras.
+# 2026-12-16: the core's exact-area fill restored (better antialiasing is welcome; the canvas imitation
+# undone). Before that change a diagnostic measured, per star at the overview, GL's total light R -.4..-1%, G -1.5..-2.5%,
+# B -6..-9% of the SVG's (about 3-4% over the three channels; peak and centre equal); the 'light' metric adds the
+# channels, so expected about .03-.04 plus the overview's run-to-run spread (.004-.013, reduced motion software .023):
+# up to about .065. 'Small live' light .04 -> .08 (an estimate from those numbers, to confirm in the browser run): a few
+# percent of a few-px star's light, under what the eye sees. A missing or misplaced star still fails on the mean (its
+# whole disc differs: tens of levels over a quarter of the compared pixels) and a missing one on the light (about 1/4
+# of it with four stars). The mean stays 3.3: the core's edge moves by about 1/(24 r) px (.04 px at r ~ 1 px), a few
+# levels on a ring of a few pixels a star, about +.1-.3 on 1.0-1.8 (an estimate, not measured). 'Live' (grow 2 and
+# more: cores of several px, where the two fills differ by under 1%) was set before that change and is unchanged.
+# Measured (2026-12-16, exact-area core, overview cameras compared round the stars), light
+# |GL/SVG - 1| and the largest channel mean: GPU ratio 1 .0044-.0066 / 1.29, ratio 2 and phone .0028-.0029 / .96,
+# reduced motion .0063 / 1.51; software ratio 1 .0056-.0167 / 1.48, ratio 2 and phone .0040-.0041 / 1.22, reduced
+# motion .0272 / 1.84. GL's stars carry .4-2.7% less light at grow 1 (0.3-0.4% more at ratio 2): under what the eye sees.
+# 'Small live' light .08 (the estimate) -> .05, about 1.8 times the largest measured (as the mean, 3.3 for 1.84).
+LIMITS.update({'Live': {'light': .01, 'mean': 1.4}, 'Small live': {'light': .05, 'mean': 3.3}})
+LIVE_KIND = ('canvas.tau-live-canvas', ['live'])
+# One open star on every mapped roadmap with layers (the z-order control's test universe of stars).
+LIVE_MANY = """() => TauExplorer.getUniverse().constellations.filter(c => !c.unmapped && (c.starIds || []).length).map((c, i) => ({ key: (93000 + i) + '@' + c.id, roadmapId: c.id, number: 93000 + i, title: 'Check ' + i, url: 'https://example.invalid/m' + i, user: 'checker', state: 'open', fresh: false }))"""
+LIVE_STATE = "() => TauExplorer.graph.debugState().live.map(s => [s.key, s.state, +s.opacity.toFixed(3), +s.scale.toFixed(3), +s.group.toFixed(3)])"
+LIVE_CONTROLS = [('halo x1.1', {'halo': 1.1}), ('open stars\' phase ignored', {'noPhase': True}), ('nova peak scale 2.0', {'novaPeak': 2.0}), ('core colour #ffffff', {'coreColour': '#ffffff'}),
+                 ('linear easing', {'linear': True}), ('a merged star drawn as closed', {'mergedAsClosed': True}), ('the group fade on the halo only', {'groupHaloOnly': True})]
+
+
+def live_pages(browser, viewport, ratio, motion='no-preference', extra=None, renderers=('svg', 'gl')):
+    pages = []
+    for renderer in renderers:
+        ctx, page = open_page(browser, renderer, viewport=viewport, device_scale_factor=ratio, reduced_motion=motion, **(extra or {}))
+        # GL draws no names in these parts (open_page): the SVG's names' layer hidden too.
+        page.add_style_tag(content=HIDE_CONTROLS + ('#graph svg.tau-above { visibility: hidden !important; }' if renderer == 'svg' else ''))
+        page.evaluate("() => { TauExplorer.graph.setLanded({}); }")
+        home(page); page.mouse.move(2, 2)
+        pages.append((ctx, page))
+    return pages
+
+
+def live_at(svg, gl, items, ages, camera):
+    for page in (svg, gl):
+        camera_to(page, camera)
+    T = svg.evaluate(LIVE_AT, [items, ages])
+    gl.evaluate("([items, ages, T]) => { const g = TauExplorer.graph, stars = {}; items.forEach((it, i) => { const state = it.state === 'merged' ? 'merged' : it.state === 'closed' ? 'closed' : it.fresh ? 'new' : 'open'; stars[it.key] = { state, age: ages[i], born: ages[i] + 1234 }; });"
+                " if (!g.__ownSetLive) { g.__ownSetLive = g.setLive; g.setLive = function (list) { return window.__liveHeld ? this : this.__ownSetLive(list); }; }"
+                " g.testClock = T; const st = g.captureState(); st.live = items; st.stars = stars; window.__liveHeld = false; g.restoreState(st); window.__liveHeld = true; }", [items, ages, T])
+    svg.evaluate(FREEZE_SVG, T)
+    gl.evaluate("() => TauExplorer.graph.render()")
+    settle(svg, 150, quiet=True); settle(gl, 150, quiet=True)
+
+
+def live_part(browser):
+    for label, viewport, ratio, motion, extra in (('ratio 1', {'width': 1440, 'height': 900}, 1, 'no-preference', None), ('ratio 2', {'width': 1440, 'height': 900}, 2, 'no-preference', None),
+                                                  ('phone', {'width': 390, 'height': 844}, 2, 'no-preference', {'is_mobile': True, 'has_touch': True}), ('reduced motion', {'width': 1440, 'height': 900}, 1, 'reduce', None)):
+        (ctx_svg, svg), (ctx_gl, gl) = live_pages(browser, viewport, ratio, motion, extra)
+        roadmap = svg.evaluate(MOST_LINKED_ROADMAP)
+        items = svg.evaluate(LIVE_ITEMS, roadmap)
+        overview = svg.evaluate("() => TauExplorer.graph.captureCamera()")
+        framed = svg.evaluate("id => { const g = TauExplorer.graph, t = g.transformWithHeadroom(g.footprint(id), 36, 8); return { x: t.x, y: t.y, k: t.k, width: g.width, height: g.height }; }", roadmap)
+        # At the roadmap's framing scale, centred on its stars (they lie on its cloud's outskirts, some off a framing
+        # centred on the roadmap: the controls need them all in view).
+        live_at(svg, gl, items, [1000, 3100, 500, 2000], overview)
+        framed = gl.evaluate("c => { const g = TauExplorer.graph, s = g.liveStars; if (!s || !s.length) return c; const x = s.reduce((a, q) => a + q.x, 0) / s.length, y = s.reduce((a, q) => a + q.y, 0) / s.length;"
+                             " return { x: g.width / 2 - x * c.k, y: g.height / 2 - y * c.k, k: c.k, width: g.width, height: g.height }; }", framed)
+        times = (('twinkle a', [1000, 3100, 500, 2000]), ('twinkle b', [2700, 4200, 960, 2000]), ('twinkle c', [6100, 1500, 4000, 2000]))
+        if label != 'ratio 1':
+            times = times[:1]
+        for cname, camera in (('overview', overview), ('roadmap framed', framed)):
+            for tname, ages in times:
+                live_at(svg, gl, items, ages, camera)
+                name = 'Live %s, %s, %s' % (label, cname, tname)
+                states = [svg.evaluate(LIVE_STATE), gl.evaluate(LIVE_STATE)]
+                close = len(states[0]) == len(states[1]) and all(a[:2] == b[:2] and all(abs(x - y) <= .01 for x, y in zip(a[2:], b[2:])) for a, b in zip(states[0], states[1]))
+                record(name + ': debugState().live equal (looks within .01)', close and len(states[0]) > 0, states)
+                # At the overview the stars are a few px and their own pixels few (550-700): there the SVG software page
+                # was seen to change ~750 pixels all over the chart between its with- and without-stars pictures (its
+                # map, not its stars: seen in a diff picture), which counted as the stars' own and failed the check by
+                # chance. So there only the stars' neighbourhoods are compared: points 5 px apart over each drawn star's
+                # disc (radius r times its scale, + 2 px; each point counts 7 px round it).
+                focus = None
+                if cname == 'overview':
+                    focus = gl.evaluate("""() => { const out = []; TauExplorer.graph.debugState().live.forEach(s => { const R = s.r * s.scale + 2;
+                      for (let dy = -R; dy <= R; dy += 5) for (let dx = -R; dx <= R; dx += 5) if (dx * dx + dy * dy <= R * R) out.push([s.x + dx, s.y + dy]); }); return out; }""")
+                main = {}
+                result = mark_compare(name, svg, gl, kind=LIVE_KIND, own=True, focus=focus, pics=main)
+                print('VALUES', name, json.dumps(result), flush=True)
+                kind = 'Small live' if cname == 'overview' else 'Live'
+                record('Screenshot %s within the %s thresholds (%s)' % (name, kind, ', '.join('%s <= %s' % item for item in limits(kind).items())), passes(result, kind), result)
+                if label == 'ratio 1' and cname == 'roadmap framed' and tname == 'twinkle b':
+                    for control, test in LIVE_CONTROLS:
+                        # At the framing scale one star fills the view: each control at a camera centred on a star it
+                        # changes (the merged one for the nova's, an open one for the phase), the picture there first.
+                        want = 'merged' if control in ('nova peak scale 2.0', 'a merged star drawn as closed') else 'open' if control == 'open stars\' phase ignored' else None
+                        if want:
+                            at = gl.evaluate("([c, want]) => { const g = TauExplorer.graph, s = (g.liveStars || []).find(q => q.state === want); if (!s) return c;"
+                                             " return { x: g.width / 2 - s.x * c.k, y: g.height / 2 - s.y * c.k, k: c.k, width: g.width, height: g.height }; }", [camera, want])
+                            live_at(svg, gl, items, ages, at)
+                            held = {}
+                            base = mark_compare('%s, at the %s star' % (name, want), svg, gl, kind=LIVE_KIND, own=True, pics=held)
+                            print('VALUES', '%s, at the %s star' % (name, want), json.dumps(base), flush=True)
+                            record(within('%s, at the %s star' % (name, want)), passes(base, 'Live'), base)
+                        else:
+                            live_at(svg, gl, items, ages, camera)
+                            held = main
+                        # testLive changes GL's page only: the SVG page's pictures are those just taken at this camera
+                        # and state (the clock is fixed: LIVE_AT), GL's taken again.
+                        gl.evaluate("t => { const g = TauExplorer.graph; g.testLive = t; g.render(); }", test)
+                        bad = mark_compare('Control %s, %s' % (name, control), svg, gl, kind=LIVE_KIND, own=True, keep=False, keep_svg=(held['a'], held['base_svg']))
+                        gl.evaluate("() => { const g = TauExplorer.graph; g.testLive = null; g.render(); }")
+                        record('Control %s, %s fails' % (name, control), not passes(bad, 'Live'), bad)
+        # Names over a star (z-order): a star whose halo meets a name's box; the names drawn before the stars must fail.
+        gl.evaluate("() => { const g = TauExplorer.graph; g.testNames = undefined; g.render(); }")
+        overlap = None
+        # The first camera with a star under a name's box; with the part's four stars none was found, so then
+        # one open star on every mapped roadmap with layers at the overview (a test universe of stars: some lie under names).
+        many = svg.evaluate(LIVE_MANY)
+        for zitems, zcam in ((items, framed), (items, overview), (many, overview)):
+            live_at(svg, gl, zitems, [1000 + 137 * i % 4000 for i in range(len(zitems))] if zitems is many else [1000, 3100, 500, 2000], zcam)
+            gl.evaluate("() => { const g = TauExplorer.graph; g.testNames = undefined; g.render(); }")
+            # Every star whose halo meets a name's box, the largest overlap first (a box's padding alone may be all
+            # it meets: the z-order then changes no pixel, so the order check below takes the first where it does).
+            pairs = gl.evaluate("""() => { const d = TauExplorer.graph.debugState(), out = [];
+              for (const s of d.live) for (const b of d.labelBoxes) { const w = Math.min(s.x + s.r, b.x + b.w) - Math.max(s.x - s.r, b.x), h = Math.min(s.y + s.r, b.y + b.h) - Math.max(s.y - s.r, b.y); if (w > 0 && h > 0) out.push([s.key, b.id, w * h]); }
+              return out.sort((p, q) => q[2] - p[2] || (p[0] + p[1] < q[0] + q[1] ? -1 : 1)).map(p => [p[0], p[1]]); }""")
+            overlap = pairs[0] if pairs else None
+            if overlap: break
+        numbers['live %s names over a star' % label] = overlap
+        if label == 'ratio 1':
+            record('Live: a star under a name\'s box at the roadmap camera or the overview (for the z-order control)', overlap is not None, overlap)
+            if overlap:
+                svg.add_style_tag(content='#graph svg.tau-above { visibility: visible !important; }')
+                a, b = shot(svg), shot(gl)
+                gl.evaluate("() => { const g = TauExplorer.graph; g.testLive = { namesFirst: true }; g.render(); }")
+                c = shot(gl)
+                gl.evaluate("() => { const g = TauExplorer.graph; g.testLive = null; g.render(); }")
+                record('Live control, names drawn before the stars changes the picture where they meet', float(np.abs(c - b).sum()) > 0)
+                # The order itself: round the star, GL's picture is nearer the SVG page's with the names over the stars
+                # than with the names under them (the control).
+                # The first star (largest overlap first) round which the control changes the picture: there the order
+                # shows. One whose box meets only a name's padding shows nothing either way (731 = 731, merge data).
+                ratio = a.shape[1] / gl.evaluate("() => TauExplorer.graph.chartBox().width")
+                found, tried = None, 0
+                for pair in pairs:
+                    star = gl.evaluate("key => { const s = TauExplorer.graph.debugState().live.find(q => q.key === key); return s ? [s.x, s.y, s.r] : null; }", pair[0])
+                    if not star: continue
+                    tried += 1
+                    x0, y0, x1, y1 = (int(max(0, (star[0] - star[2] - 2) * ratio)), int(max(0, (star[1] - star[2] - 2) * ratio)), int((star[0] + star[2] + 2) * ratio) + 1, int((star[1] + star[2] + 2) * ratio) + 1)
+                    if float(np.abs(c[y0:y1, x0:x1] - b[y0:y1, x0:x1]).sum()) > 0:
+                        found = (pair, x0, y0, x1, y1); break
+                if found:
+                    pair, x0, y0, x1, y1 = found
+                    near_b, near_c = float(np.abs(b[y0:y1, x0:x1] - a[y0:y1, x0:x1]).sum()), float(np.abs(c[y0:y1, x0:x1] - a[y0:y1, x0:x1]).sum())
+                    numbers['live z-order'] = {'star': pair, 'pairs tried': tried, 'normal vs svg': near_b, 'names first vs svg': near_c}
+                    record('Live z-order: names over the star as on the SVG page (nearer it than names first)', near_b < near_c, numbers['live z-order'])
+                else:
+                    record('Live z-order: a star under a name where the names-first control changes the picture round it', False, {'pairs': pairs[:10], 'tried': tried})
+        ctx_svg.close(); ctx_gl.close()
+
+
+LIVE_FRAMES = """async ms => { const g = TauExplorer.graph, d0 = g.debugState().gl, f0 = d0.frames, t0 = d0.topFrames; await new Promise(r => setTimeout(r, ms));
+  const d1 = g.debugState().gl; return { frames: d1.frames - f0, topFrames: d1.topFrames - t0, live: d1.live }; }"""
+
+
+def live_timing(browser):
+    # GL's page alone (the SVG page was opened and closed unused).
+    (ctx_gl, gl), = live_pages(browser, {'width': 1440, 'height': 900}, 1, renderers=('gl',))
+    # The page's live feed (live.js, offline: nothing) held off; the part's own lists go through __ownSetLive.
+    gl.evaluate("() => { const g = TauExplorer.graph; if (!g.__ownSetLive) { g.__ownSetLive = g.setLive; g.setLive = function (list) { return window.__liveHeld ? this : this.__ownSetLive(list); }; } window.__liveHeld = true; }")
+    roadmap = gl.evaluate(MOST_LINKED_ROADMAP)
+    items = gl.evaluate(LIVE_ITEMS, roadmap)
+    framed = gl.evaluate("id => { const g = TauExplorer.graph, t = g.transformWithHeadroom(g.footprint(id), 36, 8); return { x: t.x, y: t.y, k: t.k, width: g.width, height: g.height }; }", roadmap)
+    # Centred on the stars at the roadmap's framing scale (they lie on its cloud's outskirts, off a framing centred on
+    # the roadmap; the first run found none in view).
+    gl.evaluate("items => { TauExplorer.graph.__ownSetLive(items); }", items)
+    framed = gl.evaluate("c => { const g = TauExplorer.graph, s = (g.liveStars || []).filter(q => q.state === 'open'); if (!s.length) return c; const x = s.reduce((a, q) => a + q.x, 0) / s.length, y = s.reduce((a, q) => a + q.y, 0) / s.length;"
+                         " return { x: g.width / 2 - x * c.k, y: g.height / 2 - y * c.k, k: c.k, width: g.width, height: g.height }; }", framed)
+    camera_to(gl, framed); settle(gl, 400)
+    # Twinkling only (open stars, real clock): 15 top frames a second, no map part.
+    gl.evaluate("items => { TauExplorer.graph.__ownSetLive(items.filter(i => i.state === 'open' && !i.fresh)); }", items); settle(gl, 400)
+    got = gl.evaluate(LIVE_FRAMES, 2000)
+    numbers['livetiming twinkle'] = got
+    # 26-36: 15 a second is a timer of 1000/15 - 8 ms then the next animation frame; headless Chrome's frames follow no
+    # display (no vsync), so there the frame comes 58.7 ms after the last: 17 a second, 35 seen in 2 s (was 26-32).
+    record('Livetiming: twinkling stars in view give 26-36 top frames in 2 s and no map frame', 26 <= got['topFrames'] <= 36 and got['frames'] == 0, got)
+    # A nova: top frames at the display rate until 8 s, then none for a merged-only view (the camera on the merged star).
+    # Every setLive here returns nothing: setLive returns the graph, and an evaluate that answers with it has Playwright
+    # serialise the whole graph object, 15-17 s (3.4 s of it the page's main thread), so the nova was over before the
+    # next call (the 'nova stall').
+    # A nova plays when a pull request seen open turns merged (its state's change starts it, on both pages); one first
+    # seen merged shows none (the fixture's merged item was first set at the part's start, and a new key first seen
+    # merged is past its flare: nothing drawn on the SVG page either). So: a new key, open, then
+    # merged.
+    gl.evaluate("items => { const i = items.find(x => x.state === 'merged'), n = i.number + 10, it = { ...i, number: n, key: n + '@' + i.roadmapId, state: 'open', fresh: false }; TauExplorer.graph.__ownSetLive([it]); window.__novaItem = it; }", items)
+    settle(gl, 300)
+    gl.evaluate("() => { TauExplorer.graph.__ownSetLive([{ ...window.__novaItem, state: 'merged' }]); }")
+    nova_at = gl.evaluate("c => { const g = TauExplorer.graph, s = (g.liveStars || [])[0]; if (s) g.restoreCamera({ x: g.width / 2 - s.x * c.k, y: g.height / 2 - s.y * c.k, k: c.k, width: g.width, height: g.height }); g.render(); const ck = s && g.liveClocks.get(s.key); return s ? [s.key, s.state, g.debugState().live.length, ck && g.now() - ck.since, g.testClock, ck && TauGLLiveStars.look(s, ck, g.now(), false, {})] : null; }", framed); settle(gl, 100)
+    numbers['livetiming nova star'] = nova_at
+    early = gl.evaluate(LIVE_FRAMES, 2000)
+    gl.wait_for_timeout(6500)
+    late = gl.evaluate(LIVE_FRAMES, 2000)
+    numbers['livetiming nova'] = [early, late]
+    record('Livetiming: a nova draws top frames at the display rate, then none after 8 s', early['topFrames'] >= 50 and late['topFrames'] == 0 and early['frames'] == 0, [early, late])
+    # No star in view: none.
+    gl.evaluate("items => { TauExplorer.graph.__ownSetLive(items.filter(i => i.state === 'open' && !i.fresh)); }", items)
+    gl.evaluate("() => { const g = TauExplorer.graph, c = g.captureCamera(); g.restoreCamera({ ...c, x: c.x + 20000, y: c.y + 20000 }); }"); settle(gl, 400)
+    got = gl.evaluate(LIVE_FRAMES, 2000)
+    record('Livetiming: no star in view, no frame', got['topFrames'] == 0 and got['frames'] == 0, got)
+    camera_to(gl, framed); settle(gl, 300)
+    # A camera drag: every frame has a map part.
+    box = gl.evaluate("() => TauExplorer.graph.chartBox()")
+    before = gl.evaluate("() => { const d = TauExplorer.graph.debugState().gl; return [d.frames, d.topFrames]; }")
+    gl.mouse.move(box['left'] + 700, box['top'] + 450); gl.mouse.down()
+    for i in range(20):
+        gl.mouse.move(box['left'] + 700 + i * 6, box['top'] + 450 + i * 3)
+        gl.evaluate("() => new Promise(r => requestAnimationFrame(() => r()))")
+    gl.mouse.up()
+    after = gl.evaluate("() => { const d = TauExplorer.graph.debugState().gl; return [d.frames, d.topFrames]; }")
+    record('Livetiming: during a drag every frame has a map part', after[0] - before[0] >= 15 and (after[1] - before[1]) - (after[0] - before[0]) <= 3, [before, after])
+    # A map request made while a top frame is queued is drawn in that same callback.
+    same = gl.evaluate("""() => new Promise(r => { const g = TauExplorer.graph, d0 = g.debugState().gl; g.scheduleTop(); g.scheduleRender();
+      requestAnimationFrame(() => requestAnimationFrame(() => { const d1 = g.debugState().gl; r({ frames: d1.frames - d0.frames, topFrames: d1.topFrames - d0.topFrames }); })); })""")
+    record('Livetiming: a map request made while a top frame is queued is drawn in that callback', same['frames'] >= 1, same)
+    # Export after restoreState with ages: the exported circles' opacities equal debugState().live within .02.
+    gl.evaluate("([items, ages]) => { const g = TauExplorer.graph, stars = {}; items.forEach((it, i) => { const state = it.state === 'merged' ? 'merged' : it.state === 'closed' ? 'closed' : it.fresh ? 'new' : 'open'; stars[it.key] = { state, age: ages[i], born: ages[i] }; }); const st = g.captureState(); st.live = items; st.stars = stars; g.restoreState(st); }", [items, [1000, 1500, 960, 2000]])
+    exported = gl.evaluate("""() => { const g = TauExplorer.graph; g.testClock = performance.now(); const live = g.debugState().live, text = g.exportSVG(); g.testClock = null;
+      const doc = new DOMParser().parseFromString(text, 'image/svg+xml'), out = [];
+      doc.querySelectorAll('g.tau-live').forEach(el => { const c = el.querySelector('circle.tau-live-halo'), m = /(?:^|;)\\s*opacity:\\s*([\\d.e-]+)/.exec(c.getAttribute('style') || ''); out.push(m ? +m[1] : null); });
+      return { live: live.map(s => [s.key, s.opacity]), exported: out }; }""")
+    numbers['livetiming export'] = exported
+    ops = sorted(o for _, o in exported['live'])
+    ex = sorted(o for o in exported['exported'] if o is not None and o > 0)
+    record('Livetiming: the export\'s circles\' opacities equal debugState().live within .02', len(ops) == len(ex) and all(abs(a - b) <= .02 for a, b in zip(ops, ex)), exported)
+    ctx_gl.close()
+    # Reduced motion: no frame in 2 s.
+    (ctx_gl, gl), = live_pages(browser, {'width': 1440, 'height': 900}, 1, 'reduce', renderers=('gl',))
+    camera_to(gl, framed); gl.evaluate("items => { const g = TauExplorer.graph; if (!g.__ownSetLive) { g.__ownSetLive = g.setLive; g.setLive = function (list) { return window.__liveHeld ? this : this.__ownSetLive(list); }; } window.__liveHeld = true; g.__ownSetLive(items); }", items); settle(gl, 400)
+    got = gl.evaluate(LIVE_FRAMES, 2000)
+    record('Livetiming: reduced motion, no frame in 2 s', got['topFrames'] == 0 and got['frames'] == 0, got)
+    # Context loss: lost and restored (map, stars and names back, M remade); then lost for over 2 s: the SVG renderer.
+    gl.evaluate("() => { const g = TauExplorer.graph; g.testClock = performance.now(); g.testNames = undefined; g.render(); }")
+    read = "() => { const g = TauExplorer.graph, gl = g.gl; g.render(); const a = new Uint8Array(gl.drawingBufferWidth * gl.drawingBufferHeight * 4); gl.readPixels(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight, gl.RGBA, gl.UNSIGNED_BYTE, a); let h = 0; for (let i = 0; i < a.length; i += 7) h = (h * 31 + a[i]) >>> 0; return h; }"
+    before = gl.evaluate(read)
+    gl.evaluate("() => { const g = TauExplorer.graph; g.__lose = g.gl.getExtension('WEBGL_lose_context'); g.__lose.loseContext(); }"); gl.wait_for_timeout(300)
+    gl.evaluate("() => TauExplorer.graph.__lose.restoreContext()"); settle(gl, 800)
+    after = gl.evaluate(read)
+    record('Livetiming: after a lost and restored context the frame (map, stars, names) is the one before', before == after, [before, after])
+    gl.evaluate("() => { const g = TauExplorer.graph; g.__lose = g.gl.getExtension('WEBGL_lose_context'); g.__lose.loseContext(); }"); gl.wait_for_timeout(2600)
+    record('Livetiming: a context lost for over 2 s falls back to the SVG renderer', drawing(gl) == 'svg', drawing(gl))
+    ctx_gl.close()
+
+
+# ----- part picking-live (picking extended to the open pull requests' stars) -----------------------------------------------
+# Both pages with the fixture's stars at frozen clocks: the 24 px grid; each non-merged star's edge at R -+ .3 px in 8
+# directions; the tooltip text, screenOf; a faded star's centre picks what lies below on both; a click opens its URL.
+LIVE_EDGES = """() => { const g = TauExplorer.graph, out = []; g.debugState().live.forEach(s => { if (s.state === 'merged') return;
+  for (let d = 0; d < 8; d++) { const a = d * Math.PI / 4 + .1; [-.3, .3].forEach(o => out.push([s.x + Math.cos(a) * (s.r + o), s.y + Math.sin(a) * (s.r + o), s.key, o])); } }); return out; }"""
+
+
+def picking_live(browser):
+    (ctx_svg, svg), (ctx_gl, gl) = live_pages(browser, {'width': 1440, 'height': 900}, 1)
+    roadmap = svg.evaluate(MOST_LINKED_ROADMAP)
+    items = svg.evaluate(LIVE_ITEMS, roadmap)
+    framed = svg.evaluate("id => { const g = TauExplorer.graph, t = g.transformWithHeadroom(g.footprint(id), 36, 8); return { x: t.x, y: t.y, k: t.k, width: g.width, height: g.height }; }", roadmap)
+    # Centred on the stars at the framing scale (some lie off a framing centred on the roadmap; the click needs the first).
+    live_at(svg, gl, items, [1000, 3100, 500, 2000], svg.evaluate("() => TauExplorer.graph.captureCamera()"))
+    framed = gl.evaluate("c => { const g = TauExplorer.graph, s = g.liveStars; if (!s || !s.length) return c; const x = s.reduce((a, q) => a + q.x, 0) / s.length, y = s.reduce((a, q) => a + q.y, 0) / s.length;"
+                         " return { x: g.width / 2 - x * c.k, y: g.height / 2 - y * c.k, k: c.k, width: g.width, height: g.height }; }", framed)
+    for cname, camera in (('roadmap framed', framed), ('overview', svg.evaluate("() => TauExplorer.graph.captureCamera()"))):
+        live_at(svg, gl, items, [1000, 3100, 500, 2000], camera)
+        problems = []
+        # A merged star's hit grows with its nova's scale on the SVG page only (declared):
+        # points within its scaled radius and outside the nominal one are left out (counted), as the checker does.
+        nova = gl.evaluate("() => TauExplorer.graph.debugState().live.filter(s => s.state === 'merged' && s.scale > 1).map(s => [s.x, s.y, s.r, s.scale])")
+        ring = lambda x, y: any(r <= math.hypot(x - cx, y - cy) <= r * k + 1 for cx, cy, r, k in nova)
+        a, b = svg.evaluate(PICK_GRID, 24), gl.evaluate(PICK_GRID, 24)
+        skipped = sum(1 for (x, y, p), (_, _, q) in zip(a, b) if ring(x, y))
+        problems += [['grid', x, y, p, q] for (x, y, p), (_, _, q) in zip(a, b) if p != q and not ring(x, y)]
+        edges = gl.evaluate(LIVE_EDGES)
+        pts = [[e[0], e[1]] for e in edges]
+        if pts:
+            ps, pg = svg.evaluate(PICKS, pts), gl.evaluate(PICKS, pts)
+            skipped += sum(1 for e in edges if ring(e[0], e[1]))
+            problems += [['edge', *e, p, q] for e, p, q in zip(edges, ps, pg) if p != q and not ring(e[0], e[1])]
+        numbers['picking live %s nova points left out' % cname] = skipped
+        record('Picking live %s: GL pick equals SVG pick on the grid and at the stars\' edges (%d edge points)' % (cname, len(edges)), not problems and len(edges) > 0, problems[:10])
+        tips = [page.evaluate("keys => keys.map(k => [TauExplorer.graph.tooltipOf(k), TauExplorer.graph.screenOf(k)])", [i['key'] for i in items]) for page in (svg, gl)]
+        same = all(x[0] == y[0] and ((x[1] is None) == (y[1] is None)) and (x[1] is None or all(abs(x[1][k] - y[1][k]) <= .01 for k in 'xyr')) for x, y in zip(*tips))
+        record('Picking live %s: tooltipOf and screenOf of each star equal' % cname, same, tips)
+        if cname == 'roadmap framed':
+            gl.evaluate("t => { const g = TauExplorer.graph; g.testPick = t; g.render(); }", {'liveRadius': 1.05})
+            pg = gl.evaluate(PICKS, pts)
+            gl.evaluate("() => { const g = TauExplorer.graph; g.testPick = null; g.render(); }")
+            record('Picking live control, radius 1.05 fails', any(p != q for p, q in zip(svg.evaluate(PICKS, pts), pg)))
+    # A closed star 1 ms after its fade ends: its centre picks what lies below on both, with no frame between.
+    live_at(svg, gl, items, [1000, 3100, 500, 2000], framed)
+    centre = gl.evaluate("k => { const s = TauExplorer.graph.screenOf(k); return s ? [s.x, s.y] : null; }", items[3]['key'])
+    got = []
+    for page in (svg, gl):
+        got.append(page.evaluate("([k, p]) => { const g = TauExplorer.graph; g.testClock += 2001; if (g.layers) for (const s of g.layers.live.node().children) if (s.getAnimations) s.getAnimations({ subtree: true }).forEach(a => { if (a.animationName !== 'tau-live-twinkle') a.currentTime = g.testClock - s.__since; }); const h = g.pick(p[0], p[1]); return h ? [h.id, h.tier] : null; }", [items[3]['key'], centre]))
+    record('Picking live: a closed star just after its fade ends picks what lies below on both (no frame between)', centre is not None and got[0] == got[1] and (got[0] is None or got[0][1] != 'live'), got)
+    # A click opens the star's page on both (window.open stubbed), also within 700 ms of a pinch on GL (not suppressed).
+    opened = []
+    # The camera on the clicked star itself (at the framing scale the stars lie wider apart than the chart).
+    on_first = gl.evaluate("([c, key]) => { const g = TauExplorer.graph, s = (g.liveStars || []).find(q => q.key === key); if (!s) return c;"
+                           " return { x: g.width / 2 - s.x * c.k, y: g.height / 2 - s.y * c.k, k: c.k, width: g.width, height: g.height }; }", [framed, items[0]['key']])
+    live_at(svg, gl, items, [1000, 3100, 500, 2000], on_first)
+    for page in (svg, gl):
+        page.evaluate("() => { window.__opened = []; window.open = (u, t, f) => { window.__opened.push([u, t, f]); return null; }; }")
+        s = page.evaluate("k => { const s = TauExplorer.graph.screenOf(k), b = TauExplorer.graph.chartBox(); return [b.left + s.x, b.top + s.y]; }", items[0]['key'])
+        page.mouse.click(s[0], s[1]); settle(page, 200)
+        if page is gl:
+            page.evaluate("() => { TauExplorer.graph.suppressClicksUntil = Date.now() + 700; }")
+            page.mouse.click(s[0], s[1]); settle(page, 200)
+        opened.append(page.evaluate("() => window.__opened"))
+    record('Picking live: a click opens the star\'s page on both (and on GL within 700 ms of a pinch)', opened[0] and opened[0][0][0] == items[0]['url'] and opened[1][:1] == opened[0][:1] and len(opened[1]) == 2, opened)
+    ctx_svg.close(); ctx_gl.close()
+
+
 # ----- recorded SVG references (svg_tape.py, --svg-refs) ---------------------------------------------------------------
 import io as _io
 import random as _random
@@ -3775,7 +4158,7 @@ with sync_playwright() as p:
     probe.close()
     numbers['context'] = info
     record('A WebGL2 context is available', bool(info), info)
-    PARTS_RUN = (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks), *((name, lambda b, g=group: marks(b, g)) for name, group in MARK_GROUPS.items()), ('names', names), *((name, lambda b, g=group: names(b, g)) for name, group in NAME_GROUPS.items()), ('namestiming', names_timing), ('namepix', namepix), ('picking', picking), ('highlight', highlight), ('stops', stops), ('hovercost', hovercost), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors))
+    PARTS_RUN = (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks), *((name, lambda b, g=group: marks(b, g)) for name, group in MARK_GROUPS.items()), ('names', names), *((name, lambda b, g=group: names(b, g)) for name, group in NAME_GROUPS.items()), ('namestiming', names_timing), ('namepix', namepix), ('picking', picking), ('highlight', highlight), ('stops', stops), ('hovercost', hovercost), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors), ('liveclock', live_clock), ('live', live_part), ('livetiming', live_timing), ('picking-live', picking_live))
     if only is not None and only not in dict(PARTS_RUN):
         sys.exit('validate_gl_browser.py: --only %s: no such part (parts: %s)' % (only, ', '.join(dict(PARTS_RUN))))
     for part, run in PARTS_RUN:

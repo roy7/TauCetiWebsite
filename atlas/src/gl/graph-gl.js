@@ -1,6 +1,6 @@
 /* TauGraphGL: the map drawn with WebGL2, behind the same surface as TauGraph, chosen with #renderer=gl in the address
    (app.js). It has: the context, its size and its loss, frames on demand, the camera and its gestures, the background
-   (the field, the sector map's guides and areas, their dust), the sun (which opens the disk on hover and click), the landed clouds, and export and print through the SVG renderer; the roadmaps' marks (routes, roadmaps, figures, layers' stars, papers), with the per-frame pass (pass.js); the names; picking (pick.js), hover, clicks and the cursor (hover.js), the highlight looks (program-ring.js), the keyboard stops (stops.js) and the tooltip. The rest of the surface exists and keeps its state.
+   (the field, the sector map's guides and areas, their dust), the sun (which opens the disk on hover and click), the landed clouds, and export and print through the SVG renderer; the roadmaps' marks (routes, roadmaps, figures, layers' stars, papers), with the per-frame pass (pass.js); the names; picking (pick.js), hover, clicks and the cursor (hover.js), the highlight looks (program-ring.js), the keyboard stops (stops.js) and the tooltip; open pull requests. The rest of the surface exists and keeps its state.
 
    The renderer never writes onto the universe's objects: its own records (progress, the stars' clocks) are kept
    here, so that an SVG graph built beside it, or after it, shares the universe safely. */
@@ -19,6 +19,8 @@
   const STOPS_PLACE_LATER = 1500;
   // A context lost for longer than this is given up for the SVG renderer.
   const LOSS_GRACE_MS = 2000;
+  const nameHash = text => Array.from(String(text)).reduce((seed, character) => ((seed * 31 + character.charCodeAt(0)) >>> 0), 7);
+  const liveState = d => d.state === 'merged' ? 'merged' : d.state === 'closed' ? 'closed' : d.fresh ? 'new' : 'open';
   const hasProgress = node => TauGLScene.progressValue(node.progress) !== null;
   const accentOf = node => TauGLScene.progressColor(node.progress) || '#6f7f8c';
   // What graph.js writes onto the universe's objects (keepUniverse), and the universes a hidden SVG graph is drawing on.
@@ -127,7 +129,7 @@
       this.scratch = TauGL.scratch(gl);
       if (this.mapTex) this.mapTex.release();
       this.mapTex = TauGL.mapTarget(gl); this.mapCopy = TauGL.mapCopy(gl); this.mapValid = false;
-      this.programs = { field: TauGLField.create(gl), polar: TauGLPolar.create(gl), sun: TauGLSun.create(gl), dust: TauGLDust.create(gl, this.scratch), landed: TauGLLanded.create(gl, this.scratch), strokes: TauGLStrokes.create(gl), roadmaps: TauGLRoadmaps.create(gl), stars: TauGLStars.create(gl), artefacts: TauGLArtefacts.create(gl), names: TauGLNames.program.create(gl), rings: TauGLRings.create(gl) };
+      this.programs = { field: TauGLField.create(gl), polar: TauGLPolar.create(gl), sun: TauGLSun.create(gl), dust: TauGLDust.create(gl, this.scratch), landed: TauGLLanded.create(gl, this.scratch), strokes: TauGLStrokes.create(gl), live: TauGLLive.create(gl), roadmaps: TauGLRoadmaps.create(gl), stars: TauGLStars.create(gl), artefacts: TauGLArtefacts.create(gl), names: TauGLNames.program.create(gl), rings: TauGLRings.create(gl) };
       // The names' text atlas (text-atlas.js): its pages are the context's, made again with it (2.3: a context restored
       // resets the atlas). testAtlasSize (checks only): its pages' size in texels.
       if (this.textAtlas) this.textAtlas.destroy();
@@ -177,6 +179,35 @@
       }
       this.visibleMarks = result.lists; this.passMs = performance.now() - started;
       return result.runs;
+    }
+    // The open pull requests' stars as picking reads them (pick.js, live): those within reach of the box at this
+    // frame's camera, box px and nominal radius; whether one shows anything is asked at the pick's time (now()).
+    livePicks() {
+      const LS = TauGLLiveStars, stars = this.liveStars || [], t = this.transform, k = t.k, fit = this.boxFit(), grow = LS.grow(k), [bw, bh] = this.box && this.box[0] > 0 ? this.box : [this.width, this.height];
+      // Kept while the stars, their clocks' set and the camera and box are those it was made for (a hover's map frame
+      // makes none: 641 objects at the overview otherwise). Whether one shows is still asked at the pick's time.
+      // (Its fields compared, no key array: this runs every map frame.)
+      const kept = this.livePickCache;
+      if (kept && kept.stars === stars && kept.clocks === this.liveClocks && kept.x === t.x && kept.y === t.y && kept.k === k && kept.fit === fit.fit && kept.fx === fit.x && kept.fy === fit.y && kept.bw === bw && kept.bh === bh) return kept.value;
+      const reach = LS.LIVE_HALO * grow * 2.3 * fit.fit + 2, list = [];
+      stars.forEach(s => {
+        if (!this.liveClocks.has(s.key)) return;
+        const x = fit.x + (s.x * k + t.x) * fit.fit, y = fit.y + (s.y * k + t.y) * fit.fit;
+        if (x + reach < 0 || y + reach < 0 || x - reach > bw || y - reach > bh) return;
+        list.push({ key: s.key, x, y, r: LS.LIVE_HALO * grow * fit.fit, url: s.url });
+      });
+      const value = { stars: list, keys: new Set(this.liveClocks.keys()), visible: key => !this.liveFaded(key) };
+      this.livePickCache = { stars, clocks: this.liveClocks, x: t.x, y: t.y, k, fit: fit.fit, fx: fit.x, fy: fit.y, bw, bh, value };
+      return value;
+    }
+    // Whether a star shows nothing now (its look at now(): opacity or group at 0; graph.js, liveFaded).
+    liveFaded(key) {
+      // By key (a map made once per placement of the stars, not a search per pick).
+      if (this.liveByKeyOf !== this.liveStars) { this.liveByKeyOf = this.liveStars; this.liveByKey = new Map((this.liveStars || []).map(s => [s.key, s])); }
+      const star = this.liveByKey.get(key), clock = this.liveClocks.get(key);
+      if (!star || !clock) return true;
+      const look = TauGLLiveStars.look(star, clock, this.now(), !!(this.reducedMotion && this.reducedMotion.matches), this.fadedLook || (this.fadedLook = {}), this.testLive);
+      return look.opacity <= 0 || look.group <= 0;
     }
     // The galaxies' table (scene.js, galaxyTable) for what is highlighted now and the progress known now.
     galaxyTable() {
@@ -303,6 +334,12 @@
       this.onTouchStart = event => { this.gestureTouches = Math.max(this.gestureTouches, event.touches.length); if (event.touches.length >= 2) this.suppressClicksUntil = Infinity; };
       this.onTouchEnd = event => { if (event.touches && event.touches.length) return; if (this.gestureTouches >= 2) this.suppressClicksUntil = Date.now() + 700; this.gestureTouches = 0; };
       this.onBeforePrint = () => this.printStart(); this.onAfterPrint = () => this.printEnd();
+      // The stars' frames stop while the tab is hidden and with reduced motion: a top frame when either changes.
+      this.reducedMotion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+      this.onMotion = () => this.scheduleTop();
+      this.onVisibility = () => { if (!document.hidden) this.scheduleTop(); };
+      listen(this.reducedMotion, this.onMotion, true);
+      document.addEventListener('visibilitychange', this.onVisibility);
       // Fonts loaded: every width measured again, every cell rasterised again, the names placed again.
       this.onFonts = () => { if (this.destroyed) return; this.measure.clear(); this.idleNamesFor = null; this.idleNamesQueue = null; this.fontsVersion++; if (this.textAtlas) this.textAtlas.reset(); this.atlasGeneration++; this.scheduleRender(); };
       if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', this.onFonts);
@@ -369,6 +406,7 @@
         window.removeEventListener('beforeprint', this.onBeforePrint); window.removeEventListener('afterprint', this.onAfterPrint);
         if (document.fonts && document.fonts.removeEventListener) document.fonts.removeEventListener('loadingdone', this.onFonts);
         listen(this.forcedColours, this.forcedChanged, false); if (this.unwatchRatio) this.unwatchRatio();
+        listen(this.reducedMotion, this.onMotion, false); document.removeEventListener('visibilitychange', this.onVisibility);
       };
     }
 
@@ -610,6 +648,8 @@
 
     // ----- frames ----------------------------------------------------------------
     scheduleRender() { if (!this.destroyed) this.loop.request(); }
+    // A frame of the top part only: the open pull requests' stars changed, not the map.
+    scheduleTop() { if (!this.destroyed) this.loop.request('top'); }
     get renderScheduled() { return this.loop.pending; }
     activeId() { return this.isCoarse ? (this.selectedId || this.hoveredId) : (this.hoveredId || this.selectedId); }
 
@@ -741,10 +781,74 @@
       if (this.ruleTween && clock < this.ruleTween.start + this.ruleTween.duration) { if (this.testClock == null) this.loop.request(); }
       else this.ruleTween = null;
     }
+    // The frame's top part over the map: the open pull requests' stars (graph.js's stars' canvas over the map's
+    // SVG), then the names (its names' SVG over that). The names' quads were made by the last map part; nothing is
+    // solved or rasterised here. testLive.namesFirst (a control): the names before the stars.
     topPass(frame) {
-      const p = this.programs, names = () => p.names.draw(frame, 'names', this.textAtlas.textures);
-      let draws = names();
+      const p = this.programs, test = this.testLive || {};
+      const names = () => p.names.draw(frame, 'names', this.textAtlas.textures);
+      let draws = test.namesFirst ? names() : 0;
+      draws += this.livePass(frame);
+      if (!test.namesFirst) draws += names();
       return draws;
+    }
+    // The open pull requests' stars of this frame: those within reach of the box (5.5 grow 2.3 fit + 2 px,
+    // a merged star's largest) with something to show, at now(), in placement order; then the next frame asked for as
+    // their change wants (live-stars.js, wake): the next animation frame while one appears, flares or fades, a timer at
+    // 15 a second while they only twinkle; none when hidden, with reduced motion, under a test clock, or at rest. Any top
+    // frame drawn first clears the timer. liveStats.ms: its script time.
+    livePass(frame) {
+      const started = performance.now(), LS = TauGLLiveStars, p = this.programs.live;
+      clearTimeout(this.liveTimer); this.liveTimer = 0;
+      // As liveShown, written straight into the program's array (no object per star: this runs 15 times a second).
+      const stars = this.liveStars || [], t = this.transform, k = t.k, fit = this.boxFit(), grow = LS.grow(k), test = this.testLive;
+      const still = !!(this.reducedMotion && this.reducedMotion.matches), now = this.now(), [bw, bh] = this.box || [0, 0], look = this.liveLook || (this.liveLook = {});
+      let change = 0, n = 0;
+      if (bw > 0 && bh > 0 && stars.length) {
+        const reach = LS.LIVE_HALO * grow * 2.3 * fit.fit + 2, f = fit.fit, ax = fit.x + t.x * f, ay = fit.y + t.y * f, kf = k * f;
+        p.reserve(stars.length);
+        // Each star's clock, looked up once per placement (the clocks' objects are kept; restoreState sets their times).
+        if (this.liveClockArrOf !== stars || this.liveClockMapOf !== this.liveClocks) { this.liveClockArrOf = stars; this.liveClockMapOf = this.liveClocks; this.liveClockArr = stars.map(s => this.liveClocks.get(s.key)); }
+        const clocks = this.liveClockArr;
+        for (let i = 0; i < stars.length; i++) {
+          const s = stars[i], clock = clocks[i];
+          if (!clock) continue;
+          const x = ax + s.x * kf, y = ay + s.y * kf;
+          if (x + reach < 0 || y + reach < 0 || x - reach > bw || y - reach > bh) continue;
+          LS.look(s, clock, now, still, look, test);
+          if (look.change > change) change = look.change;
+          if (look.group <= 0 || look.opacity <= 0) continue;
+          p.put(n++, s.x, s.y, look.opacity, look.scale, look.group);
+        }
+      }
+      p.commit(n);
+      const draws = n ? p.draw(frame, grow * fit.fit, test) : 0;
+      const wake = LS.wake(change, document.hidden, still, this.testClock);
+      if (wake === 'frame') this.scheduleTop();
+      else if (wake === 'timer') this.liveTimer = setTimeout(this.liveWake || (this.liveWake = () => { this.liveTimer = 0; this.scheduleTop(); }), 1000 / LS.LIVE_FPS - 8);
+      const st = this.liveStats || (this.liveStats = {});
+      st.count = n; st.ms = performance.now() - started; st.change = change; st.wake = wake;
+      return draws;
+    }
+    // The stars drawn now (at now(), the present camera): { stars: [{ key, state, x, y (box px), mx, my (map), r,
+    // opacity, scale, group }], change, grow, fit, still }.
+    liveShown() {
+      const LS = TauGLLiveStars, stars = this.liveStars || [], out = [], t = this.transform, k = t.k, fit = this.boxFit(), grow = LS.grow(k), test = this.testLive;
+      const still = !!(this.reducedMotion && this.reducedMotion.matches), now = this.now(), [bw, bh] = this.box || [0, 0], look = this.liveLook || (this.liveLook = {});
+      let change = 0;
+      if (!(bw > 0 && bh > 0)) return { stars: out, change, grow, fit: fit.fit, still };
+      const reach = LS.LIVE_HALO * grow * 2.3 * fit.fit + 2;
+      for (const s of stars) {
+        const clock = this.liveClocks.get(s.key);
+        if (!clock) continue;
+        const x = fit.x + (s.x * k + t.x) * fit.fit, y = fit.y + (s.y * k + t.y) * fit.fit;
+        if (x + reach < 0 || y + reach < 0 || x - reach > bw || y - reach > bh) continue;
+        LS.look(s, clock, now, still, look, test);
+        if (look.change > change) change = look.change;
+        if (look.group <= 0 || look.opacity <= 0) continue;
+        out.push({ key: s.key, state: clock.state, x, y, mx: s.x, my: s.y, r: LS.LIVE_HALO * grow * fit.fit, opacity: look.opacity, scale: look.scale, group: look.group });
+      }
+      return { stars: out, change, grow, fit: fit.fit, still };
     }
     // ----- names --------------------------------------------------------------------------------------------
     // The atlas's scale: device pixels per chart CSS pixel (the box's fit under 160 px included).
@@ -1009,6 +1113,7 @@
       if (settings.camera) this.restoreCamera(settings.camera);
       else if (settings.keepCamera && this.transform !== d3.zoomIdentity) this.scheduleRender();
       else { this.awaitingFit = true; this.resize(); }
+      this.placeLive();
       this.scheduleRender();
       return this;
     }
@@ -1042,7 +1147,7 @@
     setLive(items) {
       items = items || [];
       if (!items.length && Array.isArray(this.liveItems) && !this.liveItems.length) return this;
-      this.liveItems = items; return this;
+      this.liveItems = items; this.placeLive(); this.scheduleRender(); return this;
     }
 
     // The roadmaps that carry landed pull requests and how many (graph.js, drawLanded): an umbrella with no layers
@@ -1067,6 +1172,24 @@
       });
       return children;
     }
+    // Each open pull request shown (graph.js, drawLive: those whose roadmap, or an umbrella's sub-roadmap, is on the map),
+    // with the time it entered its present state and the time it first appeared, for captureState and the stars' step.
+    // Their places, periods, phases and titles (live-stars.js, place) are kept in liveStars, in the items' order.
+    placeLive() {
+      if (!this.universe) return;
+      const byId = this.universe.byId, children = this.umbrellaChildren(), now = this.now(), clocks = new Map();
+      this.liveStars = TauGLLiveStars.place(this.liveItems, this.universe, this.landedOwners || new Map(), children, TauGLNameStyles.normalizeText);
+      this.liveVersion = (this.liveVersion || 0) + 1;
+      this.liveItems.forEach(item => {
+        let node = byId.get(item.roadmapId);
+        if (node && !(node.starIds || []).length && children.has(node.id)) { const kids = children.get(node.id); node = kids[nameHash(String(item.number)) % kids.length]; }
+        if (!node || !Number.isFinite(node.x)) return;
+        const was = this.liveClocks.get(item.key), state = liveState(item);
+        clocks.set(item.key, { state, since: was && was.state === state ? was.since : now, born: was ? was.born : now });
+      });
+      this.liveClocks = clocks;
+    }
+
     select(id, fromBackground) {
       this.selectedId = this.universe && this.universe.byId.has(id) ? id : null;
       if (this.selectedId && this.universe.byId.get(this.selectedId).level === 'mathlib' && this.diskState !== 'open') this.setDisk('open', false);
@@ -1190,7 +1313,7 @@
         camera: { x: t.x, y: t.y, k: t.k }, fit: this.boxFit(), box: bw > 0 && bh > 0 ? [bw, bh] : [this.width, this.height], coarse: this.isCoarse,
         lists: this.visibleMarks, flags: this.state.bytes, offsets: pass.offsets, roadmaps: pass.roadmaps,
         stars: { x: pass.stars.x, y: pass.stars.y, r: pass.stars.r, nearest: pass.stars.nearest, progress: base.starProgress }, artefacts: pass.artefacts,
-        ids: base.ids, sun: scene.sun, disk: !!this.universe.disk, names: this.nameHits, diskItems: null, links: [], card: !!(this.card && this.card.shown), live: null, test: this.testPick || null, sticky: !!this.stickyFocus
+        ids: base.ids, sun: scene.sun, disk: !!this.universe.disk, names: this.nameHits, diskItems: null, links: [], card: !!(this.card && this.card.shown), live: this.livePicks(), test: this.testPick || null, sticky: !!this.stickyFocus
       };
       this.pickVersion = (this.pickVersion || 0) + 1;
       // The first pointer move on a page took 4.6 ms (software, hovercost; 3.4 of it the pick), the others well under 1:
@@ -1248,6 +1371,13 @@
       if (sun && id === sun.id) {
         const rect = this.visibleRect(.15), reach = sun.r * 2.1;
         return sun.x + reach > rect.x && sun.x - reach < rect.x + rect.w && sun.y + reach > rect.y && sun.y - reach < rect.y + rect.h ? at(sun.x, sun.y, sun.r * k) : null;
+      }
+      // An open pull request's star (graph.js 2652-2656): its halo, unless faded or beyond the stars' reach of the box.
+      if (!u.byId.has(id)) {
+        const star = (this.liveStars || []).find(s => s.key === id);
+        if (!star || !this.liveClocks.has(id) || this.liveFaded(id)) return null;
+        const LS = TauGLLiveStars, grow = LS.grow(k), place = at(star.x, star.y, LS.LIVE_HALO * grow), [width, height] = this.box || [0, 0], reach = LS.LIVE_HALO * grow * 2.3 * fit.fit + 2;
+        return place.x + reach < 0 || place.y + reach < 0 || place.x - reach > width || place.y - reach > height ? null : place;
       }
       const drawn = this.drawnMark(id);
       if (!drawn) return null;
@@ -1424,6 +1554,7 @@
       const u = this.universe;
       if (!u || id == null) return null;
       if (u.core && id === u.core.id) return u.disk ? TauGLPick.SUN_TITLE : null;
+      if (!u.byId.has(id)) { const star = (this.liveStars || []).find(s => s.key === id); return star && this.liveClocks.has(id) && !this.liveFaded(id) ? star.title : null; }
       return this.drawnMark(id) ? this.textsOf(id).title : null;
     }
 
@@ -1583,7 +1714,7 @@
         diskState: this.diskState || null,
         // The links drawn, the card, the open pull requests' stars.
         links: [], card: this.card ? this.card.state(this.boxFit()) : null,
-        live: [],
+        live: this.liveShown().stars.map(({ key, state, x, y, r, opacity, scale, group }) => ({ key, state, x, y, r, opacity, scale, group })),
         gl: { live: this.liveStats ? { ...this.liveStats } : null, topFrames: this.topFrames || 0, topMs: this.topMs === undefined ? null : this.topMs, copy: this.copyMethod || null,
           memory: { mapTexture: this.mapTex ? this.mapTex.bytes : 0, scratch: this.scratch ? this.scratch.bytes : 0, links: this.programs && this.programs.links ? this.programs.links.bytes() : 0, live: this.programs && this.programs.live ? this.programs.live.bytes() : 0,
             atlasTexels: this.nameStats ? this.nameStats.texels : null, disk: this.programs && this.programs.disk ? this.programs.disk.bytes : 0 },
