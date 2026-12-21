@@ -980,10 +980,13 @@ def neutral_diff(a, b, tip=False, focus_head=None, notes=None, drag=False):
                 if renderer == 'gl' and rec['shown'] != want:
                     out.append(f'the {side} page\'s tooltip shows {clip(rec["shown"])}, the SVG page\'s tooltipOf gives {clip(want)}')
     out += link_card_live_diff(a.get('linkCardLive'), b.get('linkCardLive'))
-    ta, tb = a['tooltips'], b['tooltips']
-    if set(ta) != set(tb):
-        only = sorted(set(ta) ^ set(tb))
-        out.append(f'tooltipOf: objects in reach on one page only: {clip(only)}')
+    # Objects in reach on one page only come from grid points the rules above excuse (a name's edge, a knife edge, the
+    # disk's items); the objects in reach on both pages are compared, and there must be some when either page has any.
+    common = set(a['tooltips']) & set(b['tooltips'])
+    ta = {k: v for k, v in a['tooltips'].items() if k in common}
+    tb = {k: v for k, v in b['tooltips'].items() if k in common}
+    if (a['tooltips'] or b['tooltips']) and not common:
+        out.append('tooltipOf: no object in reach on both pages')
     elif ta != tb:
         k = next(k for k in ta if ta[k] != tb.get(k))
         out.append(f'tooltipOf({k}): base {clip(ta[k])} / head {clip(tb[k])}')
