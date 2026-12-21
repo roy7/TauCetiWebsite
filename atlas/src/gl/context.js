@@ -65,6 +65,21 @@
     return { vao, buffers };
   }
 
+  // Draws runs of instances (flat: first, count, first, count, ...) of a vertex array made by vertexArray from one
+  // buffer with the layout given, as quads: its per-instance attributes are pointed at each run's first instance in turn.
+  function drawRuns(gl, prog, mesh, layout, runs) {
+    if (!runs.length) return 0;
+    const stride = layout.reduce((total, [, size]) => total + size, 0) * 4;
+    gl.bindVertexArray(mesh.vao); gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffers[0]);
+    for (let i = 0; i < runs.length; i += 2) {
+      let offset = runs[i] * stride;
+      layout.forEach(([name, size]) => { gl.vertexAttribPointer(prog.attributes.indexOf(name), size, gl.FLOAT, false, stride, offset); offset += size * 4; });
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, runs[i + 1]);
+    }
+    gl.bindVertexArray(null);
+    return runs.length / 2;
+  }
+
   // The unit quad every instanced mark is drawn on: two triangles, corners at -1 and 1.
   const QUAD = new Float32Array([-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1]);
   function addQuad(gl, prog, name, into) {
@@ -228,6 +243,12 @@ float strokeCover(float d, float w) { return clamp(min(d + w * .5, .5) - max(d -
 float discCover(float d, float r) { float e = max(r, .75); return clamp(sqrt(e * e - 1. / 12.) - d + .5, 0., 1.) * (r * r) / (e * e); }
 `;
 
+  // A straight piece of a stroke `width` CSS px wide from s0 to s1 (screen px), drawn on an instanced quad (corner x: -1
+  // at its start, 1 at its end; y: the side). Where it meets the piece before or after it on its curve (joins: their
+  // unit tangents, 0, 0 at a butt end) the quads share a mitred edge, so that no pixel is drawn twice and none is
+  // missed. Returns the vertex's screen place; place: (along, across) the piece in CSS px from its start, for the
+  // fragment's coverage; len: the piece's length in px. Shared by the routes' and figures' strokes (program-stroke.js)
+  // and the links (program-link.js).
   // The specks' spread (graph-gl.js, speckSpread): a speck of the dust or the landed clouds is drawn at
   // its class's width times sqrt(.35 + 1.3 u), u in [0, 1) from a hash of its map place (the high floats of a_pos), so
   // that its area, and so its light, is spread evenly over .35 to 1.65 of its class's, the mean unchanged; on 0 or 1.
@@ -248,6 +269,32 @@ float speckWidth(vec2 p, float on) { return on > .5 ? sqrt(.35 + 1.3 * float(spe
     return h >>> 0;
   };
   const speckWidth = (x, y) => Math.sqrt(.35 + 1.3 * (speckHash(x, y) >>> 8) / 16777216);
+
+  const STROKE_PIECE_GLSL = `
+vec2 strokePiece(vec2 corner, vec2 s0, vec2 s1, vec4 joins, float width, out vec2 place, out float len) {
+  float s = devicePx(), halfW = width * .5 + 1. / s;
+  vec2 d = s1 - s0;
+  len = length(d);
+  vec2 t = len > 0. ? d / len : vec2(1., 0.), n = vec2(-t.y, t.x);
+  bool atEnd = corner.x > 0.;
+  vec2 joined = atEnd ? joins.zw : joins.xy;
+  float side = corner.y, along;
+  vec2 offset;
+  if (dot(joined, joined) > .25) {
+    // The mitre: the normals of the two pieces averaged; the vertex lies on it where its distance across is halfW (half the width and a device pixel).
+    // (Two pieces that turn back on each other have no mitre: the vertex then lies straight across.)
+    vec2 mn = n + vec2(-joined.y, joined.x), m = dot(mn, mn) > 1e-6 ? normalize(mn) : n;
+    offset = m * (side * halfW / max(dot(m, n), .2));
+    along = dot(offset, t) + (atEnd ? len : 0.);
+  } else {
+    float out_ = (atEnd ? 1. : -1.) / s;
+    offset = n * side * halfW + t * out_;
+    along = (atEnd ? len : 0.) + out_;
+  }
+  place = vec2(along, side * halfW);
+  return (atEnd ? s1 : s0) + offset;
+}
+`;
 
   // The texture that the passes drawing specks as one shape (the areas' dust, the landed clouds) draw into before they
   // compose it onto the chart: the drawing buffer's size and a margin round it, so that a speck whose centre lies just
@@ -287,6 +334,46 @@ float speckWidth(vec2 p, float on) { return on > .5 ? sqrt(.35 + 1.3 * float(spe
     };
   }
 
+  // The marks' state: two bytes for each mark, read by its shader with texelFetch at its index (STATE_GLSL).
+  // The first is the per-frame pass's level of detail (pass.js: shown, resolved), the second the highlight.
+  // Rows of STATE_WIDTH marks. bytes: the copy kept on the CPU; upload() sends it whole after a change.
+  const STATE_WIDTH = 1024;
+  function stateTexture(gl, count) {
+    const height = Math.max(1, Math.ceil(count / STATE_WIDTH)), bytes = new Uint8Array(STATE_WIDTH * height * 2);
+    const texture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8UI, STATE_WIDTH, height, 0, gl.RG_INTEGER, gl.UNSIGNED_BYTE, bytes);
+    return {
+      texture, bytes,
+      upload() {
+        gl.bindTexture(gl.TEXTURE_2D, texture); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, STATE_WIDTH, height, gl.RG_INTEGER, gl.UNSIGNED_BYTE, bytes);
+      },
+      // One mark's two bytes (the highlight's change).
+      uploadOne(i) {
+        gl.bindTexture(gl.TEXTURE_2D, texture); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, i % STATE_WIDTH, Math.floor(i / STATE_WIDTH), 1, 1, gl.RG_INTEGER, gl.UNSIGNED_BYTE, bytes.subarray(i * 2, i * 2 + 2));
+      },
+      release() { gl.deleteTexture(texture); }
+    };
+  }
+  const STATE_GLSL = `
+uniform highp usampler2D u_state;
+uvec2 stateOf(float index) { int i = int(index + .5); return texelFetch(u_state, ivec2(i % ${STATE_WIDTH}, i / ${STATE_WIDTH}), 0).rg; }
+bool shown(uvec2 state) { return (state.r & 1u) != 0u; }
+bool resolvedOf(uvec2 state) { return (state.r & 2u) != 0u; }
+bool edgeOf(uvec2 state) { return (state.r & 4u) != 0u; }
+bool activeOf(uvec2 state) { return (state.g & 1u) != 0u; }
+`;
+  function setState(gl, prog, state, unit) {
+    gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, state.texture); gl.uniform1i(prog.uniforms.u_state, unit);
+  }
+  // A clip-space position outside the view: a mark not shown has every corner there, so its triangles cover no pixel.
+  const NOWHERE = 'vec4(2., 2., 2., 1.)';
 
-  window.TauGL = { SPREAD_GLSL, SPREAD_MAX, speckHash, speckWidth, createContext, program, vertexArray, addQuad, tableTexture, high, low, FrameLoop, mapTarget, mapCopy, CAMERA_GLSL, CAMERA_UNIFORMS, COVERAGE_GLSL, setCamera, scratch };
+  window.TauGL = { SPREAD_GLSL, SPREAD_MAX, speckHash, speckWidth, createContext, program, vertexArray, addQuad, tableTexture, high, low, FrameLoop, mapTarget, mapCopy, CAMERA_GLSL, CAMERA_UNIFORMS, COVERAGE_GLSL, STROKE_PIECE_GLSL, setCamera, scratch,
+    stateTexture, STATE_GLSL, setState, NOWHERE, drawRuns };
 })();

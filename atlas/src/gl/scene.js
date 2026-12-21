@@ -234,14 +234,216 @@
     return { id: core.id, x: core.x, y: core.y, r, granules };
   }
 
+  // ----- the roadmaps' marks -----
+  // The objects in the order graph.js's collectScene meets them, which is the order the SVG layers draw them in: the areas
+  // in the universe's order, each area's roadmaps in its order, each roadmap's papers and layers in theirs. Every mark
+  // has an index in the renderer's state texture (context.js, stateTexture): roadmaps from 0, then layers, then papers.
+  // For the per-frame pass (pass.js), in doubles: each area's place and reach and its roadmaps' range; each roadmap's
+  // place, radius, whether it is unmapped, its spacing (0 where none: picking's fallbacks apply, pick.js) and its layers'
+  // and papers' ranges; each layer's place, room, radius and nearest neighbour (0 where none); each paper's place. A roadmap listed by two areas, or without a place, is left out (graph.js draws it from the first area).
+  function layoutMarks(universe) {
+    const byId = universe.byId, seen = new Set(), roadmaps = [], stars = [], artefacts = [], areas = [];
+    const placed = o => o && [o.x, o.y].every(Number.isFinite);
+    (universe.galaxies || []).forEach(g => {
+      const first = roadmaps.length;
+      (g.constellationIds || []).forEach(id => {
+        const c = byId.get(id);
+        if (!placed(c) || !Number.isFinite(c.r) || seen.has(c)) return;
+        seen.add(c);
+        const starFirst = stars.length, artFirst = artefacts.length;
+        (c.artefactIds || []).forEach(a => { const node = byId.get(a); if (placed(node)) artefacts.push(node); });
+        (c.starIds || []).forEach(s => { const node = byId.get(s); if (placed(node) && Number.isFinite(node.r)) stars.push(node); });
+        roadmaps.push({ node: c, starFirst, starCount: stars.length - starFirst, artFirst, artCount: artefacts.length - artFirst });
+      });
+      areas.push({ node: g, first, count: roadmaps.length - first });
+    });
+    const R = roadmaps.length, S = stars.length, A = artefacts.length, G = areas.length;
+    const pass = {
+      areas: { x: new Float64Array(G), y: new Float64Array(G), reach: new Float64Array(G), first: new Int32Array(G), count: new Int32Array(G) },
+      roadmaps: { x: new Float64Array(R), y: new Float64Array(R), r: new Float64Array(R), unmapped: new Uint8Array(R), spacing: new Float64Array(R), starFirst: new Int32Array(R), starCount: new Int32Array(R), artFirst: new Int32Array(R), artCount: new Int32Array(R) },
+      stars: { x: new Float64Array(S), y: new Float64Array(S), room: new Float64Array(S), r: new Float64Array(S), nearest: new Float64Array(S) },
+      artefacts: { x: new Float64Array(A), y: new Float64Array(A) },
+      offsets: { roadmaps: 0, stars: R, artefacts: R + S }, total: R + S + A
+    };
+    areas.forEach(({ node: g, first, count }, i) => {
+      const a = pass.areas; a.x[i] = g.x; a.y[i] = g.y; a.reach[i] = Math.max(g.rx, g.ry) * 1.2 + 64; a.first[i] = first; a.count[i] = count;
+    });
+    roadmaps.forEach((d, i) => {
+      const p = pass.roadmaps, c = d.node;
+      p.x[i] = c.x; p.y[i] = c.y; p.r[i] = c.r; p.unmapped[i] = c.unmapped ? 1 : 0; p.spacing[i] = c.spacing || 0;
+      p.starFirst[i] = d.starFirst; p.starCount[i] = d.starCount; p.artFirst[i] = d.artFirst; p.artCount[i] = d.artCount;
+    });
+    stars.forEach((s, i) => { pass.stars.x[i] = s.x; pass.stars.y[i] = s.y; pass.stars.room[i] = s.room; pass.stars.r[i] = s.r; pass.stars.nearest[i] = s.nearest || 0; });
+    artefacts.forEach((a, i) => { pass.artefacts.x[i] = a.x; pass.artefacts.y[i] = a.y; });
+    const roadmapIndex = new Map(roadmaps.map((d, i) => [d.node.id, i]));
+    // Each layer's and paper's roadmap, as an index (their marks show while it is resolved).
+    const owner = (list, first, count) => { const out = new Int32Array(list.length); roadmaps.forEach((d, i) => { for (let j = 0; j < d[count]; j++) out[d[first] + j] = i; }); return out; };
+    return { roadmaps: roadmaps.map(d => d.node), stars, artefacts, roadmapIndex, starOwner: owner(stars, 'starFirst', 'starCount'), artOwner: owner(artefacts, 'artFirst', 'artCount'), pass };
+  }
+
+  // Per instance, each with its index in the state texture (graph.js's colours by progress, copied; packed again when
+  // progress changes):
+  //   roadmap: position, (radius in map units, unmapped, index, 0), the beacon's fill, its stroke (rgb, 0)
+  //   layer:   position, (radius in map units, has progress, index, its roadmap's index), fill, stroke
+  //   paper:   position, (index, filled 0-1, unlocked, its roadmap's index), the fill's and outline's colour (rgb, 0)
+  const ROADMAP_LAYOUT = [['a_pos', 4], ['a_shape', 4], ['a_fill', 4], ['a_stroke', 4]];
+  const STAR_LAYOUT = ROADMAP_LAYOUT, ARTEFACT_LAYOUT = [['a_pos', 4], ['a_info', 4], ['a_colour', 4]];
+  function packMarks(layout, progressOf, unlockedOf) {
+    const { roadmaps, stars, artefacts, roadmapIndex, pass } = layout, BG = rgb('#0b1016');
+    const place = o => [high(o.x), high(o.y), low(o.x), low(o.y)];
+    const lit = node => progressValue(progressOf(node)) !== null, accent = node => rgb(progressColor(progressOf(node)) || NO_PROGRESS);
+    const roadmapData = new Float32Array(roadmaps.length * 16);
+    roadmaps.forEach((c, i) => {
+      const mapped = !c.unmapped, fill = mapped && lit(c) ? accent(c) : BG, stroke = c.unmapped ? rgb('#8a99a8') : lit(c) ? accent(c) : rgb(NO_PROGRESS);
+      roadmapData.set([...place(c), c.r, c.unmapped ? 1 : 0, pass.offsets.roadmaps + i, 0, ...fill, 0, ...stroke, 0], i * 16);
+    });
+    const starData = new Float32Array(stars.length * 16);
+    stars.forEach((s, i) => {
+      const on = lit(s), fill = on ? accent(s) : rgb('#1a222c'), stroke = on ? accent(s) : rgb(NO_PROGRESS);
+      starData.set([...place(s), s.r, on ? 1 : 0, pass.offsets.stars + i, layout.starOwner[i], ...fill, 0, ...stroke, 0], i * 16);
+    });
+    const artefactData = new Float32Array(artefacts.length * 12);
+    artefacts.forEach((a, i) => {
+      const filled = Math.max(0, Math.min(100, progressValue(progressOf(a)) || 0)), unlocked = unlockedOf(a);
+      artefactData.set([...place(a), pass.offsets.artefacts + i, filled / 100, unlocked ? 1 : 0, layout.artOwner[i], ...rgb(progressColor(filled)), 0], i * 12);
+    });
+    return { roadmaps: roadmapData, stars: starData, artefacts: artefactData, roadmapIndex };
+  }
+
+  // ----- strokes of a width in px: the areas' routes and the roadmaps' figures -----
+  // Each straight piece is one instance: its ends (two parts each, map units), the unit tangents of the pieces before and
+  // after it (0, 0 where there is none: a butt end), its colour and opacity, and (width in CSS px, kind, owner, other
+  // owner). kind 0 a route, shown while one of its two areas (owner, other owner: indices into universe.galaxies) is
+  // highlighted; kind 1 a figure's line, shown while its roadmap (owner, a roadmap index) is resolved. Consecutive pieces
+  // of one curve meet at a mitre the vertex shader builds from both tangents, so they neither overlap nor leave a gap.
+  const STROKE_LAYOUT = [['a_p0', 4], ['a_p1', 4], ['a_joins', 4], ['a_paint', 4], ['a_info', 4]], STROKE_FLOATS = 20;
+  // A piece written into out (a Float32Array) as piece number i: its ends, the tangents before and after it (0, 0 at an
+  // end of its curve), its paint and info.
+  function piece(out, i, ax, ay, bx, by, tx0, ty0, tx1, ty1, paint, info) {
+    const o = i * STROKE_FLOATS;
+    out[o] = high(ax); out[o + 1] = high(ay); out[o + 2] = low(ax); out[o + 3] = low(ay);
+    out[o + 4] = high(bx); out[o + 5] = high(by); out[o + 6] = low(bx); out[o + 7] = low(by);
+    out[o + 8] = tx0; out[o + 9] = ty0; out[o + 10] = tx1; out[o + 11] = ty1;
+    out.set(paint, o + 12); out.set(info, o + 16);
+  }
+
+  // ----- routes: pieces from the curve's curvature -----
+  // A route shows only while one of its areas is highlighted (paintRoutes), and a highlight stays through any zoom, so a
+  // route can be on screen at every scale up to the camera's largest, 900. A chord of length s on a curve of curvature
+  // κ departs from it by s²κ/8: each piece is as long as keeps that under ROUTE_SAG px at the level's scale, the
+  // curvature taken as the largest at the piece's start, middle and end. Pieces are made per area, the first time it is
+  // highlighted at a scale that needs it (packAreaRoutes), at three levels: a frame takes the first whose scale is at
+  // least its own, and only the chunks of ROUTE_CHUNK pieces near the view are drawn (program-stroke.js).
+  // A route has at least ROUTE_MIN_PIECES pieces and at most ROUTE_MAX_PIECES (a bound on one route's work and memory,
+  // whatever its curve).
+  const ROUTE_SAG = .25, ROUTE_SCALES = [4, 60, 900], ROUTE_CHUNK = 64, ROUTE_MIN_PIECES = 8, ROUTE_MAX_PIECES = 20000;
+  // The route's path as universe.js writes it (M start C c1 c2 end), read back as numbers.
+  const cubicOf = path => { const n = String(path).match(/-?\d*\.?\d+(?:e[-+]?\d+)?/gi); return n && n.length === 8 ? Float64Array.from(n.map(Number)) : null; };
+  // The curvature of the cubic c (x0, y0, ... x3, y3) at t, and its speed |B'(t)|.
+  function bend(c, t) {
+    const u = 1 - t;
+    const dx = 3 * (u * u * (c[2] - c[0]) + 2 * u * t * (c[4] - c[2]) + t * t * (c[6] - c[4])), dy = 3 * (u * u * (c[3] - c[1]) + 2 * u * t * (c[5] - c[3]) + t * t * (c[7] - c[5]));
+    const ex = 6 * (u * (c[4] - 2 * c[2] + c[0]) + t * (c[6] - 2 * c[4] + c[2])), ey = 6 * (u * (c[5] - 2 * c[3] + c[1]) + t * (c[7] - 2 * c[5] + c[3]));
+    const speed = Math.hypot(dx, dy) || 1e-12;
+    return [Math.abs(dx * ey - dy * ex) / (speed * speed * speed), speed];
+  }
+  // The parameters where the pieces of c meet, for a sag of `sag` map units: visit(t) for each, 0 and 1 included.
+  function march(c, sag, visit) {
+    const most = 1 / ROUTE_MIN_PIECES, least = 1 / ROUTE_MAX_PIECES, step = t => { const [k, v] = bend(c, Math.min(1, t)); return k > 0 ? Math.sqrt(8 * sag / k) / v : Infinity; };
+    let t = 0;
+    visit(0);
+    while (t < 1) {
+      let dt = Math.min(most, step(t));
+      dt = Math.max(least, Math.min(dt, step(t + dt / 2), step(t + dt)));
+      t = 1 - t <= dt * 1.0001 ? 1 : t + dt;
+      visit(t);
+    }
+  }
+  // An area's routes (indices into strokes.routes, in the universe's order) at one level (an index into ROUTE_SCALES),
+  // made a route at a time so that the work can be spread over frames: step(deadline) works until performance.now()
+  // passes deadline (Infinity: to the end) and says whether it is done; result() is then
+  // { scale, data (pieces), chunks (first piece, count, x0, y0, x1, y1 each: the box of their ends) }.
+  // First each route's parameters (march, once a route), then, the count known, its pieces.
+  function routeBuilder(strokes, area, level) {
+    const list = strokes.areaRoutes.get(area) || [], paint = strokes.routePaint, scale = ROUTE_SCALES[level], sag = ROUTE_SAG / scale;
+    const params = new Array(list.length), chunks = [], at = (c, t) => {
+      const u = 1 - t, w0 = u * u * u, w1 = 3 * u * u * t, w2 = 3 * u * t * t, w3 = t * t * t;
+      return [w0 * c[0] + w1 * c[2] + w2 * c[4] + w3 * c[6], w0 * c[1] + w1 * c[3] + w2 * c[5] + w3 * c[7]];
+    };
+    let r = 0, count = 0, data = null, i = 0, done = !list.length;
+    if (done) data = new Float32Array(0);
+    const marchOne = () => { const ts = []; march(strokes.routes[list[r]].c, sag, t => { ts.push(t); }); params[r] = ts; count += ts.length - 1; };
+    const packOne = () => {
+      const route = strokes.routes[list[r]], c = route.c, ts = params[r], n = ts.length, n0 = i;
+      const xs = new Float64Array(n), ys = new Float64Array(n);
+      for (let j = 0; j < n; j++) { const p = at(c, ts[j]); xs[j] = p[0]; ys[j] = p[1]; }
+      params[r] = null;
+      const tangent = j => { const dx = xs[j + 1] - xs[j], dy = ys[j + 1] - ys[j], l = Math.hypot(dx, dy) || 1; return [dx / l, dy / l]; };
+      for (let j = 0; j < n - 1; j++) {
+        const before = j > 0 ? tangent(j - 1) : [0, 0], after = j < n - 2 ? tangent(j + 1) : [0, 0];
+        piece(data, i++, xs[j], ys[j], xs[j + 1], ys[j + 1], before[0], before[1], after[0], after[1], paint, route.info);
+      }
+      for (let f = n0; f < i; f += ROUTE_CHUNK) {
+        const last = Math.min(i, f + ROUTE_CHUNK);
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (let j = f - n0; j <= last - n0; j++) { x0 = Math.min(x0, xs[j]); y0 = Math.min(y0, ys[j]); x1 = Math.max(x1, xs[j]); y1 = Math.max(y1, ys[j]); }
+        chunks.push(f, last - f, x0, y0, x1, y1);
+      }
+    };
+    return {
+      level,
+      step(deadline) {
+        while (!done) {
+          if (!data) { marchOne(); if (++r === list.length) { data = new Float32Array(count * STROKE_FLOATS); r = 0; } }
+          else { packOne(); if (++r === list.length) done = true; }
+          if (!done && deadline !== Infinity && performance.now() >= deadline) break;
+        }
+        return done;
+      },
+      result() { return { scale, data, chunks: Float64Array.from(chunks) }; }
+    };
+  }
+  function packAreaRoutes(strokes, area, level) { const b = routeBuilder(strokes, area, level); b.step(Infinity); return b.result(); }
+  // The routes (their cubics, widths and areas, and each area's routes) and the figures' pieces, and where each
+  // roadmap's figure lies among them (its first piece and count, in the pass's roadmap arrays), so that a frame draws only
+  // those it can show (pass.js, runsOf).
+  function packStrokes(universe, layout) {
+    const galaxyIndex = new Map((universe.galaxies || []).map((g, i) => [g.id, i])), areaRoutes = new Map(), routes = [];
+    const p = layout.pass.roadmaps, figure = rgb('#4f5f6d');
+    p.figFirst = new Int32Array(layout.roadmaps.length); p.figCount = new Int32Array(layout.roadmaps.length);
+    (universe.routes || []).forEach(r => {
+      const c = cubicOf(r.path), a = galaxyIndex.get(r.source), b = galaxyIndex.get(r.target);
+      if (!c || a === undefined || b === undefined) return;
+      [a, b].forEach(area => (areaRoutes.get(area) || areaRoutes.set(area, []).get(area)).push(routes.length));
+      routes.push({ c, info: Float32Array.of(.7 + Math.min(1, Math.log1p(r.dependencies) * .18), 0, a, b) });
+    });
+    // A figure's lines, roadmap by roadmap in the order of the marks (graph.js, renderConstellations).
+    const ends = segment => [universe.byId.get(segment.source), universe.byId.get(segment.target)];
+    let count = 0;
+    layout.roadmaps.forEach(c => (c.figure || []).forEach(segment => { const [a, b] = ends(segment); if (a && b) count++; }));
+    const figures = new Float32Array(count * STROKE_FLOATS);
+    let i = 0;
+    layout.roadmaps.forEach((c, index) => {
+      p.figFirst[index] = i;
+      (c.figure || []).forEach(segment => {
+        const [a, b] = ends(segment);
+        if (!a || !b) return;
+        piece(figures, i++, a.x, a.y, b.x, b.y, 0, 0, 0, 0, [...figure, segment.real ? .32 : .14], [segment.real ? .8 : .6, 1, index, 0]);
+      });
+      p.figCount[index] = i - p.figFirst[index];
+    });
+    return { routes, figures, galaxyIndex, areaRoutes, routePaint: Float32Array.of(...rgb('#6f8496'), .6) };
+  }
+
   function pack(universe, progressOf) {
-    const polar = packPolar(universe);
+    const polar = packPolar(universe), marks = layoutMarks(universe);
     return {
       universe, field: packField(universe.bounds), polar, dust: packDust(polar.galaxies), sun: packSun(universe.core),
       galaxies: polar.galaxies, galaxyTable: (active, activeNode) => galaxyTable(polar.galaxies, progressOf, active, activeNode),
+      marks, strokes: packStrokes(universe, marks)
     };
   }
 
 
-  window.TauGLScene = { packSun, pack, packLanded, progressValue, progressColor, rgb, colours: { ACCENT, TINT, BACKGROUND: '#0b1016' }, FIELD_LAYOUT, POLAR_LAYOUT, DUST_LAYOUT, LANDED_LAYOUT, nameHash, seededRandom, cloudShape };
+  window.TauGLScene = { packSun, layoutMarks, pack, packLanded, packMarks, packAreaRoutes, routeBuilder, ROUTE_SCALES, progressValue, progressColor, rgb, colours: { ACCENT, TINT, BACKGROUND: '#0b1016' }, FIELD_LAYOUT, POLAR_LAYOUT, DUST_LAYOUT, LANDED_LAYOUT, ROADMAP_LAYOUT, STAR_LAYOUT, ARTEFACT_LAYOUT, STROKE_LAYOUT, STROKE_FLOATS, nameHash, seededRandom, cloudShape };
 })();
