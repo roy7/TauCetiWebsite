@@ -3575,6 +3575,12 @@ def picking(browser):
         screen_and_tooltips(label, svg, gl)
         ctx_svg.close(); ctx_gl.close()
 
+# ===== links, the link card, open pull requests' stars ===============================================================
+# The roadmap with the most roadmap links (its links span the chart when it is selected).
+MOST_LINKED_ROADMAP = """() => { const u = TauExplorer.getUniverse(), n = new Map();
+  (u.constellationEdges || []).forEach(e => [e.source, e.target].forEach(id => n.set(id, (n.get(id) || 0) + 1)));
+  return u.constellations.filter(c => !c.unmapped && n.get(c.id)).sort((a, b) => n.get(b.id) - n.get(a.id) || (a.id < b.id ? -1 : 1))[0].id; }"""
+
 
 # ----- part liveclock on the SVG page --------------------------------------------------------------------------------
 # The fixture's stars (open, new, merged, closed) beside a roadmap, and the SVG's clock frozen at T: graph.testClock, and
