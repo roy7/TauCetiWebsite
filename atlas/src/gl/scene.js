@@ -243,5 +243,5 @@
   }
 
 
-  window.TauGLScene = { packSun, pack, packLanded, progressValue, progressColor, rgb, colours: { ACCENT, TINT, BACKGROUND: '#0b1016' }, FIELD_LAYOUT, POLAR_LAYOUT, DUST_LAYOUT, LANDED_LAYOUT, nameHash, seededRandom, cloudShape };
+  window.TauGLScene = { packSun, pack, packLanded, progressValue, progressColor, rgb, colours: { ACCENT, TINT, BACKGROUND: '#0b1016' }, FIELD_LAYOUT, POLAR_LAYOUT, DUST_LAYOUT, LANDED_LAYOUT, nameHash, seededRandom, cloudShape, cloudStar };
 })();
