@@ -228,6 +228,65 @@ float strokeCover(float d, float w) { return clamp(min(d + w * .5, .5) - max(d -
 float discCover(float d, float r) { float e = max(r, .75); return clamp(sqrt(e * e - 1. / 12.) - d + .5, 0., 1.) * (r * r) / (e * e); }
 `;
 
+  // The specks' spread (graph-gl.js, speckSpread): a speck of the dust or the landed clouds is drawn at
+  // its class's width times sqrt(.35 + 1.3 u), u in [0, 1) from a hash of its map place (the high floats of a_pos), so
+  // that its area, and so its light, is spread evenly over .35 to 1.65 of its class's, the mean unchanged; on 0 or 1.
+  // The same in JS (speckHash, speckWidth) for the Node tests. SPREAD_MAX: the widest, for the textures' margins.
+  const SPREAD_GLSL = `
+uint speckHash(vec2 p) {
+  uint h = floatBitsToUint(p.x) * 0x9E3779B1u ^ floatBitsToUint(p.y) * 0x85EBCA77u;
+  h ^= h >> 16u; h *= 0x7FEB352Du; h ^= h >> 15u; h *= 0x846CA68Bu; h ^= h >> 16u;
+  return h;
+}
+float speckWidth(vec2 p, float on) { return on > .5 ? sqrt(.35 + 1.3 * float(speckHash(p) >> 8u) / 16777216.) : 1.; }
+`;
+  const SPREAD_MAX = Math.sqrt(1.65), hashFloat = new Float32Array(2), hashBits = new Uint32Array(hashFloat.buffer);
+  const speckHash = (x, y) => {
+    hashFloat[0] = x; hashFloat[1] = y;
+    let h = (Math.imul(hashBits[0], 0x9E3779B1) ^ Math.imul(hashBits[1], 0x85EBCA77)) >>> 0;
+    h ^= h >>> 16; h = Math.imul(h, 0x7FEB352D) >>> 0; h ^= h >>> 15; h = Math.imul(h, 0x846CA68B) >>> 0; h ^= h >>> 16;
+    return h >>> 0;
+  };
+  const speckWidth = (x, y) => Math.sqrt(.35 + 1.3 * (speckHash(x, y) >>> 8) / 16777216);
 
-  window.TauGL = { createContext, program, vertexArray, addQuad, tableTexture, high, low, FrameLoop, mapTarget, mapCopy, CAMERA_GLSL, CAMERA_UNIFORMS, COVERAGE_GLSL, setCamera };
+  // The texture that the passes drawing specks as one shape (the areas' dust, the landed clouds) draw into before they
+  // compose it onto the chart: the drawing buffer's size and a margin round it, so that a speck whose centre lies just
+  // past the chart's edge (a point is dropped whole when its centre is outside the viewport) still shows its part.
+  // One for the renderer, shared by those passes (they use it one after the other), made again when its size changes.
+  // margin(buffer, wanted): the margin in device pixels, cut so that the texture stays within MAX_TEXTURE_SIZE (no
+  // margin at all at the limit: the specks at the very edge are then cut, as the chart itself is).
+  function scratch(gl) {
+    const most = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096;
+    let target = null;
+    return {
+      margin(buffer, wanted) { return Math.max(0, Math.min(wanted, Math.floor((most - Math.max(buffer[0], buffer[1])) / 2))); },
+      // The target for a drawing buffer of this size with this margin: { texture, fbo, width, height }, the part of the
+      // texture to use from its corner. largest: the largest margin the pass can ask for at any scale (its specks at
+      // their widest); the texture is made for the largest asked so far, so that a zoom, whose margins grow with the
+      // scale, does not make it again at each step. It is made again for another drawing buffer.
+      get(buffer, margin, largest) {
+        const width = buffer[0] + 2 * margin, height = buffer[1] + 2 * margin;
+        if (target && target.buffer[0] === buffer[0] && target.buffer[1] === buffer[1] && target.width >= width && target.height >= height) return { texture: target.texture, fbo: target.fbo, width, height };
+        const reserve = Math.max(margin, this.margin(buffer, largest || 0), target && target.buffer[0] === buffer[0] && target.buffer[1] === buffer[1] ? (target.width - buffer[0]) / 2 : 0);
+        this.release();
+        const texture = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER].forEach(p => gl.texParameteri(gl.TEXTURE_2D, p, gl.NEAREST));
+        [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].forEach(p => gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE));
+        const made = [buffer[0] + 2 * reserve, buffer[1] + 2 * reserve];
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, made[0], made[1], 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        const fbo = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        target = { width: made[0], height: made[1], texture, fbo, buffer: [buffer[0], buffer[1]] };
+        return { texture, fbo, width, height };
+      },
+      release() { if (target) { gl.deleteFramebuffer(target.fbo); gl.deleteTexture(target.texture); target = null; } },
+      get bytes() { return target ? target.width * target.height * 4 : 0; }
+    };
+  }
+
+
+  window.TauGL = { SPREAD_GLSL, SPREAD_MAX, speckHash, speckWidth, createContext, program, vertexArray, addQuad, tableTexture, high, low, FrameLoop, mapTarget, mapCopy, CAMERA_GLSL, CAMERA_UNIFORMS, COVERAGE_GLSL, setCamera, scratch };
 })();

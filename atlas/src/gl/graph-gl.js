@@ -1,6 +1,6 @@
 /* TauGraphGL: the map drawn with WebGL2, behind the same surface as TauGraph, chosen with #renderer=gl in the address
    (app.js). It has: the context, its size and its loss, frames on demand, the camera and its gestures, the background
-   (the field and the sector map's guides and areas), and export, print and the fallback through the SVG renderer. The rest of the surface exists and keeps its state.
+   (the field, the sector map's guides and areas, their dust), the sun, the landed clouds, and export and print through the SVG renderer. The rest of the surface exists and keeps its state.
 
    The renderer never writes onto the universe's objects: its own records (progress, the stars' clocks) are kept
    here, so that an SVG graph built beside it, or after it, shares the universe safely. */
@@ -93,9 +93,10 @@
       const gl = this.gl;
       // The texture the speck passes draw into (context.js), made with the context's other resources; the map texture
       // and its copy, drawn again at the next frame.
+      this.scratch = TauGL.scratch(gl);
       if (this.mapTex) this.mapTex.release();
       this.mapTex = TauGL.mapTarget(gl); this.mapCopy = TauGL.mapCopy(gl); this.mapValid = false;
-      this.programs = { field: TauGLField.create(gl), polar: TauGLPolar.create(gl) };
+      this.programs = { field: TauGLField.create(gl), polar: TauGLPolar.create(gl), sun: TauGLSun.create(gl), dust: TauGLDust.create(gl, this.scratch), landed: TauGLLanded.create(gl, this.scratch) };
       this.table = null; this.tableKey = null; this.state = null;
       if (this.scene) this.upload();
     }
@@ -370,8 +371,12 @@
         this.diskPass(frame);
         draws += p.field.draw(frame);
         draws += p.polar.draw(frame, 'guides', table);
+        draws += p.sun.draw(frame);
         draws += p.polar.draw(frame, 'tints', table);
+        draws += p.dust.draw(frame, 'far', table);
+        draws += p.dust.draw(frame, 'near', table);
         draws += p.polar.draw(frame, 'outlines', table);
+        draws += p.landed.draw(frame);
         this.lastFrame = frame; this.mapValid = !direct;
         this.frames++;
       }
@@ -410,6 +415,10 @@
       this.showReferences = !!settings.showReferences;
       this.progressVersion = (this.progressVersion || 0) + 1;
       if (universe.disk) this.diskState = this.diskState || 'closed';
+      // Landed counts given before the universe came are placed on it now (graph.js, setUniverse: drawLanded). With no
+      // counts graph.js's drawLanded returns before it writes landedOwners: the last owners stay (the open pull requests'
+      // stars are placed round them; the live stars' picking checks found it), so here too.
+      if (this.landedCounts.size) this.landedOwners = this.landedOwnerCounts();
       this.scene = null; this.nameMemory = null; this.solveKey = null;
       // The sector rules start where this universe's guides and the disk's state put them, without a tween.
       const guides = universe.guides;
@@ -418,6 +427,7 @@
       this.diskDrawn = universe.disk ? TauGLDisk.look(this.diskState || 'closed') : null;
       this.ruleInner = guides ? (this.diskState === 'open' && universe.disk ? Math.max(guides.inner, universe.disk.outer) : guides.inner) : undefined;
       this.scene = TauGLScene.pack(universe, node => this.progressOf(node));
+      this.scene.landed = TauGLScene.packLanded(universe, this.landedCounts.size ? this.landedOwnerCounts() : new Map());
       if (!this.lost) this.upload();
       if (settings.camera) this.restoreCamera(settings.camera);
       else if (settings.keepCamera && this.transform !== d3.zoomIdentity) this.scheduleRender();
@@ -438,8 +448,13 @@
     }
 
     setReferences(show) { this.showReferences = !!show; this.scheduleRender(); return this; }
+    // The clouds are packed again for the new counts (graph.js, drawLanded); before a universe the counts are kept for it.
+    // Open pull requests on a cloud's outskirts move at the next setLive or setUniverse, as in graph.js.
     setLanded(counts) {
       this.landedCounts = counts instanceof Map ? counts : new Map(Object.entries(counts || {}));
+      // As graph.js's drawLanded: no counts, no clouds, and the owners (where stars are placed) left as they were.
+      if (this.landedCounts.size) this.landedOwners = this.landedOwnerCounts();
+      if (this.scene) { this.scene.landed = TauGLScene.packLanded(this.universe, this.landedCounts.size ? this.landedOwners : new Map()); if (!this.lost) this.programs.landed.upload(this.scene); }
       this.scheduleRender();
       return this;
     }
@@ -451,6 +466,28 @@
       this.liveItems = items; return this;
     }
 
+    // The roadmaps that carry landed pull requests and how many (graph.js, drawLanded): an umbrella with no layers
+    // spreads its count over its sub-roadmaps with layers. The clouds' specks (scene.js, packLanded) and, in a later
+    // step, the open pull requests' places come from it.
+    landedOwnerCounts() {
+      const owners = new Map();
+      if (!this.universe) return owners;
+      const byId = this.universe.byId, children = this.umbrellaChildren();
+      this.landedCounts.forEach((count, id) => {
+        const node = byId.get(id), kids = node && !(node.starIds || []).length ? children.get(node.id) : null;
+        if (!node || !(count > 0)) return;
+        if (kids && kids.length) kids.forEach((kid, index) => owners.set(kid.id, (owners.get(kid.id) || 0) + Math.floor(count / kids.length) + (index < count % kids.length ? 1 : 0)));
+        else if (Number.isFinite(node.x)) owners.set(node.id, (owners.get(node.id) || 0) + count);
+      });
+      return owners;
+    }
+    umbrellaChildren() {
+      const children = new Map();
+      (this.universe.constellations || []).forEach(c => {
+        if (c.parentRoadmapId && (c.starIds || []).length) (children.get(c.parentRoadmapId) || children.set(c.parentRoadmapId, []).get(c.parentRoadmapId)).push(c);
+      });
+      return children;
+    }
     select(id, fromBackground) {
       this.selectedId = this.universe && this.universe.byId.has(id) ? id : null;
       if (this.selectedId && this.universe.byId.get(this.selectedId).level === 'mathlib' && this.diskState !== 'open') this.setDisk('open', false);
@@ -504,6 +541,15 @@
       // No disk drawn (a universe without one, or without the sun it is packed round): no tween either, so none is left
       // under way (a switch mid-animation kept diskAnimating, which hides the names).
       if (!disk) { this.diskCount = 0; this.diskTween = null; this.diskAnimating = false; if (this.programs && this.programs.disk) this.programs.disk.layerRelease(); return; }
+    }
+    toggleDisk() {
+      if (this.diskState === 'open') {
+        const selected = this.selectedId && this.universe.byId.get(this.selectedId);
+        if (selected && selected.level === 'mathlib') this.select(null, true);
+        this.setDisk('closed'); this.fitAll(true);
+      }
+      else { this.setDisk('open'); this.zoomToDisk(true); }
+      return this;
     }
 
     // ----- queries and state (the surface TauGraph's checks read) ---------------------------
