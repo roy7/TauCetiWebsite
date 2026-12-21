@@ -1541,10 +1541,6 @@ def highlight(browser):
 
 
 # ----- stops ----------------------------------------------------------------------------------------------------------
-# The SVG page without links, as the equivalence checker's scope picking has it: its Tab order is then the marks'.
-NO_LINKS = """(() => { let kept;
-  const empty = () => ({ star: new Map(), constellation: new Map(), related: new Map(), artefact: new Map() });
-  Object.defineProperty(window, 'TauGraph', { configurable: true, get: () => kept, set: cls => { kept = cls; if (cls && cls.prototype && cls.prototype.indexEdges) cls.prototype.indexEdges = empty; } }); })();"""
 STOP_KINDS = "['core', 'constellation', 'star', 'artefact']"
 TAB_STOPS = "() => TauExplorer.graph.tabStops().filter(s => " + STOP_KINDS + ".includes(s.kind)).map(s => [s.id, s.kind, s.label])"
 # At rest: the SVG's names measured (its marks follow every render), GL's stops refreshed (none pending).
@@ -3381,6 +3377,12 @@ SVG_HIT = """id => { const g = TauExplorer.graph, u = g.universe, n = u.byId.get
   return null; }"""
 
 
+# The SVG page without links, as the equivalence checker's scope picking has it: its Tab order is then the marks'.
+NO_LINKS = """(() => { let kept;
+  const empty = () => ({ star: new Map(), constellation: new Map(), related: new Map(), artefact: new Map() });
+  Object.defineProperty(window, 'TauGraph', { configurable: true, get: () => kept, set: cls => { kept = cls; if (cls && cls.prototype && cls.prototype.indexEdges) cls.prototype.indexEdges = empty; } }); })();"""
+
+
 def picking_pages(browser, viewport, coarse=False, ratio=1):
     pages = []
     for renderer in ('svg', 'gl'):
@@ -3443,11 +3445,12 @@ def picking_compare(name, svg, gl, test=None, record_it=True):
     edge_s, edge_g = (svg.evaluate(PICKS, pts), gl.evaluate(PICKS, pts)) if pts else ([], [])
     for p, a, b in zip(edge_points, edge_s, edge_g):
         if a != b: problems.append(['edge', *p, a, b])
-    # Names, GL against itself: inside its own boxes (with the band) .3 px from each edge, the name; outside, not it.
-    own = gl.evaluate(NAME_RECTS)
+    # Names, GL against itself: inside its own boxes (with the band, half a pixel times the box's fit as pick.js has it)
+    # .3 px from each edge, the name; outside, not it.
+    own, fit = gl.evaluate(NAME_RECTS), gl.evaluate("() => TauExplorer.graph.boxFit().fit")
     name_points = []
     for rx, ry, w, h, id_ in own:
-        b = .5
+        b = .5 * fit
         for inside, (px, py) in ((True, (rx - b + .3, ry + h / 2)), (False, (rx - b - .3, ry + h / 2)), (True, (rx + w + b - .3, ry + h / 2)), (False, (rx + w + b + .3, ry + h / 2)),
                                  (True, (rx + w / 2, ry - b + .3)), (False, (rx + w / 2, ry - b - .3)), (True, (rx + w / 2, ry + h + b - .3)), (False, (rx + w / 2, ry + h + b + .3))):
             name_points.append((px, py, inside, id_))
@@ -4596,7 +4599,7 @@ def live_timing(browser):
     numbers['livetiming export'] = exported
     ops = sorted(o for _, o in exported['live'])
     ex = sorted(o for o in exported['exported'] if o is not None and o > 0)
-    record('Livetiming: the export\'s circles\' opacities equal debugState().live within .02', len(ops) == len(ex) and all(abs(a - b) <= .02 for a, b in zip(ops, ex)), exported)
+    record('Livetiming: the export\'s circles\' opacities equal debugState().live within .02', len(ops) > 0 and len(ops) == len(ex) and all(abs(a - b) <= .02 for a, b in zip(ops, ex)), exported)
     ctx_gl.close()
     # Reduced motion: no frame in 2 s.
     (ctx_gl, gl), = live_pages(browser, {'width': 1440, 'height': 900}, 1, 'reduce', renderers=('gl',))
