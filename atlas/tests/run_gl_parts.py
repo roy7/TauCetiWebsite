@@ -76,7 +76,7 @@ from pathlib import Path
 PARTS = ['names-more', 'names-place', 'names-atlas', 'clouds', 'screenshots', 'namepix', 'marks-variants', 'marks-core', 'marks-deep', 'pixels', 'picking', 'stops', 'export', 'camera',
          'highlight', 'fallback', 'session', 'shapes']
 # The parts of links, the link card and open pull requests' stars: --parts link-parts.
-PARTS_LINKS = ['live', 'picking-live', 'liveclock']  # longest first (software, 2026-12-16)
+PARTS_LINKS = ['links', 'live', 'picking-links', 'stops-links', 'fboidentity', 'picking-live', 'linkmeasure', 'liveclock']  # longest first (software, 2026-12-16)
 # The Mathlib disk's parts: --parts disk-parts.
 PARTS_DISK = []
 # Other browser checks run as parts of their own: sticky (validate_gl_sticky_browser.py SITE [--chrome GL_CHROME with
@@ -99,8 +99,8 @@ STAGGER = 2.5  # seconds between the first starts
 # --smoke: one camera's picture per layer (base map, clouds, marks, rings, names, links, open pull requests, the card),
 # one pick per tier (marks and names, links, live stars), the keyboard stops, one equivalence sequence. Each GL suite part
 # runs with --smoke (validate_gl_browser.py SMOKE_UNTIL: it ends after its first camera's checks).
-SMOKE_PARTS = ['screenshots', 'clouds', 'marks-core', 'highlight', 'namepix', 'names-place', 'picking', 'stops',
-               'live', 'picking-live']
+SMOKE_PARTS = ['screenshots', 'clouds', 'marks-core', 'highlight', 'namepix', 'names-place', 'picking', 'stops', 'links',
+               'picking-links', 'live', 'picking-live']
 
 
 def expand(parts, pieces=True):

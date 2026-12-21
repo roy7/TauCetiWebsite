@@ -6,18 +6,23 @@
   "clouds": 984,
   "export": 334,
   "fallback": 133,
+  "fboidentity": 115,
   "highlight": 247,
   "hovercost": 66,
+  "linkmeasure": 85,
+  "links": 864,
   "live": 591,
   "liveclock": 38,
   "livetiming": 248,
   "namepix": 911,
   "picking": 453,
+  "picking-links": 140,
   "picking-live": 91,
   "pixels": 507,
   "screenshots": 994,
   "session": 69,
   "shapes": 10,
-  "stops": 437
+  "stops": 437,
+  "stops-links": 128
  }
 }
