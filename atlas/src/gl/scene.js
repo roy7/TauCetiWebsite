@@ -445,5 +445,5 @@
   }
 
 
-  window.TauGLScene = { packSun, layoutMarks, pack, packLanded, packMarks, packAreaRoutes, routeBuilder, ROUTE_SCALES, progressValue, progressColor, rgb, colours: { ACCENT, TINT, BACKGROUND: '#0b1016' }, FIELD_LAYOUT, POLAR_LAYOUT, DUST_LAYOUT, LANDED_LAYOUT, ROADMAP_LAYOUT, STAR_LAYOUT, ARTEFACT_LAYOUT, STROKE_LAYOUT, STROKE_FLOATS, nameHash, seededRandom, cloudShape };
+  window.TauGLScene = { packSun, layoutMarks, pack, packLanded, packMarks, packAreaRoutes, routeBuilder, ROUTE_SCALES, progressValue, progressColor, rgb, colours: { ACCENT, TINT, BACKGROUND: '#0b1016' }, FIELD_LAYOUT, POLAR_LAYOUT, DUST_LAYOUT, LANDED_LAYOUT, ROADMAP_LAYOUT, STAR_LAYOUT, ARTEFACT_LAYOUT, STROKE_LAYOUT, STROKE_FLOATS, nameHash, seededRandom, cloudShape, cloudStar };
 })();
