@@ -501,8 +501,8 @@
       this.onRestored = () => {
         if (this.destroyed) return;
         clearTimeout(this.lostTimer); this.lost = false;
-        // Every resource of the old context is gone: programs and buffers are made again from the packed scene.
-        this.buildPrograms(); this.loop.start(); this.render();
+        // Every resource of the old context is gone: programs and buffers are made again from the packed scene (if that fails, the SVG renderer).
+        try { this.buildPrograms(); } catch (error) { this.fail('context lost'); return; } this.loop.start(); this.render();
       };
       canvas.addEventListener('webglcontextlost', this.onLost);
       canvas.addEventListener('webglcontextrestored', this.onRestored);
@@ -1164,7 +1164,7 @@
       }
       // The top part: M copied (unless the map was drawn onto the canvas itself), then the stars and the names. Both
       // framebuffer bindings are left on the canvas, so that readPixels after render() reads it.
-      if (!direct) this.copyMethod = this.mapCopy.copy(this.mapTex, this.testCopy);
+      if (!direct) { gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight); this.copyMethod = this.mapCopy.copy(this.mapTex, this.testCopy); }
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
       gl.viewport(0, 0, buffer[0], buffer[1]);
       gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);

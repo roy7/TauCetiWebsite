@@ -818,6 +818,9 @@ def neutral_diff(a, b, tip=False, focus_head=None, notes=None, drag=False):
     where the GL page's stops wait for the drag's end (a drag gives no refresh until it ends), so
     the stops are not compared."""
     out = []
+    # The grid is never empty on a drawn chart: an empty one on either page means nothing was compared.
+    if not a['reach'] or not b['reach']:
+        out.append(f'pick() on the grid: no points on the {"base" if not a["reach"] else "head"} page')
     excused = []
     sa, sb = dict(a['state']), dict(b['state'])
     if focus_head is not None:
@@ -962,6 +965,9 @@ def neutral_diff(a, b, tip=False, focus_head=None, notes=None, drag=False):
         diffs = [(x, y) for x, y in zip(ra, rb) if x != y]
         out.append(f'pick() on the grid: {len(diffs) or "length"} points differ; first: base {clip(diffs[0][0]) if diffs else len(ra)} / head {clip(diffs[0][1]) if diffs else len(rb)}')
     pa, pb = a['pointer'], b['pointer']
+    # A step with a mouse position records the pointer on both pages; one without it on one side is a difference.
+    if (pa is None) != (pb is None):
+        out.append(f'at the pointer: a record on the {"head" if pa is None else "base"} page only')
     if pa and pb:
         # The cursor is not compared on a coarse (touch) page: there is none to see, and after a tap Chrome sends the
         # page a mouseleave (at 0,0), on which the GL canvas lets its cursor go while an SVG mark's CSS cursor stays.
@@ -974,9 +980,11 @@ def neutral_diff(a, b, tip=False, focus_head=None, notes=None, drag=False):
                 if renderer == 'gl' and rec['shown'] != want:
                     out.append(f'the {side} page\'s tooltip shows {clip(rec["shown"])}, the SVG page\'s tooltipOf gives {clip(want)}')
     out += link_card_live_diff(a.get('linkCardLive'), b.get('linkCardLive'))
-    ta = {k: v for k, v in a['tooltips'].items() if k in b['tooltips']}
-    tb = {k: v for k, v in b['tooltips'].items() if k in a['tooltips']}
-    if ta != tb:
+    ta, tb = a['tooltips'], b['tooltips']
+    if set(ta) != set(tb):
+        only = sorted(set(ta) ^ set(tb))
+        out.append(f'tooltipOf: objects in reach on one page only: {clip(only)}')
+    elif ta != tb:
         k = next(k for k in ta if ta[k] != tb.get(k))
         out.append(f'tooltipOf({k}): base {clip(ta[k])} / head {clip(tb[k])}')
     if notes is not None and excused:
@@ -1044,9 +1052,10 @@ class Side:
         # files are not routed through Python.
         ctx.route(re.compile(r'^(?!' + re.escape(origin) + r'/)'), lambda route: route.abort())
         ctx.add_init_script(INFLIGHT)
-        # GL's sticky focus and live names off (graph-gl.js, stickyFocus, liveNames): GL must follow the SVG renderer's rules here. The SVG page
-        # reads nothing of it.
-        ctx.add_init_script('window.TauGLStickyFocus = false; window.TauGLLiveNames = false; ' + FEEL_OFF)
+        # GL mode: GL's sticky focus and live names off (graph-gl.js, stickyFocus, liveNames): GL must follow the SVG renderer's
+        # rules here. The SVG page reads nothing of it. Not set without --renderers, which runs as it always has.
+        if RENDERERS:
+            ctx.add_init_script('window.TauGLStickyFocus = false; window.TauGLLiveNames = false; ' + FEEL_OFF)
         if SCOPE == 'picking':
             ctx.add_init_script(NO_LINKS if self.renderer == 'svg' else NO_LINKS_GL)
         page = ctx.new_page()
@@ -1518,7 +1527,7 @@ def seq_focus(r):
     r.do(BLUR); r.snap('blur')
     r.move(picks[0]['x'], picks[0]['y']); r.snap(f'hover {picks[0]["id"]}')
     if SCOPE != 'picking':  # no links in scope picking
-        r.do(FOCUS_LINK_OF, picks[0]['id'])
+        r.do(FOCUS_LINK_OF if RENDERERS else FOCUS_LINK_SVG, picks[0]['id'])
         r.snap('focus() on its first link')
         r.key('Enter', 'Enter on the link (its card)')
         r.key('Tab', 'Tab from the link')
@@ -1551,6 +1560,11 @@ def seq_selected(r):
     r.off()
 
 
+# The chart's box on screen: the query API's (either renderer) in GL mode, the SVG element's without --renderers.
+CHART_BOX = "() => { const b = TauExplorer.graph.chartBox(); return [b.left, b.top, b.width, b.height]; }"
+SVG_BOX = "() => { const b = TauExplorer.graph.svg.node().getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; }"
+
+
 def seq_camera(r):
     """Pan by dragging from a hovered roadmap, wheel zoom over one, a fast sweep with no waits."""
     r.off('loaded')
@@ -1567,7 +1581,7 @@ def seq_camera(r):
     for _ in range(3): r.page.mouse.wheel(0, -120); r.settle(60)
     r.snap('wheel zoom in over a hovered roadmap', 400)
     r.hover_objects('constellation', 2, 'after the zoom', linked=True)
-    box = r.ev("() => { const b = TauExplorer.graph.chartBox(); return [b.left, b.top, b.width, b.height]; }")
+    box = r.ev(CHART_BOX if RENDERERS else SVG_BOX)
     for i in range(80):
         t = i / 79; r.page.mouse.move(box[0] + box[2] * (.1 + .8 * t), box[1] + box[3] * (.3 + .4 * ((i % 10) / 9)))
     r.snap('a fast sweep (no waits between moves)', 500)
@@ -1582,11 +1596,12 @@ def seq_disk(r):
     need(sun, 'no Mathlib disk on this page')
     r.move(*sun); r.snap('hover the sun (the disk peeks)', 700)
     for p in r.ev(PICK, ['constellation', 2, True]): r.move(p['x'], p['y']); r.snap(f'from the sun to {p["id"]}', 600)
-    # Off the roadmap first: its links, drawn while it is hovered, may cross the sun (merge data: a link of the second
-    # roadmap took the click), and the pointer back on the sun at a point where the sun itself takes it.
-    r.off()
-    sun = r.ev(SUN_FREE)
-    need(sun, 'no point of the sun takes the pointer')
+    # GL mode: off the roadmap first: its links, drawn while it is hovered, may cross the sun (merge data: a link of the
+    # second roadmap took the click), and the pointer back on the sun at a point where the sun itself takes it.
+    if RENDERERS:
+        r.off()
+        sun = r.ev(SUN_FREE)
+        need(sun, 'no point of the sun takes the pointer')
     r.move(*sun); r.page.mouse.click(*sun); r.snap('click the sun (the disk opens)', 1500)
     for o in r.ev(DISK_PICK, [3, 0]): r.move(o['x'], o['y']); r.snap(f'open disk: hover item {o["id"]}')
     r.off()
@@ -1687,7 +1702,7 @@ def disk_camera(r, selected):
     the zoom allows, where a landmark the pointer reaches at its centre is hovered."""
     at = r.ev(DISK_POINT, selected)
     need(at, f'the selected item {selected} is not drawn on the framed disk')
-    box = r.ev("() => { const b = TauExplorer.graph.chartBox(); return [b.left, b.top, b.width, b.height]; }")
+    box = r.ev(CHART_BOX if RENDERERS else SVG_BOX)
     # Towards the edge the item is nearer, until it is 60 px past it: at most half the chart's width and 60 px. The drag
     # starts in the third of the chart away from that edge, and the drag back in the third on the other side, so both
     # stay in the chart whatever the item's place (on a chart at least 430 px wide).
@@ -1746,7 +1761,8 @@ def seq_same_frame(r):
     # A progress change takes every roadmap's element out and asks for a full render; an area's name stays. The
     # pointer entering and leaving it is dispatched from the page's script, since a real pointer move cannot be put in
     # the same frame as a script's call for certain.
-    pointer = ("(area, type) => { const g = TauExplorer.graph, places = window.__eqPlaces || {};"
+    pointer = "(area, type) => document.querySelector('#graph g.tau-label[data-label-for=\"' + CSS.escape(area) + '\"]').dispatchEvent(new MouseEvent(type))" if not RENDERERS else \
+              ("(area, type) => { const g = TauExplorer.graph, places = window.__eqPlaces || {};"
                " if (g.canvas) { const p = type === 'mouseenter' ? places[area] : places['']; g.canvas.dispatchEvent(new MouseEvent('mousemove', { clientX: p[0], clientY: p[1], bubbles: true, cancelable: true })); return; }"
                " document.querySelector('#graph g.tau-label[data-label-for=\"' + CSS.escape(area) + '\"]').dispatchEvent(new MouseEvent(type)); }")
     if RENDERERS:
@@ -2072,6 +2088,8 @@ def seq_tooltips_phone(r):
 # of what it is for, and that is an error of the check (exit status 3), not a pass.
 # ----- references, paper links, the link card, link keys, open pull requests -----------------------------------------
 # Focus a link of an object on either renderer: its hit path (SVG) or its stop (GL), the first in drawn order.
+# Without --renderers: the SVG page's first link hit path of the object in the DOM's order, as always.
+FOCUS_LINK_SVG = "id => { const h = [...document.querySelectorAll('#graph path.tau-link-hit')].find(h => h.getAttribute('data-source') === id || h.getAttribute('data-target') === id); if (h) h.focus(); }"
 FOCUS_LINK_OF = """(id) => { const g = TauExplorer.graph, ls = (g.debugState().links || []).filter(l => l.source === id || l.target === id); if (!ls.length) return false;
   const el = g.stops ? g.stops.elements.get(ls[0].id) : [...document.querySelectorAll('#graph path.tau-link-hit')].find(h => h.__data__ && h.__data__.id === ls[0].id); if (el) el.focus(); return !!el; }"""
 # A related (reference) link of an object on the base's DOM: points along its hit path the base's pointer reaches.
@@ -2345,6 +2363,12 @@ SEQUENCES = [
     ('link-keys', '/atlas/', DESKTOP, False, True, False, 12, seq_link_keys),
     ('live', '/atlas/', DESKTOP, False, False, False, 10, seq_live),
 ]
+# The sequences that came with --renderers: run only in that mode (without it the checker runs the sequences above them,
+# as it always has).
+RENDERER_ONLY = {'hover-travel', 'touch-hits', 'pinch', 'click-across', 'focus-press', 'keys', 'tooltips', 'tooltips-phone',
+                 'references', 'paper-links', 'link-card', 'link-keys', 'live'}
+
+
 def gl_picks_paper(paper):
     """KNOWN_DIFFERENCES matcher: the SVG page selects nothing at a tap, the GL page selects `paper`. Returns (the head's
     record with what follows from that selection put back to the base's, [the fields put back that differed]), or None
@@ -2525,7 +2549,7 @@ def main():
     ap.add_argument('--scope', choices=['picking', 'links', 'disk'], help='GL mode: what is compared (picking: no links, no disk items; links: no disk items; disk: everything, the disk\'s items, names and stops included)')
     ap.add_argument('--gpu', action='store_true', help='GL mode: GL pages on the machine\'s GPU (else SwiftShader)')
     ap.add_argument('--chrome', help='GL mode with --gpu: the browser to run GL pages in')
-    ap.add_argument('--svg-refs', choices=['auto', 'record', 'use', 'off'], default='auto', help='GL mode (svg,gl): the SVG base recorded and played back (svg_tape.py)')
+    ap.add_argument('--svg-refs', choices=['auto', 'record', 'use', 'off'], help='GL mode (svg,gl): the SVG base recorded and played back (svg_tape.py)')
     ap.add_argument('--svg-refs-check', type=int, default=0, help='N sequences played back run again live; their outcomes must agree')
     args = ap.parse_args()
     global VERBOSE, RENDERERS, SCOPE, CHROME
@@ -2538,10 +2562,14 @@ def main():
             ap.error('--renderers takes --site, not --base, --head or --past-structure')
         args.base = args.head = args.site
         SCOPE, CHROME = args.scope, args.chrome
-    elif args.scope or args.site or args.gpu:
-        ap.error('--scope, --site and --gpu go with --renderers')
+    elif args.scope or args.site or args.gpu or args.chrome or args.svg_refs or args.svg_refs_check:
+        ap.error('--scope, --site, --gpu, --chrome, --svg-refs and --svg-refs-check go with --renderers')
+    if args.chrome and not args.gpu:
+        ap.error('--chrome goes with --gpu')
+    args.svg_refs = args.svg_refs or 'auto'
+    sequences = SEQUENCES if RENDERERS else [s for s in SEQUENCES if s[0] not in RENDERER_ONLY]
     if args.list:
-        for name, path, vp, coarse, still, quick, least, fn in SEQUENCES:
+        for name, path, vp, coarse, still, quick, least, fn in sequences:
             print(f'{name:24s} {path:16s} {vp[0]}x{vp[1]}{" touch" if coarse else ""}{" reduced-motion" if still else ""}{" (quick)" if quick else ""}  {fn.__doc__.split(".")[0].strip()}')
         return 0
     if not args.base or not args.head:
@@ -2550,10 +2578,10 @@ def main():
         if not (site / 'atlas' / 'index.html').is_file():
             ap.error(f'{site}: no atlas/index.html (give the folder served at /)')
     only = set(args.only.split(',')) if args.only else None
-    unknown = (only or set()) - {s[0] for s in SEQUENCES}
+    unknown = (only or set()) - {s[0] for s in sequences}
     if unknown:
         ap.error(f'unknown sequence(s): {", ".join(sorted(unknown))}')
-    chosen = [s for s in SEQUENCES if (s[0] in only if only else (s[5] or not args.quick))]
+    chosen = [s for s in sequences if (s[0] in only if only else (s[5] or not args.quick))]
     if SCOPE == 'picking':
         chosen = [s[:6] + (PICKING_LEAST[s[0]],) + s[7:] for s in chosen if s[0] in PICKING_LEAST]
     elif SCOPE == 'links':
@@ -2603,6 +2631,8 @@ def main():
         go = lambda base: run([base, head_side[0]], origins, path, viewport, coarse, still, fn, args.past_structure)
         if not taping or live:
             return go(real_base()), [real_base(), head_side[0]], 'live' if taping else None
+        # The checker's own source is not in the key: each call played back must be the very call recorded (its method and
+        # arguments, a probe's script text included, compared by hash: svg_tape.py), so a changed probe misses and runs live.
         key = svg_tape.key_of(['equivalence', name, SCOPE, RENDERERS, svg_tape.file_hash(args.base / path.lstrip('/') / 'index.html'), refs['browser'], flags(RENDERERS[0])])
         where = refs['root'] / ('%s-%s.zip' % (name, key))
         if args.svg_refs in ('auto', 'use'):

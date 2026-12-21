@@ -132,6 +132,14 @@ class Tape:
         self.missed = None
         if mode == 'record':
             self.path.parent.mkdir(parents=True, exist_ok=True)
+            # A record left half written by a run that was killed (its process gone): removed.
+            for old in self.path.parent.glob(self.path.name + '.tmp.*'):
+                try:
+                    os.kill(int(old.name.split('.tmp.')[1].split('.')[0]), 0)
+                except (ValueError, IndexError, ProcessLookupError):
+                    old.unlink(missing_ok=True)
+                except OSError:
+                    pass
             self.tmp = self.path.with_name('%s.tmp.%d.%d' % (self.path.name, os.getpid(), int(time.time() * 1000)))
             self.zip = zipfile.ZipFile(self.tmp, 'w')
 
@@ -142,19 +150,26 @@ class Tape:
         path = Path(path)
         if not path.is_file():
             return None, 'no record'
+        z = None
         try:
             z = zipfile.ZipFile(path)
             data = json.loads(z.read('tape.json'))
         except (OSError, ValueError, KeyError, zipfile.BadZipFile) as e:
+            if z is not None:
+                z.close()
             return None, 'unreadable record (%s)' % e
+        why = None
         if data.get('version') != VERSION:
-            return None, 'record of another format'
-        if data.get('cannot'):
-            return None, 'not replayable: ' + data['cannot']
-        if resolve:
-            for rel, h in data.get('files', {}).items():
-                if file_hash(resolve(rel)) != h:
-                    return None, 'stale: %s changed' % rel
+            why = 'record of another format'
+        elif data.get('cannot'):
+            why = 'not replayable: ' + data['cannot']
+        elif resolve:
+            changed = next((rel for rel, h in data.get('files', {}).items() if file_hash(resolve(rel)) != h), None)
+            if changed is not None:
+                why = 'stale: %s changed' % changed
+        if why is not None:
+            z.close()
+            return None, why
         t = cls('replay', path, data.get('meta'), on_error=on_error, sleep_waits=sleep_waits)
         t.zip, t.entries, t.events = z, data['entries'], data.get('events', [])
         return t, None
