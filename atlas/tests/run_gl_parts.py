@@ -26,8 +26,8 @@ stays the gate before a commit goes out.
 
 Runs `validate_gl_browser.py --only PART SUITE ARGS` for each part, at most N at once (default 4), longest first by
 the measured times in FILE (--times, default gl_part_times.json beside this file; parts not in it first, then the
-built-in order); each part has its own browser and temp folder (TMPDIR/pN, N its place in the run: short, for
-Chrome's socket path) and writes its log to DIR/gl-PART.log (default the temp folder). The parts share nothing but the
+built-in order); each part has its own browser and temp folder (the run folder's pN, N its place in the run: short,
+for Chrome's socket path) and writes its log to DIR/gl-PART.log (default the run folder's logs). The parts share nothing but the
 built page they read and the failure folder (one folder per failure). SUITE ARGS go to every part: the page URL,
 --gpu, --chrome PATH, --shots DIR. --no-stop is passed to every part unless --stop is given (a part then stops at its
 first failure). Prints each part's checks, failures and wall time, the whole wall time and the slowest parts' timing
