@@ -249,6 +249,8 @@ function buildUniverse(force){
  $('graph-empty').hidden=universe.constellations.length>0;
  return true;
 }
+let addressHeld=false,addressTimer=0;
+function writeAddress(){addressHeld=false;clearTimeout(addressTimer);try{history.replaceState(null,'',routeHash(state));}catch{}}
 const graphOptions={
  onSelect:node=>{if(!node)return;const id=node.id;
   if(node.level==='mathlib'){select(id);return;}
@@ -266,16 +268,18 @@ const graphOptions={
  onFocus:focus=>{
   // The camera moved by hand: keep the address bar, breadcrumbs and context
   // in step with what is in front of the reader, without travelling.
+  // GL's quick focus (graph-gl.js, quickFocus) tells a change while the camera still moves (focus.moving): the address
+  // waits until it rests (browsers limit how often it may be written), at most a second.
   if(suppressFocus)return;
   const next={...state};
   if(focus.level==='all'){next.view=state.view==='subjects'?'subjects':'all';next.id=null;next.layer=null;}
   else if(focus.level==='galaxy'){next.view='group';next.id=focus.id;next.layer=null;}
   else if(focus.level==='constellation'){if(!maps.has(focus.id)){next.view='group';next.id=focus.galaxyId;next.layer=null;}else{next.view=maps.get(focus.id).stages.length?'roadmap':'collection';next.id=focus.id;next.layer=null;}}
   else if(focus.level==='star'){next.view='roadmap';next.id=focus.constellationId;next.layer=focus.id;}
-  if(next.view===state.view&&next.id===state.id&&next.layer===state.layer)return;
+  if(next.view===state.view&&next.id===state.id&&next.layer===state.layer){if(addressHeld&&!focus.moving)writeAddress();return;}
   // A hand-moved camera that is not at the full view has no target yet, so
   // returning to the whole atlas still travels there.
-  state=next;lastCameraTarget=focus.level==='all'&&!graph.atOverview()?'free':JSON.stringify(viewTarget());try{history.replaceState(null,'',routeHash(state));}catch{}
+  state=next;lastCameraTarget=focus.level==='all'&&!graph.atOverview()?'free':JSON.stringify(viewTarget());if(focus.moving){if(!addressHeld){addressHeld=true;addressTimer=setTimeout(writeAddress,1000);}}else writeAddress();
   document.body.classList.toggle('is-system-view',!!state.layer);renderBreadcrumbs();renderContext();renderCatalogue();renderStats();
  },
  // Only the areas layout is laid out for the chart's shape (universe.js); the others are the same at any size and are not rebuilt.
@@ -328,9 +332,12 @@ function viewTarget(){
  if(state.view==='collection'&&state.id)return {ids:childRoadmaps.get(state.id)||[]};
  return {};
 }
+// The camera's own moves for a view are not the reader's: the focus is not followed until the travel is over (its time:
+// GL's timed travel says it, graph-gl.js travelMs; else 240 ms) and the view's place is taken as the last focus, unless
+// the reader stopped the travel (GL, travelStopped): then the camera's place is followed.
 function syncGraph(animate){
  const rebuilt=buildUniverse(false),target=viewTarget(),key=JSON.stringify(target);
- if(rebuilt||key!==lastCameraTarget){lastCameraTarget=key;suppressFocus=true;keepCameraUntil=0;graph.zoomToView(target,animate&&!rebuilt);clearTimeout(syncGraph.timer);syncGraph.timer=setTimeout(()=>{suppressFocus=false;graph.lastFocus=graph.focus();},animate&&!rebuilt?340:80);}
+ if(rebuilt||key!==lastCameraTarget){lastCameraTarget=key;suppressFocus=true;keepCameraUntil=0;graph.travelMs=0;graph.zoomToView(target,animate&&!rebuilt);clearTimeout(syncGraph.timer);syncGraph.timer=setTimeout(()=>{suppressFocus=false;graph.lastFocus=graph.travelStopped?null:graph.focus();if(graph.travelStopped){graph.travelStopped=false;graph.scheduleFocus();}},animate&&!rebuilt?(graph.travelMs||240)+100:80);}
  graph.select(state.selected);graph.setReferences(state.references);
  renderContext();
 }

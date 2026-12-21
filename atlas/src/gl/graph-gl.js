@@ -12,6 +12,8 @@
 (function () {
   'use strict';
   const { DISK_PEEK, DISK_TIMES } = window.TauGLCamera;
+  // Idle names: the longest slice of idle time taken at once, ms.
+  const IDLE_NAMES_MS = 6;
   const BACKGROUND = [11 / 255, 16 / 255, 22 / 255];
   const LABEL = 'Interactive mathematics universe. Tab to an object and press Enter to open it.';
   const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -78,6 +80,47 @@
       // gesture, a new scale or size lets them choose afresh. Off: held only during a drag and let go at its end, as
       // graph.js holds them (camera.js, letGo).
       this.liveNames = window.TauGLLiveNames !== false;
+      // Eased wheel (on unless the page set window.TauGLEasedWheel = false before this graph was made; the checks that
+      // compare GL with the SVG renderer do): a mouse wheel's notch eases the camera to the scale the notch gives over
+      // about 140 ms (camera.js, easeWheel), notches in a row chasing one target; trackpads, pinches and reduced motion
+      // follow the wheel directly. Off: each notch in one step, as graph.js.
+      this.easedWheel = window.TauGLEasedWheel !== false; this.wheelEase = null; this.wheelEasing = false;
+      // Timed travel (on unless window.TauGLTimedTravel = false; the comparing checks switch it off): a travel (a click
+      // on an object, the panel, a link's end, the search) takes from 240 ms for a short hop to 1 s across the map, by the
+      // length of its path (camera.js, travelTime), and any wheel, press, touch or key stops it (and a link's ride) where
+      // it is. Off: 240 ms, input held off meanwhile, as graph.js.
+      this.timedTravel = window.TauGLTimedTravel !== false; this.travelling = false; this.travelMs = 0;
+      // Quick focus (on unless window.TauGLQuickFocus = false; the comparing checks switch it off): the address bar's
+      // place, the breadcrumbs and the context follow the camera while it moves, checked at most every 100 ms (camera.js,
+      // scheduleFocus), not 90 ms after it stops; the page holds the address back until the camera rests (onFocus's
+      // moving). The panel is not touched (the catalogue follows clicks). Off: as graph.js.
+      this.quickFocus = window.TauGLQuickFocus !== false; this.focusAt = 0; this.focusHeld = false;
+      // Speck spread (on unless window.TauGLSpeckSpread = false; the comparing checks switch it off): the dust's and the
+      // landed clouds' specks drawn at a width spread evenly in area about their class's (context.js, SPREAD_GLSL), hashed
+      // from each speck's place, the mean light unchanged; no draw and no CPU added. Off: the classes' widths, as graph.js.
+      this.speckSpread = window.TauGLSpeckSpread !== false;
+      // Idle names (on unless window.TauGLIdleNames = false; the comparing checks switch it off): the open disk's item
+      // names measured in idle time after it opens (idleNamesSlice), not in the first frame at a fine scale.
+      this.idleNames = window.TauGLIdleNames !== false; this.idleNamesFor = null; this.idleNamesJob = null; this.idleNamesQueue = null; this.idleNamesDone = 0;
+      // Disk name fade (on unless window.TauGLDiskNameFade = false; the comparing checks switch it off): the open disk's
+      // names, which appear when its opening ends, fade in over 180 ms from then (disk.js, nameFade): for that time they
+      // are drawn as their own group after the other names at one opacity (namesPass, topPass), top-only frames asked for
+      // meanwhile, then one map frame puts them back in their places among the others. None under a test clock or
+      // reduced motion (no opening tween). Off: all at once, as graph.js. nameFadeAt: the fade's start, or null.
+      this.diskNameFade = window.TauGLDiskNameFade !== false; this.nameFadeAt = null;
+      // Tap reveal (on unless window.TauGLTapReveal = false; the comparing checks switch it off): an object selected
+      // where the camera is by a click or tap (sticky focus's onPick) and then under a panel opened below the map (panelRect:
+      // the page's details panel; a phone's lower sheet) or within 24 px of its edge is brought just above it, the camera panned (no zoom)
+      // by travel (camera.js, revealShift; reveal). Keyboard, panel and catalogue selections are not. Off: as before.
+      this.tapReveal = window.TauGLTapReveal !== false; this.revealJob = 0; this.revealed = null;
+      // Drag, no hover (on unless window.TauGLDragNoHover = false; the comparing checks switch it off): while the mouse's
+      // main button is held after a press on the canvas (held), its moves start no hover (no highlight, tooltip, cursor or
+      // peek) and no frame re-picks; the hover of the press stays until the press becomes a drag (hover.js, pressDragged:
+      // the camera moved, or past the click distance), then it is cleared. The release picks once at the pointer's place
+      // (hoverFrame). The moves are picked before d3-zoom moves the camera for them (onMouseMove runs first), against the
+      // frame drawn before: the place under the pointer lags the map by a move, which is what lit what the pointer passed.
+      // A tap's mouse events (from touch) are not held. Off: as before.
+      this.dragNoHover = window.TauGLDragNoHover !== false; this.held = null;
       // focusHover: the hover was set by a keyboard stop's focus (stopFocus), not the mouse: the keyboard's path keeps
       // graph.js's rule (the focused object's links, so that Tab reaches them) with or without sticky focus.
       this.focusHover = false;
@@ -488,6 +531,19 @@
         if (this.destroyed) return;
         this.coverMemo = null;
         const m = this.hover;
+        // A held press whose release was lost (hover.js, heldLost): let go, and this move picks as any other.
+        if (this.held && TauGLHover.heldLost(event.buttons)) this.held = null;
+        const held = this.held;
+        if (held) {
+          // Drag, no hover: the place kept (for the release's pick), nothing picked; the press's hover cleared once it drags.
+          m.lastMouse = [event.clientX, event.clientY]; m.hitAt = this.exactOf(event);
+          const t = this.transform;
+          if (!held.dragged && TauGLHover.pressDragged(held.at, event.clientX, event.clientY, t.x !== held.t.x || t.y !== held.t.y || t.k !== held.t.k)) {
+            held.dragged = true;
+            if (m.under) { this.applyHover(TauGLHover.out(m, this.hoverView(), false)); this.tooltip.out(); }
+          }
+          return;
+        }
         const started = performance.now(), tap = event.target === canvas ? this.eventPick(event) : null;
         m.lastMouse = [event.clientX, event.clientY]; m.hitAt = tap ? tap.at : this.exactOf(event);
         if (tap) {
@@ -508,6 +564,8 @@
         clearTimeout(this.pressTimer);
         this.tooltip.press();
         this.freshFrame(); this.pressPoint = [event.clientX, event.clientY];
+        const caps = event.sourceCapabilities;
+        if (this.dragNoHover && !(caps && caps.firesTouchEvents)) { const t = this.transform; this.held = { at: [event.clientX, event.clientY], t: { x: t.x, y: t.y, k: t.k }, dragged: false }; }
         const pick = this.eventPick(event).hit;
         TauGLHover.press(this.hover, pick);
         // A press focuses what it lands on if that has a stop; elsewhere the browser's default focuses the body.
@@ -530,6 +588,15 @@
         TauGLHover.release(this.hover, event.target === canvas ? this.eventPick(event).hit : null, event.target === canvas);
         clearTimeout(this.pressTimer);
         this.pressTimer = setTimeout(() => TauGLHover.cancel(this.hover), 0);
+        // Drag, no hover: the hover at rest, picked once at the release's place against the camera as it is.
+        // A release off the canvas (outside its box, or over an overlay on it; the link card excepted, which hoverFrame
+        // picks): nothing on the map is under it, the hover cleared (hoverFrame would keep the press's).
+        if (this.held) {
+          this.held = null; this.hover.lastMouse = [event.clientX, event.clientY]; this.hover.hitAt = this.exactOf(event);
+          if (event.target !== canvas && !(this.card && this.card.contains(event.target))) {
+            if (this.hover.under) { this.applyHover(TauGLHover.out(this.hover, this.hoverView(), false)); this.tooltip.out(); }
+          } else { this.freshFrame(); this.hoverFrame(); }
+        }
       };
       // A click on the canvas: the action of the press's picks (hover.js, clickAction). d3-zoom stops the click that
       // ends a drag. Within 700 ms of a pinch a mark's click is ignored, the background's is not (graph.js).
@@ -541,6 +608,9 @@
       };
       this.onCancel = () => { this.held = null; this.pointerHit = null; clearTimeout(this.pressTimer); TauGLHover.cancel(this.hover); this.tooltip.hide(); };
       this.onTooltipHide = () => this.tooltip.hide();
+      // A context menu (ctrl-click on macOS gives no release): a held press is let go.
+      this.onContextMenu = () => { this.held = null; };
+      window.addEventListener('contextmenu', this.onContextMenu, true);
       // Tab flushes a due refresh of the stops before the browser moves focus, as graph.js's tabKey settles a drag.
       // Any key may open something over the resting mouse (a dialog): the remembered cover test (covered) is dropped.
       this.onTabKey = event => { this.tooltip.hide(); this.coverMemo = null; if (event.key === 'Tab') this.flushStops();
@@ -628,6 +698,7 @@
         canvas.removeEventListener('click', this.onClick); canvas.removeEventListener('mousedown', this.onMouseDown);
         document.removeEventListener('keydown', this.onTabKey, true);
         window.removeEventListener('mousemove', this.onMouseMove, true); window.removeEventListener('mouseover', this.onMouseOver, true); window.removeEventListener('mouseup', this.onMouseUp, true); window.removeEventListener('blur', this.onCancel);
+        window.removeEventListener('contextmenu', this.onContextMenu, true);
         box.removeEventListener('pointerdown', this.onBoxDown, true); box.removeEventListener('pointerup', this.onBoxUp, true);
         box.removeEventListener('pointercancel', this.onBoxCancel, true); box.removeEventListener('click', this.onBoxClick, true);
         box.removeEventListener('mouseleave', this.onMouseLeave); box.removeEventListener('pointercancel', this.onCancel); box.removeEventListener('wheel', this.onTooltipHide);
@@ -694,12 +765,49 @@
     // An object chosen on the map (a click, a tap, Enter on its stop; not the card's ends, which open theirs at once):
     // with sticky focus one not yet selected is only selected where the camera is (the page's onPick), the selected one
     // opened (onSelect: the page travels to it); without, onSelect as graph.js (hover.js, chooseAction).
+    // pointer: chosen by a click or tap (tapReveal).
     choose(node, pointer) {
       if (!node) return;
       const how = TauGLHover.chooseAction(this.stickyFocus, node.id, this.selectedId, !!this.options.onPick);
       if (how === 'pick') {
+        const reveal = pointer && this.tapReveal ? this.revealFrom(node.id) : null;
         this.options.onPick(node);
+        if (reveal) this.revealLater(reveal);
       } else if (this.options.onSelect) this.options.onSelect(node);
+    }
+    // Tap reveal (tapReveal): the object's map point where it was drawn when chosen; two frames later (the panel laid out,
+    // the box's new size taken: fitBox, from its observer) its place against the panel's (panelRect), and the
+    // camera panned by camera.js's revealShift when it is under it or near its edge. Not when the selection changed, the
+    // camera moves or a travel is under way by then.
+    revealFrom(id) {
+      const p = this.screenOf(id);
+      return p ? { id, map: this.mapPoint(p.x, p.y) } : null;
+    }
+    revealLater(r) {
+      cancelAnimationFrame(this.revealJob);
+      this.revealJob = requestAnimationFrame(() => { this.revealJob = requestAnimationFrame(() => { this.revealJob = 0; this.reveal(r); }); });
+    }
+    // The page's details panel while shown (as overlayBoxes, the page's class: .inspector), or the page's own
+    // options.panelRect; null when none is shown.
+    panelRect() {
+      if (this.options.panelRect) return this.options.panelRect();
+      const panel = document.querySelector('.inspector');
+      if (!panel || panel.hidden || getComputedStyle(panel).visibility === 'hidden') return null;
+      const r = panel.getBoundingClientRect();
+      // Wholly off screen (slid out): not shown.
+      if (r.top >= window.innerHeight || r.bottom <= 0 || r.left >= window.innerWidth || r.right <= 0) return null;
+      return r.width > 0 && r.height > 0 ? r : null;
+    }
+    reveal(r) {
+      if (this.destroyed || !this.universe || this.selectedId !== r.id || this.busy || this.travelling || this.moving()) return;
+      const panel = this.panelRect();
+      if (!panel) return;
+      const box = this.container.getBoundingClientRect(), fit = this.boxFit(), t = this.transform;
+      const y = box.top + fit.y + (r.map[1] * t.k + t.y) * fit.fit;
+      const dy = TauGLCamera.revealShift(y, { left: box.left, top: box.top, right: box.right, bottom: box.bottom }, panel);
+      if (!dy) return;
+      this.revealed = { id: r.id, dy };
+      this.travel(d3.zoomIdentity.translate(t.x, t.y + dy / fit.fit).scale(t.k), true);
     }
     // Sticky focus: a ride along a link (the owner's hop from roadmap to roadmap): the camera eases out a little, moves to
     // the link's far end (links.js, rideEnd) and eases back in to the scale it had (ridePath, as d3-zoom's interpolator
@@ -794,6 +902,7 @@
     // the names placed again, a scroll that moved the box), and Chrome's hover update would see it. The geometry
     // first; the page's layout (the cover test) only where the answer differs from what is under.
     hoverFrame() {
+      if (this.held) return;
       const m = this.hover, at = m && m.lastMouse && (m.hitAt || m.lastMouse), rect = this.frameRect, input = this.pickInput;
       if (!at || !rect || !input) return;
       const x = at[0] - rect.left, y = at[1] - rect.top, [bw, bh] = this.box && this.box[0] > 0 ? this.box : [this.width, this.height];
@@ -970,6 +1079,8 @@
       // A frame that returns before drawing the map leaves M as it was: the next frame draws it (mapValid false), as a
       // map request it used up would have.
       if (this.destroyed || this.lost) { this.mapValid = false; return; }
+      // An eased wheel's camera for this frame (camera.js, stepWheel), once the frame will be drawn.
+      if (mapPart && this.wheelEase) this.stepWheel();
       // A top-only frame of a renderer that failed (it waits for the page to swap) draws nothing more.
       if (!mapPart && this.failed) return;
       // A buffer with no pixels (a box with no size) draws nothing; before a universe comes the map is the page's
@@ -1073,8 +1184,12 @@
     // SVG), then the names (its names' SVG over that). The names' quads were made by the last map part; nothing is
     // solved or rasterised here. testLive.namesFirst (a control): the names before the stars.
     topPass(frame) {
+      // The disk's names fading in (diskNameFade): their group at its opacity, a top frame asked for until it reaches 1,
+      // then a map frame, which puts them back among the others (namesPass).
+      const fade = TauGLDisk.nameFade(this.nameFadeAt, this.now());
+      if (this.nameFadeAt != null) { if (fade >= 1) { this.nameFadeAt = null; this.loop.request(); } else this.loop.request('top'); }
       const p = this.programs, test = this.testLive || {};
-      const names = () => p.names.draw(frame, 'names', this.textAtlas.textures);
+      const names = () => p.names.draw(frame, 'names', this.textAtlas.textures) + (p.names.groups.disk.count ? p.names.draw(frame, 'disk', this.textAtlas.textures, fade) : 0);
       let draws = test.namesFirst ? names() : 0;
       draws += this.livePass(frame);
       if (!test.namesFirst) draws += names();
@@ -1545,8 +1660,12 @@
         this.diskTween = null;
         if (this.diskAnimating) {
           this.diskAnimating = false;
+          // The names appear from this frame: faded in from here (diskNameFade; topPass asks for the frames).
+          if (this.diskNameFade && this.diskState === 'open' && this.testClock == null) this.nameFadeAt = this.now();
         }
       } else if (this.testClock == null) this.loop.request();
+      // Idle names: once the disk is open and still, its items' names measured in idle time (idleNamesSlice).
+      if (this.idleNames && this.diskState === 'open' && look.done && this.idleNamesFor !== disk && !this.idleNamesJob) this.scheduleIdleNames();
       this.diskDrawn = { s: look.s, o: look.o };
       const t = this.transform, active = this.activeId(), ai = active != null && disk.index.has(active) ? disk.index.get(active) : -1;
       const si = this.selectedId != null && disk.index.has(this.selectedId) ? disk.index.get(this.selectedId) : -1;
@@ -1674,6 +1793,38 @@
       for (let q = 0; q < R.length && named < 180; q++) { const i = R[q]; if (disk.tier[i] !== 1) break; named++; this.diskLinesOf(i).forEach(line => out.push([face, line, fill])); }
       return { pairs: out, next: 0 };
     }
+    // Idle names (idleNames): the open disk's item names (landmarks, then the header items, most important first: the
+    // order the solver names them in, scene.js ranking) wrapped, interned and measured in idle slices of at most IDLE_NAMES_MS, so that
+    // the first frame at a fine scale (its 180 candidates) finds their widths ready. Waits while the camera moves, the
+    // disk animates or the tab is hidden; stops when the disk closes (and starts again at the next opening). The rasters stay per frame.
+    scheduleIdleNames(later) {
+      if (!window.requestIdleCallback) return;
+      // Waiting: a short timer first while the camera moves or the tab is hidden, then the next idle period
+      // (no timeout: the work never forces itself into a busy frame).
+      if (later) { this.idleNamesJob = setTimeout(() => { this.idleNamesJob = null; if (!this.destroyed) this.scheduleIdleNames(); }, later); this.idleNamesTimer = true; return; }
+      this.idleNamesTimer = false;
+      this.idleNamesJob = window.requestIdleCallback(deadline => this.idleNamesSlice(deadline));
+    }
+    idleNamesSlice(deadline) {
+      this.idleNamesJob = null;
+      const disk = this.scene && this.scene.disk;
+      if (this.destroyed || !disk || this.diskState !== 'open' || !this.idleNames || this.idleNamesFor === disk) return;
+      if (this.moving() || this.busy || this.diskAnimating) { this.scheduleIdleNames(200); return; }
+      if (document.hidden) { this.scheduleIdleNames(1000); return; }
+      if (deadline.timeRemaining() < 2) { this.scheduleIdleNames(); return; }
+      // The solver's order (scene.js, ranking: landmarks, then by importance), read in place: nothing sorted or made.
+      let job = this.idleNamesQueue;
+      if (!job || job.disk !== disk) job = this.idleNamesQueue = { disk, next: 0, ms: 0, landmark: this.measure.faceOf(TauGLNameStyles.ROW.mathlibLandmark, 10.5), item: this.measure.faceOf(TauGLNameStyles.ROW.mathlib, 9.5) };
+      const R = disk.ranking, n = disk.n, started = performance.now(), until = started + Math.min(IDLE_NAMES_MS, deadline.timeRemaining() - 1);
+      while (job.next < n && performance.now() < until) {
+        const i = R ? R[job.next] : job.next, face = disk.tier[i] === 1 ? job.landmark : job.item;
+        job.next++;
+        this.diskLinesOf(i).forEach(line => this.measure.width(face, line));
+      }
+      job.ms += performance.now() - started; this.idleNamesDone = job.next;
+      if (job.next >= n) { this.idleNamesFor = disk; this.idleNamesQueue = null; this.idleNamesStats = { items: n, ms: job.ms }; }
+      else this.scheduleIdleNames();
+    }
     toggleDisk() {
       if (this.diskState === 'open') {
         const selected = this.selectedId && this.universe.byId.get(this.selectedId);
@@ -1693,6 +1844,8 @@
       return { fit, x: (width - this.width * fit) / 2, y: (height - this.height * fit) / 2 };
     }
     chartBox() { const box = this.container.getBoundingClientRect(); return { left: box.left, top: box.top, width: box.width, height: box.height }; }
+    // The map point under a point of the box (CSS pixels, its top-left corner at 0, 0).
+    mapPoint(x, y) { const fit = this.boxFit(), t = this.transform; return [((x - fit.x) / fit.fit - t.x) / t.k, ((y - fit.y) / fit.fit - t.y) / t.k]; }
     // graph.js's visibleRect: the view in map units with a margin (a share of its size) on each side.
     visibleRect(margin) {
       const t = this.transform, k = t.k, x0 = -t.x / k, y0 = -t.y / k, w = this.width / k, h = this.height / k;

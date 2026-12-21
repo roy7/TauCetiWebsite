@@ -17,6 +17,9 @@
       .on('zoom', () => {
         if (graph.destroyed) return;
         const source = d3.event.sourceEvent;
+        // Eased wheel (graph-gl.js, easedWheel): d3-zoom keeps the camera a notch would give (its __zoom, the target the
+        // next notch steps from); the frames ease the drawn camera toward it (stepWheel). Any other change takes over.
+        if (graph.wheelEasing && source && source.type === 'wheel') { graph.easeWheel(d3.event.transform, d3.mouse(container)); return; }
         graph.wheelEase = null;
         graph.transform = d3.event.transform;
         // A drag holds the sectors' fallback names in their spots until the gesture ends (graph.js,
@@ -36,6 +39,19 @@
       graph.heldUsed = false; graph.nameMemory = null; graph.scheduleRender();
     };
     graph.zoom.on('end.hold', graph.letGo);
+    // Quick focus: a gesture's end is a check at rest (followFocus), the address written.
+    graph.zoom.on('end.focus', () => { if (graph.quickFocus && !graph.destroyed) graph.scheduleFocus(); });
+    // A wheel gesture is eased when its first event is a mouse wheel's notch (isNotch); a trackpad's or a pinch's stream
+    // of small steps, and every gesture with reduced motion, follows the wheel directly, as before.
+    graph.zoom.on('start.ease', () => {
+      const source = d3.event.sourceEvent;
+      // Not under a test clock: the ease runs on performance.now(), the frames a check draws do not.
+      graph.wheelEasing = !!(graph.easedWheel && graph.testClock == null && source && source.type === 'wheel' && isNotch(source) && !(graph.reducedMotion && graph.reducedMotion.matches));
+    });
+    // A press or a touch during an ease starts its gesture from the camera drawn, not the target (settleWheel).
+    // Only a press d3-zoom's filter would take: the main button, no ctrl; a right click leaves the ease be.
+    graph.onEasePress = event => { if (graph.wheelEase && !event.button && !event.ctrlKey) graph.settleWheel(); };
+    container.addEventListener('mousedown', graph.onEasePress, true); container.addEventListener('touchstart', graph.onEasePress, { capture: true, passive: true });
     // A mouse's or a finger's gesture under way: element mousemove rules (a link's) do not run during
     // it, as d3-zoom stops the events then.
     // Not cleared by a blur or a hidden tab (letGo): graph.js has no such flag; what it matches is d3-zoom's own mouse
@@ -58,6 +74,7 @@
   function unbindZoom(graph) {
     const container = graph.container, gesture = container.__zooming;
     window.removeEventListener('blur', graph.letGo); document.removeEventListener('visibilitychange', graph.letGo);
+    container.removeEventListener('mousedown', graph.onEasePress, true); container.removeEventListener('touchstart', graph.onEasePress, { capture: true });
     graph.wheelEase = null;
     if (gesture) {
       clearTimeout(gesture.wheel);
@@ -68,6 +85,45 @@
     delete container.createSVGPoint; delete container.getScreenCTM;
     (graph.hostStyles || []).forEach(([name, value, priority]) => value ? container.style.setProperty(name, value, priority) : container.style.removeProperty(name));
   }
+
+  // ----- eased wheel zoom (graph-gl.js, easedWheel) -----
+  // A wheel's notch: lines or pages (Firefox), or at least NOTCH_PX pixels in one event (Chrome: 100 or 120 a notch). A
+  // trackpad's scroll or pinch comes as many small steps and stays direct.
+  // The ease takes WHEEL_EASE_MS; notches closer together than that (a fast or free-spinning wheel) shorten it to three
+  // times their gap, at least WHEEL_FAST_MS, so that the camera stays about a third of an ease behind the wheel.
+  const NOTCH_PX = 40, WHEEL_EASE_MS = 140, WHEEL_FAST_MS = 70;
+  const easeTime = gap => Math.max(WHEEL_FAST_MS, Math.min(WHEEL_EASE_MS, 3 * gap));
+  // Not a notch: a pinch (ctrlKey: trackpads send pinches as ctrl+wheel), a scroll with a sideways part
+  // (deltaX, two fingers), or a fractional pixel step (mouse notches come in whole pixels; trackpads in fractions). A
+  // mouse wheel turned with ctrl held is direct too, as is a notch Chrome scales to fractions (page zoom): no ease.
+  const isNotch = event => !event.ctrlKey && !event.deltaX && (event.deltaMode !== 0 || (Math.abs(event.deltaY) >= NOTCH_PX && Number.isInteger(event.deltaY)));
+  // The ease of the scale's log (log2 k): a cubic from where it is (x, with its speed v per ms) to the target, over d ms,
+  // ending at rest. From rest the curve is the cubic ease-out (start slope 3 times the distance); a new notch during an
+  // ease starts the next curve at the present speed (no restart from rest), capped at the ease-out's slope so that it
+  // never passes the target. Pure (Node-tested): ease(x, v, target, now, d) -> state; easeAt(state, now) -> { x, v, s, done }.
+  function ease(x, v, target, now, d) {
+    const span = target - x, m = v * d;
+    const slope = span === 0 ? 0 : Math.sign(m) === Math.sign(span) ? Math.sign(span) * Math.min(Math.abs(m), 3 * Math.abs(span)) : (v === 0 ? 3 * span : m);
+    return { x0: x, x1: target, m0: slope, t0: now, d };
+  }
+  function easeAt(st, now) {
+    const s = Math.min(1, Math.max(0, (now - st.t0) / st.d));
+    if (s >= 1) return { x: st.x1, v: 0, s: 1, done: true };
+    const s2 = s * s, s3 = s2 * s;
+    const x = (2 * s3 - 3 * s2 + 1) * st.x0 + (s3 - 2 * s2 + s) * st.m0 + (-2 * s3 + 3 * s2) * st.x1;
+    const dx = (6 * s2 - 6 * s) * st.x0 + (3 * s2 - 4 * s + 1) * st.m0 + (-6 * s2 + 6 * s) * st.x1;
+    return { x, v: dx / st.d, s, done: false };
+  }
+  const cubicOut = s => 1 - Math.pow(1 - s, 3);
+  // The camera drawn at log-scale x: the target's point under the pointer (pivot: screen p, map m) kept under it, plus
+  // what is left of the offset a pointer moved between notches leaves (eased out with the scale, so nothing jumps).
+  function wheelCamera(x, pivot, offset, s) {
+    const k = Math.pow(2, x), left = 1 - cubicOut(s);
+    return { k, x: pivot.p[0] - pivot.m[0] * k + offset[0] * left, y: pivot.p[1] - pivot.m[1] * k + offset[1] * left };
+  }
+
+  // ----- quick focus (graph-gl.js, quickFocus): the place checked at most this often while moving -----
+  const QUICK_FOCUS_MS = 100;
 
   // ----- travel timed by distance (graph-gl.js, timedTravel) -----
   // The length of d3-zoom's own path between two cameras (d3.interpolateZoom, rho = sqrt 2, its S: in units of the view's
@@ -91,6 +147,24 @@
     const w = Math.max(0, Math.min(1, (duration - TRAVEL_MS) / (TRAVEL_MAX_MS - TRAVEL_MS)));
     return t => (1 - w) * (1 - Math.pow(1 - t, 3)) + w * (t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
   };
+
+  // ----- a tapped item kept in sight (graph-gl.js, tapReveal) -----
+  // The pan (client px, along y; 0 for none) that keeps an item selected by the pointer in sight of a panel opened below
+  // the map (a phone's lower sheet, which takes the map's lower part, or one laid over it): canvas and panel are client
+  // rectangles { left, top, right, bottom } (panel null: none shown), y the item's client y. Only a panel across the
+  // map's whole width whose top is under the map's top counts (one beside the map, as on wide screens, does not). The
+  // map's uncovered part ends at edge (the panel's top or the canvas's bottom, the higher); an item within
+  // REVEAL_MARGIN of it or past it is brought to the middle of the band along that edge: REVEAL_BAND of the uncovered
+  // height above it (at least twice the margin, at most half the height). An item higher up stays where it is. Pure.
+  const REVEAL_MARGIN = 24, REVEAL_BAND = .25;
+  function revealShift(y, canvas, panel) {
+    if (!panel || !canvas || !(panel.bottom > panel.top) || !(panel.right > panel.left)) return 0;
+    if (panel.left > canvas.left + 1 || panel.right < canvas.right - 1 || panel.top <= canvas.top) return 0;
+    const edge = Math.min(canvas.bottom, panel.top), open = edge - canvas.top;
+    if (!(open >= 4 * REVEAL_MARGIN) || !(y > edge - REVEAL_MARGIN)) return 0;
+    const band = Math.min(open / 2, Math.max(2 * REVEAL_MARGIN, open * REVEAL_BAND));
+    return edge - band - y;
+  }
 
   // A key that stops a timed travel or a ride: not a held key's repeat (the Enter that started it), not a
   // modifier alone, not one composing text, and not typing in a field (the search box). Pure (Node-tested).
@@ -144,6 +218,27 @@
       this.zoomHost.transition().duration(duration).ease(timed ? travelEase(duration) : d3.easeCubicOut).call(this.zoom.transform, transform)
         .on('end.travel', () => { done(); this.scheduleFocus(); }).on(timed ? 'interrupt.travel cancel.travel' : 'interrupt.travel', done);
       return this;
+    },
+    // Eased wheel: a notch's camera (d3-zoom's, target) and the pointer's place p (box px): the ease aims there from the
+    // camera drawn, at its present speed (ease). Frames step it (stepWheel, from render); the last is the target itself.
+    easeWheel(target, p) {
+      const now = performance.now(), was = this.wheelEase;
+      let here = this.transform, x = Math.log2(here.k), v = 0;
+      if (was) { const at = easeAt(was.st, now); x = at.x; v = at.v; here = at.done ? was.target : wheelCamera(at.x, was.pivot, was.offset, at.s); }
+      const m = [(p[0] - target.x) / target.k, (p[1] - target.y) / target.k], k = Math.pow(2, x);
+      // Where the camera is now against where the new pivot would put it at this scale: eased out (none with a still pointer).
+      const offset = [here.x - (p[0] - m[0] * k), here.y - (p[1] - m[1] * k)];
+      this.wheelEase = { st: ease(x, v, Math.log2(target.k), now, easeTime(was ? now - was.st.t0 : Infinity)), pivot: { p, m }, offset, target };
+      this.scheduleRender(); this.scheduleFocus();
+    },
+    // The ease's camera at this frame (render, before anything reads the camera); another frame asked for until it ends.
+    stepWheel() {
+      const e = this.wheelEase;
+      if (!e) return;
+      const at = easeAt(e.st, performance.now());
+      if (at.done) { this.wheelEase = null; this.transform = e.target; }
+      else { const c = wheelCamera(at.x, e.pivot, e.offset, at.s); this.transform = d3.zoomIdentity.translate(c.x, c.y).scale(c.k); this.loop.request(); }
+      this.scheduleFocus();
     },
     // An ease cut short (a press, a travel, the zoom buttons): the camera stays where it is drawn, and d3-zoom takes it
     // from there.
@@ -251,6 +346,13 @@
     },
     scheduleFocus() {
       clearTimeout(this.focusTimer);
+      // Quick focus (graph-gl.js, quickFocus): checked at most every QUICK_FOCUS_MS while the camera moves and as soon as
+      // that allows after it stops, not 90 ms after the last move.
+      if (this.quickFocus) {
+        const wait = Math.max(0, (this.focusAt || -Infinity) + QUICK_FOCUS_MS - performance.now());
+        this.focusTimer = setTimeout(() => { this.focusAt = performance.now(); this.followFocus(true); }, wait);
+        return;
+      }
       this.focusTimer = setTimeout(() => this.followFocus(false), 90);
     },
     // The page told where the camera is (onFocus), when that changed. Quick focus: a change found while a gesture goes on
@@ -268,5 +370,6 @@
     }
   };
 
-  window.TauGLCamera = { bindZoom, unbindZoom, methods, DISK_PEEK, DISK_TIMES, zoomPathLength, travelTime, travelEase, TRAVEL_MS, TRAVEL_MAX_MS, stopsTravel };
+  window.TauGLCamera = { bindZoom, unbindZoom, methods, DISK_PEEK, DISK_TIMES, isNotch, ease, easeAt, easeTime, wheelCamera, NOTCH_PX, WHEEL_EASE_MS, WHEEL_FAST_MS,
+    zoomPathLength, travelTime, travelEase, TRAVEL_MS, TRAVEL_MAX_MS, QUICK_FOCUS_MS, stopsTravel, revealShift, REVEAL_MARGIN, REVEAL_BAND };
 })();
