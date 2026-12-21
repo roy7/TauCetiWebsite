@@ -31,8 +31,8 @@ idle (idleNames): the disk opened at its own camera; with the option on every it
 reveal (tapReveal): a phone (390x844, touch): a roadmap low on the map tapped from the overview; with the option on the
   camera pans (no zoom) until it is above the details sheet by more than 24 px; off: the camera stays and it is hidden
   (past the map's box). A desktop (1280x800): the same kind of tap, no pan.
-Checks bound to the frame rate (a travel's length, the fade's frames) are judged on the GPU (--chrome) only; in software
-they are reported, not judged.
+Checks bound to the frame rate (a travel's length, the fade's frames, the breadcrumbs changing mid-gesture) are judged on
+the GPU (--chrome) only; in software they are reported, not judged.
 Exit 0 when every check holds, 1 otherwise.
 """
 import functools, http.server, json, os, sys, threading
@@ -352,7 +352,7 @@ def check_focus(b, origin):
         record('focus %s: the camera crossed at least one place' % how, len(on['places']) >= 2, on['places'])
         record('focus %s: the same address and breadcrumbs at the end with the option on and off' % how, on['places'][-1] == off['places'][-1] and on['end'] == off['end'], [on['end'], off['end'], on['places'], off['places']])
         record('focus %s (on): the breadcrumbs follow each change of place within 250 ms' % how, on['crumb lags ms'] and max(on['crumb lags ms']) <= 250, on['crumb lags ms'])
-        record('focus %s (on): the breadcrumbs change while the camera moves' % how, on['crumbs changed while moving'] >= 1, on)
+        timed('focus %s (on): the breadcrumbs change while the camera moves' % how, on['crumbs changed while moving'] >= 1, on)
         record('focus %s (on): the address is written at most once a second while the camera moves' % how, on['address changes while moving'] <= on['gesture ms'] / 1000, on)
         record('focus %s: no long task' % how, not on['long'] and not off['long'], [on['long'], off['long']])
     errs = pages[True][2] + pages[False][2]
