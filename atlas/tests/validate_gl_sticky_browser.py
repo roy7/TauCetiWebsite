@@ -293,7 +293,7 @@ def ride(page, layer, link_id):
     if pt2:
         page.mouse.move(pt2[0], pt2[1], steps=3); page.evaluate(SETTLE)
         before = page.evaluate(RIDE_STATE); page.mouse.click(pt2[0], pt2[1])
-        page.wait_for_timeout(int(((before.get('riding') or {}).get('duration') or 900) * 0) + 250)
+        page.wait_for_timeout(250)  # the ride a quarter second in: Shift stops it there
         page.keyboard.press('Shift'); page.evaluate(SETTLE)
         out['beforeBack'] = before; out['interrupted'] = page.evaluate(RIDE_STATE)
     # Reduced motion: at once.
@@ -441,7 +441,8 @@ def check_busy(rec, x, touch):
     first = by.get('X 1st')
     if not first or first.get('missing') or first['sel'] != x: return [f'Q: X not selected by its first click {first}']
     z = next((r for r in rec if r['label'].startswith('Z')), None)
-    if z and not z.get('missing'):
+    if not z or z.get('missing'): bad.append(f'Q P2: no roadmap dot under X\'s links to click {z}')
+    else:
         if z['sel'] != z['z'] or z['cam'] != first['cam']: bad.append(f"Q P2: a click on {z['z']} under X's links: selected {z['sel']}, camera {z['cam']} (was {first['cam']})")
     a1, a2 = by.get('X again 1st'), by.get('X 2nd')
     if a1 and (a1['sel'] != x or a1['cam'] != first['cam']): bad.append(f'Q: X clicked again after Z: {a1["sel"]}, camera moved')
