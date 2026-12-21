@@ -725,8 +725,9 @@
       if (!this.isCoarse) this.hoveredId = null;
       if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) { this.zoomHost.call(this.zoom.transform, target); arrive(); this.scheduleFocus(); return true; }
       const path = TauGLLinks.ridePath(centre, [end.x, end.y], k, Math.min(w, h)), kept = this.zoom.interpolate();
-      // A key stops the ride; with timed travel, only a key that would stop a travel (camera.js, stopsTravel).
-      const onKey = event => { if (!this.timedTravel || TauGLCamera.stopsTravel(event)) { if (this.timedTravel) this.travelStopped = true; this.zoomHost.interrupt(); } }, done = () => { document.removeEventListener('keydown', onKey, true); this.zoom.interpolate(kept); this.busy = false; this.riding = null; };
+      // A key stops the ride (not a held key's repeat); with timed travel, only a key that would stop a travel (camera.js,
+      // stopsTravel).
+      const onKey = event => { if (event.repeat) return; if (!this.timedTravel || TauGLCamera.stopsTravel(event)) { if (this.timedTravel) this.travelStopped = true; this.zoomHost.interrupt(); } }, done = () => { document.removeEventListener('keydown', onKey, true); this.zoom.interpolate(kept); this.busy = false; this.riding = null; };
       document.addEventListener('keydown', onKey, true);
       this.busy = true; this.riding = { id, to: end.id, k, duration: path.duration, kMid: path.kMid };
       this.zoom.interpolate(path.interpolate);
@@ -734,7 +735,7 @@
       // after, puts the usual one back.
       this.zoomHost.transition().duration(path.duration).ease(d3.easeLinear).call(this.zoom.transform, target)
         .tween('ride', () => { this.zoom.interpolate(kept); return null; })
-        .on('end.travel', () => { done(); arrive(); this.scheduleFocus(); }).on(this.timedTravel ? 'interrupt.travel cancel.travel' : 'interrupt.travel', done);
+        .on('end.travel', () => { done(); arrive(); this.scheduleFocus(); }).on('interrupt.travel cancel.travel', done);
       return true;
     }
     // A click's action (hover.js, clickAction), as graph.js's handlers act.
@@ -1378,6 +1379,9 @@
       // Every mark is made afresh: what was under the mouse is gone without a leave, and the next frame enters what
       // is there.
       TauGLHover.reset(this.hover, null);
+      // The last frame's picks are the old scene's: none until this universe's first frame (a Tab or a press before it
+      // finds nothing; the stops wait for it).
+      this.pickInput = null;
       this.selectedId = universe.byId.has(settings.selectedId) ? settings.selectedId : null;
       this.showReferences = !!settings.showReferences;
       this.progressVersion = (this.progressVersion || 0) + 1;
@@ -1776,21 +1780,22 @@
     // What takes the pointer at a point of the box (CSS px, its corner at 0, 0), from the last drawn frame (pick.js), as
     // graph.js's pick finds it: { id, kind, tier, index }, or null. As graph.js's, nothing is found where something
     // outside the box lies over the point (the page's controls, a dialog; testPick.cover false, a control, skips that).
-    // The page's layout is read only where the geometry found something. Kept for the same point and frame.
+    // The page's layout is read only where the geometry found something. Kept for the same point and frame, top frames
+    // included (an open pull request's star may fade between map frames: liveFaded is asked at the pick).
     // cover false: the caller knows nothing lies over the point (an event whose target is the canvas); 'resting': the
     // resting mouse's point after a frame (hoverFrame), whose cover test is remembered (covered).
     pickAt(x, y, cover = true) {
       const input = this.pickInput;
       if (!input || this.destroyed) return null;
       const cache = this.pickCache;
-      if (cache && cache.x === x && cache.y === y && cache.version === this.pickVersion && cache.cover === cover) return cache.hit;
+      if (cache && cache.x === x && cache.y === y && cache.version === this.pickVersion && cache.top === this.topFrames && cache.cover === cover) return cache.hit;
       // The card is DOM over the canvas: an event on the canvas (cover false) is not over it.
       const started = performance.now(), card = cover ? this.cardAt(x, y) : null;
-      if (card) { this.pickMs = performance.now() - started; this.pickCache = { x, y, version: this.pickVersion, cover, hit: card }; return card; }
+      if (card) { this.pickMs = performance.now() - started; this.pickCache = { x, y, version: this.pickVersion, top: this.topFrames, cover, hit: card }; return card; }
       let hit = TauGLPick.at(input, x, y);
       if (hit && cover && this.covered(x, y, cover === 'resting')) hit = null;
       this.pickMs = performance.now() - started;
-      this.pickCache = { x, y, version: this.pickVersion, cover, hit };
+      this.pickCache = { x, y, version: this.pickVersion, top: this.topFrames, cover, hit };
       return hit;
     }
     // Whether something outside the box lies over its point x, y (CSS px from its corner): the page's controls, a dialog.
@@ -1911,7 +1916,7 @@
     // (flushStops: Tab, tabStops; a stop wanted that is not there yet) is done whole, as before.
     scheduleStops() {
       // A placing of boxes still under way (placeStops) is of an older refresh: dropped, so it writes no stale box.
-      this.stopsPending = true; this.stopsJob = null; this.stopsPlacing = null;
+      this.stopsPending = true; this.stopsJob = null; this.dropPlacing();
       clearTimeout(this.stopsTimer);
       if (this.stopsIdle && window.cancelIdleCallback) window.cancelIdleCallback(this.stopsIdle);
       this.stopsIdle = null;
@@ -1936,7 +1941,7 @@
     refreshStops() {
       if (!this.pickInput || !this.universe || this.destroyed) return;
       const started = performance.now(), entries = this.stopEntries(), later = entries.length > STOPS_PLACE_LATER;
-      this.stopsJob = null; this.stopsPlacing = null;
+      this.stopsJob = null; this.dropPlacing();
       this.stops.refresh(entries, (this.testStops || {}).reorder === 'rebuild', later);
       this.stopsDone(entries.length, performance.now() - started);
       if (later) this.placeStops(entries);
@@ -1947,19 +1952,26 @@
         if (this.destroyed || this.stopsPlacing !== job) return;
         // As sliceStops: nothing placed during a gesture or a travel; the slice asked for again (a camera moved by it asks
         // for a new refresh, which drops this job).
-        if (this.stopsHeld() || this.busy) { if (window.requestIdleCallback) window.requestIdleCallback(slice, { timeout: 100 }); else setTimeout(slice, 50); return; }
+        if (this.stopsHeld() || this.busy) { later(50); return; }
         const from = performance.now(), budget = Math.max(3, Math.min(8, deadline && deadline.timeRemaining ? deadline.timeRemaining() : 8));
         while (job.next < entries.length && performance.now() - from < budget) for (let n = 0; n < 200 && job.next < entries.length; n++, job.next++) this.stops.place(entries[job.next].id, entries[job.next].box);
-        if (job.next < entries.length) { if (window.requestIdleCallback) window.requestIdleCallback(slice, { timeout: 100 }); else setTimeout(slice, 0); }
+        if (job.next < entries.length) later(0);
         else this.stopsPlacing = null;
       };
-      if (window.requestIdleCallback) window.requestIdleCallback(slice, { timeout: 100 }); else setTimeout(slice, 0);
+      const later = ms => { if (window.requestIdleCallback) job.idle = window.requestIdleCallback(slice, { timeout: 100 }); else job.timer = setTimeout(slice, ms); };
+      later(0);
+    }
+    // A placing of boxes under way given up (a newer refresh, destroy): its next slice cancelled.
+    dropPlacing() {
+      const job = this.stopsPlacing;
+      this.stopsPlacing = null;
+      if (job) { if (job.idle && window.cancelIdleCallback) window.cancelIdleCallback(job.idle); clearTimeout(job.timer); }
     }
     // The refresh in slices of idle time (scheduleStops): each slice works until the idle period's time is used (3 to 8
     // ms) or it has changed STOPS_SLICE_CHANGES elements, then asks for the next; without requestIdleCallback, whole.
     sliceStops() {
       if (!this.pickInput || !this.universe || this.destroyed) return;
-      this.stopsPlacing = null;
+      this.dropPlacing();
       if (!window.requestIdleCallback) { this.refreshStops(); return; }
       const started = performance.now(), entries = this.stopEntries();
       const job = this.stopsJob = { steps: this.stops.steps(entries, (this.testStops || {}).reorder === 'rebuild'), count: entries.length, ms: performance.now() - started };
@@ -2016,8 +2028,9 @@
       const el = this.stops.elements.get(id);
       if (el && el.__stop.kind === 'link') {
         event.preventDefault();
-        // Sticky focus: Enter on the selected link rides it, as a second click does.
-        if (this.stickyFocus && this.selectedLinkId === id && this.rideLink(id)) return;
+        // Sticky focus: Enter on the selected link rides it, as a second click does (a held Enter's repeats select it, as
+        // graph.js's do).
+        if (this.stickyFocus && this.selectedLinkId === id && !event.repeat && this.rideLink(id)) return;
         this.selectedLinkId = id; this.pinLinks(); this.scheduleRender(); return;
       }
       event.preventDefault(); event.stopPropagation();
@@ -2385,6 +2398,7 @@
       if (this.timingState) this.timing(false);
       clearTimeout(this.focusTimer); clearTimeout(this.lostTimer); clearTimeout(this.diskTimer); clearTimeout(this.pressTimer); clearTimeout(this.stopsTimer); clearTimeout(this.liveTimer);
       if (this.stopsIdle && window.cancelIdleCallback) window.cancelIdleCallback(this.stopsIdle);
+      if (this.stopsPlacing) this.dropPlacing();
       if (this.idleNamesJob) { if (this.idleNamesTimer) clearTimeout(this.idleNamesJob); else if (window.cancelIdleCallback) window.cancelIdleCallback(this.idleNamesJob); }
       if (this.observer) this.observer.disconnect();
       if (this.pixelObserver) this.pixelObserver.disconnect();

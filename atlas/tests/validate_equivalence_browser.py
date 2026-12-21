@@ -671,7 +671,7 @@ NEUTRAL = """async ([grid, mouse, tip, scope]) => { const g = TauExplorer.graph,
   // has no such query: an older build).
   const linkCardLive = d.links === undefined ? null : { links: d.links, card: d.card, live: d.live,
     nova: (d.live || []).filter(s => s.state === 'merged' && s.scale > 1).map(s => [box.left + s.x, box.top + s.y, s.r, s.scale]) };
-  return { state, query, stops, joinOrder, reach, pointer, tooltips, drawn, linkCardLive, renderer: TauExplorer.renderer.drawing, box: [box.left, box.top], fit: fit.fit, diskDisc,
+  return { state, query, stops, joinOrder, reach, pointer, tooltips, drawn, linkCardLive, renderer: (TauExplorer.renderer || { drawing: 'svg' }).drawing, box: [box.left, box.top], fit: fit.fit, diskDisc,
     now: Date.now(), suppress: g.suppressClicksUntil === Infinity ? 'held' : (g.suppressClicksUntil || 0) }; }"""
 # Scope picking, at a step that differs: the SVG page's widthCache given the GL page's widths for its frame's name lines
 # ([key, width], nameWidths, first in placement order wins as seedWidths has it) and the names placed again; UNSEED puts
@@ -2466,6 +2466,10 @@ KNOWN_PREFIXES = {
         flags_back('headingVisible', 'labelVisible', 'resolved', 'nameVisible', carried=True)),
 }
 
+# Declared, with no step to excuse: an open pull request's star faded to nothing (closed after 4 s, merged after 8 s) stays
+# in the SVG page's DOM at opacity 0, and in Chrome it still takes the pointer (a click, a hover, its native tooltip);
+# graph.js's own queries (pickOf, liveFaded), which both pages are read through here, treat it as gone, and the GL page
+# does too: there the pointer reaches what lies below it. A declared difference.
 KNOWN_DIFFERENCES = {
     ('touch-hits', 'tap test:paper-1 ray 2, outside its edge'): (
         'SVG: the tap selects nothing (Blink\'s touch adjustment scores the roadmap group\'s DOM box, disc and select ring, '

@@ -197,6 +197,7 @@ test('fixture: list and cut equal the SVG page\'s links', () => {
   const u = fx.universe;
   u.byId = new Map(u.nodes.map(n => [n.id, n]));
   const index = L.index(u);
+  let cards = 0;
   fx.cases.forEach(c => {
     const links = L.list(u, index, c.active, c.k, c.showReferences), resolved = new Set(c.resolved);
     assert.deepEqual([...links.map(l => l.id)], c.links.map(l => l.id), c.name);  // spread: an array of the module's realm (vm) is not deep-equal to this one's
@@ -206,9 +207,11 @@ test('fixture: list and cut equal the SVG page\'s links', () => {
       [...L.blossom(l, cs, cs), ...L.blossom(l, cs, ct), ...L.blossom(l, ct, ct)].forEach((v, j) => close(v, hit[j], 1e-9, c.name + ' hit'));
       const name = id => { const node = u.byId.get(id); return (node && (node.label || node.title)) || id; };
       assert.equal(L.label(l, name), s.label, c.name);
-      if (s.caption) assert.equal(L.caption(l), s.caption, c.name);
     });
+    // The card recorded for the first link: its caption is links.js's.
+    if (c.card) { cards++; assert.equal(L.caption(links[0]), c.card.caption, c.name + ' caption'); }
   });
+  assert.ok(cards > 0, 'the fixture records cards');
 });
 
 // ----- Performance: pieces and hit polylines for a region only; exact boxes -----

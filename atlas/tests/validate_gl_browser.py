@@ -1582,10 +1582,6 @@ def highlight(browser):
 
 
 # ----- stops ----------------------------------------------------------------------------------------------------------
-# The SVG page without links, as the equivalence checker's scope picking has it: its Tab order is then the marks'.
-NO_LINKS = """(() => { let kept;
-  const empty = () => ({ star: new Map(), constellation: new Map(), related: new Map(), artefact: new Map() });
-  Object.defineProperty(window, 'TauGraph', { configurable: true, get: () => kept, set: cls => { kept = cls; if (cls && cls.prototype && cls.prototype.indexEdges) cls.prototype.indexEdges = empty; } }); })();"""
 STOP_KINDS = "['core', 'constellation', 'star', 'artefact']"
 TAB_STOPS = "() => TauExplorer.graph.tabStops().filter(s => " + STOP_KINDS + ".includes(s.kind)).map(s => [s.id, s.kind, s.label])"
 # At rest: the SVG's names measured (its marks follow every render), GL's stops refreshed (none pending).
@@ -3422,6 +3418,12 @@ SVG_HIT = """id => { const g = TauExplorer.graph, u = g.universe, n = u.byId.get
   return null; }"""
 
 
+# The SVG page without links, as the equivalence checker's scope picking has it: its Tab order is then the marks'.
+NO_LINKS = """(() => { let kept;
+  const empty = () => ({ star: new Map(), constellation: new Map(), related: new Map(), artefact: new Map() });
+  Object.defineProperty(window, 'TauGraph', { configurable: true, get: () => kept, set: cls => { kept = cls; if (cls && cls.prototype && cls.prototype.indexEdges) cls.prototype.indexEdges = empty; } }); })();"""
+
+
 def picking_pages(browser, viewport, coarse=False, ratio=1):
     pages = []
     for renderer in ('svg', 'gl'):
@@ -3484,11 +3486,12 @@ def picking_compare(name, svg, gl, test=None, record_it=True):
     edge_s, edge_g = (svg.evaluate(PICKS, pts), gl.evaluate(PICKS, pts)) if pts else ([], [])
     for p, a, b in zip(edge_points, edge_s, edge_g):
         if a != b: problems.append(['edge', *p, a, b])
-    # Names, GL against itself: inside its own boxes (with the band) .3 px from each edge, the name; outside, not it.
-    own = gl.evaluate(NAME_RECTS)
+    # Names, GL against itself: inside its own boxes (with the band, half a pixel times the box's fit as pick.js has it)
+    # .3 px from each edge, the name; outside, not it.
+    own, fit = gl.evaluate(NAME_RECTS), gl.evaluate("() => TauExplorer.graph.boxFit().fit")
     name_points = []
     for rx, ry, w, h, id_ in own:
-        b = .5
+        b = .5 * fit
         for inside, (px, py) in ((True, (rx - b + .3, ry + h / 2)), (False, (rx - b - .3, ry + h / 2)), (True, (rx + w + b - .3, ry + h / 2)), (False, (rx + w + b + .3, ry + h / 2)),
                                  (True, (rx + w / 2, ry - b + .3)), (False, (rx + w / 2, ry - b - .3)), (True, (rx + w / 2, ry + h + b - .3)), (False, (rx + w / 2, ry + h + b + .3))):
             name_points.append((px, py, inside, id_))
@@ -4637,7 +4640,7 @@ def live_timing(browser):
     numbers['livetiming export'] = exported
     ops = sorted(o for _, o in exported['live'])
     ex = sorted(o for o in exported['exported'] if o is not None and o > 0)
-    record('Livetiming: the export\'s circles\' opacities equal debugState().live within .02', len(ops) == len(ex) and all(abs(a - b) <= .02 for a, b in zip(ops, ex)), exported)
+    record('Livetiming: the export\'s circles\' opacities equal debugState().live within .02', len(ops) > 0 and len(ops) == len(ex) and all(abs(a - b) <= .02 for a, b in zip(ops, ex)), exported)
     ctx_gl.close()
     # Reduced motion: no frame in 2 s.
     (ctx_gl, gl), = live_pages(browser, {'width': 1440, 'height': 900}, 1, 'reduce', renderers=('gl',))
@@ -5080,6 +5083,23 @@ def disk_pointer(browser):
         record('Disk stops %s: GL\'s tab stops are the SVG\'s (ids, kinds, names, order; %d stops, %d items first)' % (label, len(a), items),
                a == b and items > 0 and all(s[1] == 'mathlib' for s in a[:items]), {'first difference at': first, 'svg': a[first:first + 3] if first is not None else None, 'gl': b[first:first + 3] if first is not None else None, 'counts': [len(a), len(b)]})
         record('Disk stops %s: GL\'s flush (tabStops) took under 50 ms' % label, took[0] < 50, round(took[0], 1))
+    # After a pan at the fine scale: on the SVG page the items that stay keep their places in the DOM (its Tab order) and
+    # those coming into view are added after them (a join appends what enters); GL's stops follow the same order.
+    kept = svg.evaluate(TAB_STOPS_ALL)
+    for page in (svg, gl):
+        page.evaluate("() => { const g = TauExplorer.graph, c = g.captureCamera(); g.restoreCamera({ ...c, x: c.x - 360, y: c.y - 220 }); }")
+        settle(page, 400, quiet=True)
+    a, b = svg.evaluate(TAB_STOPS_ALL), gl.evaluate(TAB_STOPS_ALL)
+    listed = svg.evaluate("() => TauExplorer.graph.debugState({ disk: true }).disk.items.map(i => i.id)")
+    ia, ib = [s[0] for s in a if s[1] == 'mathlib'], [s[0] for s in b if s[1] == 'mathlib']
+    before = {s[0] for s in kept if s[1] == 'mathlib'}
+    first = next((i for i, (p, q) in enumerate(zip(ia, ib)) if p != q), None if len(ia) == len(ib) else min(len(ia), len(ib)))
+    info = {'items': len(ia), 'kept': sum(1 for i in ia if i in before), 'entered': sum(1 for i in ia if i not in before),
+            'svg in the list\'s order': ia == [i for i in listed if i in set(ia)], 'first difference at': first,
+            'svg': ia[first:first + 3] if first is not None else None, 'gl': ib[first:first + 3] if first is not None else None}
+    numbers['disk stops after a pan'] = info
+    record('Disk stops after a pan at the fine scale: GL\'s tab stops are the SVG\'s (kept items first, then those that came into view)',
+           a == b and info['kept'] > 0 and info['entered'] > 0, info)
     # A landmark's stop focused: its item hovered with its ring; Enter selects it; the disk stays open.
     pick = gl.evaluate("() => TauExplorer.graph.debugState({ disk: true }).disk.items.filter(i => i.tier === 1)[5].id")
     got = []
