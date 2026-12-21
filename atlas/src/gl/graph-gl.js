@@ -37,13 +37,11 @@
       this.isCoarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
       this.showReferences = false; this.lastFocus = null; this.busy = false;
       this.selectedLinkId = null; this.hoveredLinkId = null; this.diskAnimating = false;
-      this.liveItems = []; this.liveClocks = new Map(); this.landedCounts = new Map(); this.progressValues = new Map();
+      this.liveItems = []; this.liveClocks = new Map(); this.landedCounts = new Map(); this.landedOwners = new Map(); this.progressValues = new Map();
       this.frames = 0; this.draws = 0; this.lastFrameMs = 0; this.lost = false; this.failed = null;
       this.loop = new TauGL.FrameLoop(part => this.render(part));
       // Whatever fails from here on, the box is left as it was and the context let go, for the SVG renderer.
       try { this.build(container, canvas); } catch (error) { this.destroy(); throw error; }
-      // ?timing in the address: the frames' phases timed from the start, a report after each burst (timing).
-      if (/[?&]timing(?:[=&]|$)/.test(location.search)) this.timing('auto');
     }
     build(container, canvas) {
       // Compiled before anything is attached, for the same reason.
@@ -478,7 +476,7 @@
       this.ruleInner = guides ? (this.diskState === 'open' && universe.disk ? Math.max(guides.inner, universe.disk.outer) : guides.inner) : undefined;
       this.scene = TauGLScene.pack(universe, node => this.progressOf(node));
       this.scene.landed = TauGLScene.packLanded(universe, this.landedCounts.size ? this.landedOwnerCounts() : new Map());
-      this.marksVersion = this.progressVersion; this.visibleMarks = null;
+      this.marksVersion = this.progressVersion; this.visibleMarks = null; this.keptLists = null;
       this.scene.markData = TauGLScene.packMarks(this.scene.marks, node => this.progressOf(node), node => this.unlockedOf(node));
       if (!this.lost) this.upload();
       if (settings.camera) this.restoreCamera(settings.camera);
@@ -651,102 +649,8 @@
       return this;
     }
 
-    // ----- timing (a diagnostic, off unless asked for) ------------------------------------------------------------------
-    // graph.timing() starts timing each frame's phases (main-thread ms) and, where EXT_disjoint_timer_query_webgl2 is
-    // offered, the GPU's ms for the whole frame (graph.timing('passes'): the GPU's ms for each draw pass instead);
-    // graph.timingReport(n) prints and returns the last n frames' mean, 90th percentile and largest ms per phase, the
-    // slowest frames whole, and the gaps between animation frames; graph.timing(false) stops. An address with ?timing
-    // starts it with the page, and a report is printed to the console after each burst of frames. Nothing of it runs
-    // while it is off.
-    timing(mode = true) {
-      const t = this.timingState;
-      if (t) { t.undo.forEach(f => f()); if (t.ext) t.pending.forEach(([, q]) => this.gl.deleteQuery(q)); cancelAnimationFrame(t.raf); clearInterval(t.timer); if (t.observer) t.observer.disconnect(); this.timingState = null; }
-      if (!mode) return;
-      const gl = this.gl, ext = gl.getExtension('EXT_disjoint_timer_query_webgl2'), passes = mode === 'passes';
-      const st = this.timingState = { mode, ext: !!ext, frames: [], gaps: [], long: [], pending: [], undo: [], current: null, raf: 0, timer: 0, lastAt: 0, printedAt: 0 };
-      const wrap = (owner, name, key, gpu) => {
-        const original = owner[name], own = Object.prototype.hasOwnProperty.call(owner, name);
-        if (typeof original !== 'function' || original.timed) return;
-        const timed = function (...args) {
-          const frame = st.current, started = performance.now();
-          let query = null;
-          if (gpu && passes && ext && frame && !frame.query) { query = gl.createQuery(); gl.beginQuery(ext.TIME_ELAPSED_EXT, query); frame.query = query; }
-          try { return original.apply(this, args); } finally {
-            if (query) { gl.endQuery(ext.TIME_ELAPSED_EXT); frame.query = null; st.pending.push([frame, query, 'gpu ' + key]); }
-            if (frame) frame[key] = (frame[key] || 0) + performance.now() - started;
-          }
-        };
-        timed.timed = true; owner[name] = timed;
-        st.undo.push(() => { if (own) owner[name] = original; else delete owner[name]; });
-      };
-      const wrapPrograms = () => {
-        const p = this.programs;
-        if (!p || st.programs === p) return;
-        st.programs = p;
-        for (const [name, program] of Object.entries(p)) for (const way of ['draw', 'drawFigures', 'drawRoutes', 'fill', 'upload']) wrap(program, way, name + '.' + way, way.startsWith('draw'));
-        if (this.mapCopy) wrap(this.mapCopy, 'copy', 'copy', true);
-        if (this.textAtlas) wrap(this.textAtlas, 'frame', 'atlas.frame', false);
-      };
-      ['frameCamera', 'galaxyTable', 'markColours', 'markPass', 'linkPass', 'cardPass', 'markHighlight', 'diskPass', 'drawDisk', 'namesPass', 'solveNames', 'pickFrame', 'topPass', 'livePass', 'hoverFrame', 'stopsFrame', 'refreshStops', 'sliceStops', 'scheduleFocus']
-        .forEach(name => wrap(this, name, name, false));
-      const render = this.render;
-      this.render = function (part) {
-        if (st.current) return render.call(this, part);
-        wrapPrograms();
-        const frame = st.current = { at: performance.now(), part: part === 'top' && !this.loop.map && this.mapValid ? 'top' : 'map' };
-        let query = null;
-        if (!passes && ext) { query = gl.createQuery(); gl.beginQuery(ext.TIME_ELAPSED_EXT, query); }
-        try { return render.call(this, part); } finally {
-          if (query) { gl.endQuery(ext.TIME_ELAPSED_EXT); st.pending.push([frame, query, 'gpu frame']); }
-          frame.total = performance.now() - frame.at; st.current = null;
-          const f = this.lastFrame, sun = this.scene && this.scene.sun;
-          if (f && sun) frame.sunPx = Math.round(sun.r * f.k);
-          frame.k = +this.transform.k.toPrecision(4);
-          st.frames.push(frame); if (st.frames.length > 2000) st.frames.splice(0, 1000);
-          st.lastAt = performance.now();
-        }
-      };
-      st.undo.push(() => { delete this.render; });
-      const tick = now => {
-        st.pending = st.pending.filter(([frame, query, key]) => {
-          if (!gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) return true;
-          if (!gl.getParameter(ext.GPU_DISJOINT_EXT)) frame[key] = (frame[key] || 0) + gl.getQueryParameter(query, gl.QUERY_RESULT) / 1e6;
-          gl.deleteQuery(query); return false;
-        });
-        if (st.lastRaf) { st.gaps.push([now, now - st.lastRaf]); if (st.gaps.length > 4000) st.gaps.splice(0, 2000); }
-        st.lastRaf = now; st.raf = requestAnimationFrame(tick);
-      };
-      st.raf = requestAnimationFrame(tick);
-      try { st.observer = new PerformanceObserver(list => list.getEntries().forEach(e => st.long.push([e.startTime, e.duration]))); st.observer.observe({ entryTypes: ['longtask'] }); } catch (error) { st.observer = null; }
-      // After each burst of frames (none for 1.5 s), its report.
-      if (mode === 'auto') st.timer = setInterval(() => { if (st.lastAt > st.printedAt && performance.now() - st.lastAt > 1500) { st.printedAt = performance.now(); this.timingReport(st.frames.filter(f => f.at > st.burstFrom).length || 120); st.burstFrom = st.printedAt; } }, 500);
-      st.burstFrom = performance.now();
-      console.info('Atlas GL timing on' + (ext ? '' : ' (no GPU timer on this browser)') + ': zoom, then TauExplorer.graph.timingReport()');
-    }
-    timingReport(n = 120) {
-      const st = this.timingState;
-      if (!st) { console.info('Atlas GL timing is off: TauExplorer.graph.timing() starts it'); return null; }
-      const frames = st.frames.slice(-n), from = frames.length ? frames[0].at : performance.now();
-      const pct = (list, p) => { const s = list.slice().sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.round(p * (s.length - 1)))] : 0; };
-      const keys = [...new Set(frames.flatMap(f => Object.keys(f).filter(k => typeof f[k] === 'number' && !['at', 'sunPx', 'k'].includes(k))))];
-      const table = {};
-      for (const key of keys) {
-        const list = frames.map(f => f[key] || 0), mean = list.reduce((a, b) => a + b, 0) / (list.length || 1);
-        table[key] = { mean: +mean.toFixed(2), p90: +pct(list, .9).toFixed(2), max: +Math.max(0, ...list).toFixed(2) };
-      }
-      const gaps = st.gaps.filter(([at]) => at >= from).map(([, gap]) => gap);
-      const slowest = frames.slice().sort((a, b) => b.total - a.total).slice(0, 5).map(f => Object.fromEntries(Object.entries(f).filter(([k, v]) => typeof v === 'number' && k !== 'at' && (v >= .5 || k === 'sunPx' || k === 'k')).map(([k, v]) => [k, +v.toFixed(2)])));
-      const report = { frames: frames.length, mapFrames: frames.filter(f => f.part === 'map').length, gpuTimer: st.ext, mode: st.mode,
-        animationFrameGaps: { count: gaps.length, p50: +pct(gaps, .5).toFixed(1), p90: +pct(gaps, .9).toFixed(1), max: +Math.max(0, ...gaps).toFixed(1), over34: gaps.filter(g => g > 34).length },
-        longTasks: st.long.filter(([at]) => at >= from).map(([, d]) => Math.round(d)), phases: table, slowest };
-      console.log('Atlas GL timing over the last ' + frames.length + ' frames (ms); animation frame gaps', report.animationFrameGaps, 'long tasks', report.longTasks);
-      console.table(table);
-      console.log('The slowest frames (ms; sunPx: the sun\'s radius on screen, k: the zoom)'); console.table(slowest);
-      return report;
-    }
-
-    // TauGraph's debugState with what this step knows: no marks or names are drawn, so the visible counts are 0 and
-    // labelBoxes is empty. gl: the renderer's own figures (frames drawn, draw calls in the last, its time in ms).
+    // TauGraph's debugState, from the last frame drawn (a frame due, or names not yet placed for the camera, are drawn
+    // first: labelBoxes). gl: the renderer's own figures (frames drawn, draw calls in the last, its time in ms).
     debugState(options) {
       const universe = this.universe || { galaxies: [], constellations: [], stars: [], planets: [], routes: [] }, k = this.transform.k;
       // What the last frame's pass drew (pass.js); its lists are indices into the scene's marks.
@@ -925,7 +829,6 @@
     destroy() {
       if (this.destroyed) return;
       this.destroyed = true; this.loop.stop(); cancelAnimationFrame(this.revealJob);
-      if (this.timingState) this.timing(false);
       clearTimeout(this.focusTimer); clearTimeout(this.lostTimer); clearTimeout(this.diskTimer); clearTimeout(this.pressTimer); clearTimeout(this.stopsTimer); clearTimeout(this.liveTimer);
       if (this.stopsIdle && window.cancelIdleCallback) window.cancelIdleCallback(this.stopsIdle);
       if (this.idleNamesJob) { if (this.idleNamesTimer) clearTimeout(this.idleNamesJob); else if (window.cancelIdleCallback) window.cancelIdleCallback(this.idleNamesJob); }

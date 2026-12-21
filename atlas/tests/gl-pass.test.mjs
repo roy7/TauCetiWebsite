@@ -15,6 +15,7 @@ const window = {};
 vm.runInNewContext(readFileSync(join(ROOT, 'atlas/src/gl/pass.js'), 'utf8'), {window});
 const {run, SHOWN, RESOLVED, EDGE} = window.TauGLPass;
 const fixture = JSON.parse(readFileSync(join(ROOT, 'atlas/tests/fixtures/gl/pass.json'), 'utf8'));
+test('the fixture is of the shape this test reads (version 1)', () => assert.equal(fixture.version, 1, 'fixture of another version: re-record with atlas/tests/record_gl_pass_fixture.py'));
 
 // The fixture's lists as the typed arrays scene.js's layoutMarks makes.
 function inputs(f) {
@@ -41,9 +42,10 @@ for (const camera of fixture.cameras) {
       assert.deepEqual(Array.from(lists[key], i => ids[key][i]), camera[key], `${camera.name}: ${key}`);
     }
     // The flags say the same: each roadmap shown (and resolved), each layer and paper shown, and nothing else.
-    const shown = new Set(lists.roadmaps), resolved = new Set(lists.resolved), stars = new Set(lists.stars);
+    const shown = new Set(lists.roadmaps), resolved = new Set(lists.resolved), stars = new Set(lists.stars), papers = new Set(lists.artefacts);
     for (let c = 0; c < f.roadmaps.ids.length; c++) assert.equal(flags[c * 2], shown.has(c) ? SHOWN | (resolved.has(c) ? RESOLVED : 0) : 0);
     for (let s = 0; s < f.stars.ids.length; s++) assert.equal(flags[(pass.offsets.stars + s) * 2], stars.has(s) ? SHOWN : 0);
+    for (let a = 0; a < f.artefacts.ids.length; a++) assert.equal(flags[(pass.offsets.artefacts + a) * 2], papers.has(a) ? SHOWN : 0);
   });
 }
 
