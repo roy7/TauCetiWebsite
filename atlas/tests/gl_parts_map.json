@@ -6,7 +6,7 @@
   "base pictures": ["screenshots", "clouds", "pixels", "export", "fallback", "marks-core", "marks-deep", "marks-variants"],
   "mark pictures": ["marks-core", "marks-deep", "marks-variants", "screenshots", "clouds", "export", "fallback"],
   "name pictures": ["names-place", "names-more", "names-atlas", "namepix", "export", "fallback"],
-  "pointer": ["fallback", "session"]
+  "pointer": ["picking", "fallback", "session", "hovercost"]
  },
  "files": {
   "src/gl/program-dust.js": ["base pictures"],
@@ -20,9 +20,12 @@
   "src/gl/program-star.js": ["mark pictures"],
   "src/gl/program-artefact.js": ["mark pictures"],
   "src/gl/program-names.js": ["name pictures"],
-  "src/gl/text-atlas.js": ["name pictures", "namestiming"],
-  "src/gl/name-styles.js": ["name pictures"],
-  "src/gl/names.js": ["name pictures", "namestiming"],
+  "src/gl/text-atlas.js": ["name pictures", "picking", "namestiming"],
+  "src/gl/name-styles.js": ["name pictures", "picking"],
+  "src/gl/names.js": ["name pictures", "picking", "namestiming"],
+  "src/gl/pick.js": ["pointer"],
+  "src/gl/hover.js": ["pointer"],
+  "src/gl/tooltip.js": ["pointer"],
   "tests/validate_gl_browser.py": "by_function",
   "tests/validate_equivalence_browser.py": "by_function"
  },

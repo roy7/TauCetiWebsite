@@ -41,7 +41,7 @@ Recorded SVG references (svg_tape.py): --svg-refs MODE (auto, record, use, off; 
 --svg-refs-check N picks N of the parts at random (GL suite parts that do not always run live) and has each check its
 played-back SVG references against a live run (validate_gl_browser.py --svg-refs-check 1).
 
-Timing parts (TIMING_PARTS: namestiming) measure milliseconds of the page's main thread and must
+Timing parts (TIMING_PARTS: hovercost, namestiming) measure milliseconds of the page's main thread and must
 run on a quiet machine: they are not in the default list; --with-timing runs them one at a time after the others
 have ended, and --parts timing runs them alone (one at a time).
 
@@ -72,7 +72,7 @@ from pathlib import Path
 # cores: marks 1428 s, screenshots 1089, clouds 1006, pixels 539, camera 285, export 284, fallback 134, session 104,
 # shapes 12; names 2446 at 6 processes, 2026-12-15). marks runs as its three pieces, names as two; names timing and hover
 # cost are timing parts (TIMING_PARTS).
-PARTS = ['names-more', 'names-place', 'names-atlas', 'clouds', 'screenshots', 'namepix', 'marks-variants', 'marks-core', 'marks-deep', 'pixels', 'export', 'camera',
+PARTS = ['names-more', 'names-place', 'names-atlas', 'clouds', 'screenshots', 'namepix', 'marks-variants', 'marks-core', 'marks-deep', 'pixels', 'picking', 'export', 'camera',
          'fallback', 'session', 'shapes']
 # The parts of links, the link card and open pull requests' stars: --parts link-parts.
 PARTS_LINKS = []
@@ -82,7 +82,7 @@ PARTS_DISK = []
 # --gpu]: GL's sticky focus option, on and off against SVG; passes when its exit status is 0). In the full run.
 OTHER_PARTS = []
 # Timing checks: run alone, one at a time (--with-timing, --parts timing).
-TIMING_PARTS = ['namestiming']
+TIMING_PARTS = ['hovercost', 'namestiming']
 ALIASES = {'link-parts': PARTS_LINKS, 'disk-parts': PARTS_DISK, 'timing': TIMING_PARTS}
 PIECES = {'marks': ['marks-core', 'marks-deep', 'marks-variants'], 'names': ['names-place', 'names-more', 'names-atlas']}
 HERE = Path(__file__).resolve().parent
@@ -97,7 +97,7 @@ STAGGER = 2.5  # seconds between the first starts
 # --smoke: one camera's picture per layer (base map, clouds, marks, rings, names, links, open pull requests, the card),
 # one pick per tier (marks and names, links, live stars), the keyboard stops, one equivalence sequence. Each GL suite part
 # runs with --smoke (validate_gl_browser.py SMOKE_UNTIL: it ends after its first camera's checks).
-SMOKE_PARTS = ['screenshots', 'clouds', 'marks-core', 'namepix', 'names-place']
+SMOKE_PARTS = ['screenshots', 'clouds', 'marks-core', 'namepix', 'names-place', 'picking']
 
 
 def expand(parts, pieces=True):

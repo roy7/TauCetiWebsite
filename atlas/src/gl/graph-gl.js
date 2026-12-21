@@ -1,6 +1,6 @@
 /* TauGraphGL: the map drawn with WebGL2, behind the same surface as TauGraph, chosen with #renderer=gl in the address
    (app.js). It has: the context, its size and its loss, frames on demand, the camera and its gestures, the background
-   (the field, the sector map's guides and areas, their dust), the sun, the landed clouds, and export and print through the SVG renderer; the roadmaps' marks (routes, roadmaps, figures, layers' stars, papers), with the per-frame pass (pass.js); the names. The rest of the surface exists and keeps its state.
+   (the field, the sector map's guides and areas, their dust), the sun (which opens the disk on hover and click), the landed clouds, and export and print through the SVG renderer; the roadmaps' marks (routes, roadmaps, figures, layers' stars, papers), with the per-frame pass (pass.js); the names; picking (pick.js), hover, clicks and the cursor (hover.js) and the tooltip. The rest of the surface exists and keeps its state.
 
    The renderer never writes onto the universe's objects: its own records (progress, the stars' clocks) are kept
    here, so that an SVG graph built beside it, or after it, shares the universe safely. */
@@ -206,12 +206,117 @@
         listen(query, changed, true); this.unwatchRatio = () => listen(query, changed, false);
       };
       watchRatio();
+      // The pointer, presses and clicks: the hover machine (hover.js) is fed the DOM's events, and
+      // what it returns is applied (applyHover, clicked). Mouse events only: a tap's compatibility events hover and click
+      // as in SVG, a finger's drag gives none.
+      this.hover = TauGLHover.create(this.testHover);
+      // The tooltip (tooltip.js, 6), fed what is under the mouse after each move and frame.
+      this.tooltip = TauGLTooltip.create();
+      // On the window, in the capture phase, from the constructor: before d3-zoom's own per-gesture listener, which stops
+      // the event during a drag.
+      this.onMouseMove = event => {
+        if (this.destroyed) return;
+        this.coverMemo = null;
+        const m = this.hover;
+        const started = performance.now(), tap = event.target === canvas ? this.eventPick(event) : null;
+        m.lastMouse = [event.clientX, event.clientY]; m.hitAt = tap ? tap.at : this.exactOf(event);
+        if (tap) {
+          this.applyHover(TauGLHover.move(m, this.hoverView(), tap.hit, event.clientX, event.clientY, this.presentNow));
+          this.moveMs = performance.now() - started;
+          this.tooltipUpdate(true, event.clientX, event.clientY);
+        } else if (m.under) { this.applyHover(TauGLHover.out(m, this.hoverView(), false)); this.tooltip.out(); }
+      };
+      this.onMouseLeave = () => { this.pointerHit = null; if (!this.destroyed) { this.applyHover(TauGLHover.out(this.hover, this.hoverView(), true)); this.tooltip.out(); } };
+      this.presentNow = pick => TauGLPick.present(this.pickInput, pick);
+      // A press: its pick kept for the click; the press focus comes with the stops.
+      this.onMouseDown = event => {
+        if (this.destroyed || event.button) return;
+        clearTimeout(this.pressTimer);
+        this.tooltip.press();
+        this.freshFrame(); this.pressPoint = [event.clientX, event.clientY];
+        const pick = this.eventPick(event).hit;
+        TauGLHover.press(this.hover, pick);
+      };
+      // The release, wherever it is: its pick if on the canvas (a click may follow, in this task), else none (no click
+      // comes to the canvas). A release that no click uses is cleared at the next task.
+      this.onMouseUp = event => {
+        if (this.destroyed || event.button) return;
+        // A release where the press was (a click follows: d3-zoom stops the click of a press that moved) picks against
+        // the camera as it is; a pan drag's release keeps its frame, as the drag's moves did (hover.js, move).
+        const still = this.pressPoint && this.pressPoint[0] === event.clientX && this.pressPoint[1] === event.clientY;
+        this.pressPoint = null;
+        if (event.target === canvas && still) this.freshFrame();
+        TauGLHover.release(this.hover, event.target === canvas ? this.eventPick(event).hit : null, event.target === canvas);
+        clearTimeout(this.pressTimer);
+        this.pressTimer = setTimeout(() => TauGLHover.cancel(this.hover), 0);
+      };
+      // A click on the canvas: the action of the press's picks (hover.js, clickAction). d3-zoom stops the click that
+      // ends a drag. Within 700 ms of a pinch a mark's click is ignored, the background's is not (graph.js).
+      this.onClick = event => {
+        if (this.destroyed || event.target !== canvas) return;
+        clearTimeout(this.pressTimer);
+        this.freshFrame();
+        this.clicked(TauGLHover.click(this.hover, this.eventPick(event).hit, Date.now() < this.suppressClicksUntil));
+      };
+      this.onCancel = () => { this.held = null; this.pointerHit = null; clearTimeout(this.pressTimer); TauGLHover.cancel(this.hover); this.tooltip.hide(); };
+      this.onTooltipHide = () => this.tooltip.hide();
+      // Any key may open something over the resting mouse (a dialog): the remembered cover test (covered) is dropped.
+      this.onTabKey = event => { this.tooltip.hide(); this.coverMemo = null; };
+      document.addEventListener('keydown', this.onTabKey, true);
+      window.addEventListener('mousemove', this.onMouseMove, true);
+      // What lies over the resting mouse changed (Chrome's hover update after a layout change sends boundary events): the
+      // remembered cover test (covered) is dropped.
+      this.coverMemo = null;
+      this.onMouseOver = () => { this.coverMemo = null; };
+      window.addEventListener('mouseover', this.onMouseOver, true);
+      window.addEventListener('mouseup', this.onMouseUp, true);
+      window.addEventListener('blur', this.onCancel);
+      canvas.addEventListener('mousedown', this.onMouseDown);
+      canvas.addEventListener('click', this.onClick);
+      // A pinch is a camera gesture: the click a browser may synthesise after it is ignored for 700 ms (graph.js). These
+      // listen on the box, where the zoom does, so that what comes to lie over the canvas (the link card) is covered.
+      const box = this.container;
       this.gestureTouches = 0; this.suppressClicksUntil = 0; this.pointer = null; this.pointerAtTravel = null;
+      this.onTouchStart = event => { this.gestureTouches = Math.max(this.gestureTouches, event.touches.length); if (event.touches.length >= 2) this.suppressClicksUntil = Infinity; };
+      this.onTouchEnd = event => { if (event.touches && event.touches.length) return; if (this.gestureTouches >= 2) this.suppressClicksUntil = Date.now() + 700; this.gestureTouches = 0; };
       this.onBeforePrint = () => this.printStart(); this.onAfterPrint = () => this.printEnd();
       // Fonts loaded: every width measured again, every cell rasterised again, the names placed again.
       this.onFonts = () => { if (this.destroyed) return; this.measure.clear(); this.idleNamesFor = null; this.idleNamesQueue = null; this.fontsVersion++; if (this.textAtlas) this.textAtlas.reset(); this.atlasGeneration++; this.scheduleRender(); };
       if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', this.onFonts);
       window.addEventListener('beforeprint', this.onBeforePrint); window.addEventListener('afterprint', this.onAfterPrint);
+      // Where the pointer last moved over the box, of any kind (graph.js, 395-398): a travel records it (pointerResting).
+      this.onPointerMove = event => {
+        this.pointer = [event.clientX, event.clientY];
+        const at = this.pointerAtTravel;
+        if (!(at && Math.abs(event.clientX - at[0]) < 1.5 && Math.abs(event.clientY - at[1]) < 1.5)) this.pointerAtTravel = null;
+      };
+      // A click on the box itself: its press and release were not both on the canvas or both on the card (the card
+      // over the canvas): the selection is cleared, as the SVG's box listeners do (graph.js 370-381); a script's click on
+      // the box does nothing. Either way the canvas's kept press is let go (hover.js, boxClick).
+      this.onBoxDown = event => { this.boxPressed = event.target; this.boxReleased = null; };
+      this.onBoxUp = event => { this.boxReleased = event.target; };
+      this.onBoxCancel = () => { this.boxPressed = this.boxReleased = null; };
+      this.onBoxClick = event => {
+        const pointed = !!(this.boxPressed || this.boxReleased);
+        this.boxPressed = this.boxReleased = null;
+        if (this.destroyed || event.target !== box) return;
+        clearTimeout(this.pressTimer);
+        this.clicked(TauGLHover.boxClick(this.hover, pointed));
+      };
+      box.addEventListener('pointerdown', this.onBoxDown, true); box.addEventListener('pointerup', this.onBoxUp, true);
+      box.addEventListener('pointercancel', this.onBoxCancel, true); box.addEventListener('click', this.onBoxClick, true);
+      box.addEventListener('touchstart', this.onTouchStart, { passive: true, capture: true });
+      box.addEventListener('touchend', this.onTouchEnd, { passive: true, capture: true });
+      box.addEventListener('touchcancel', this.onTouchEnd, { passive: true, capture: true });
+      box.addEventListener('pointermove', this.onPointerMove, { passive: true });
+      // Chrome hit-tests a mouse event at the pointer's place in fractions of a pixel, and reports it in whole pixels
+      // (clientX); the pointer event just before it carries the fraction. Picks are made there (exactOf).
+      this.pointerHit = null;
+      this.onPointerHit = event => { this.pointerHit = [event.clientX, event.clientY]; };
+      for (const type of ['pointermove', 'pointerdown', 'pointerup']) box.addEventListener(type, this.onPointerHit, { passive: true, capture: true });
+      box.addEventListener('mouseleave', this.onMouseLeave);
+      box.addEventListener('wheel', this.onTooltipHide, { passive: true });
+      box.addEventListener('pointercancel', this.onCancel);
       // A scroll of the page or of any box round the chart, or of the visual viewport (a pinch-zoomed page), can move the
       // box off whole device pixels without a resize: a frame then places the canvas again (render). Only a scroll that
       // moved the box does (any other, of a list or a panel elsewhere on the page, leaves the map idle).
@@ -229,6 +334,15 @@
         window.removeEventListener('scroll', this.onScroll, { capture: true });
         if (viewport) { viewport.removeEventListener('scroll', this.onScroll); viewport.removeEventListener('resize', this.onScroll); }
         canvas.removeEventListener('webglcontextlost', this.onLost); canvas.removeEventListener('webglcontextrestored', this.onRestored);
+        canvas.removeEventListener('click', this.onClick); canvas.removeEventListener('mousedown', this.onMouseDown);
+        document.removeEventListener('keydown', this.onTabKey, true);
+        window.removeEventListener('mousemove', this.onMouseMove, true); window.removeEventListener('mouseover', this.onMouseOver, true); window.removeEventListener('mouseup', this.onMouseUp, true); window.removeEventListener('blur', this.onCancel);
+        box.removeEventListener('pointerdown', this.onBoxDown, true); box.removeEventListener('pointerup', this.onBoxUp, true);
+        box.removeEventListener('pointercancel', this.onBoxCancel, true); box.removeEventListener('click', this.onBoxClick, true);
+        box.removeEventListener('mouseleave', this.onMouseLeave); box.removeEventListener('pointercancel', this.onCancel); box.removeEventListener('wheel', this.onTooltipHide);
+        box.removeEventListener('touchstart', this.onTouchStart, { capture: true }); box.removeEventListener('touchend', this.onTouchEnd, { capture: true });
+        box.removeEventListener('touchcancel', this.onTouchEnd, { capture: true }); box.removeEventListener('pointermove', this.onPointerMove);
+        for (const type of ['pointermove', 'pointerdown', 'pointerup']) box.removeEventListener(type, this.onPointerHit, { capture: true });
         window.removeEventListener('beforeprint', this.onBeforePrint); window.removeEventListener('afterprint', this.onAfterPrint);
         if (document.fonts && document.fonts.removeEventListener) document.fonts.removeEventListener('loadingdone', this.onFonts);
         listen(this.forcedColours, this.forcedChanged, false); if (this.unwatchRatio) this.unwatchRatio();
@@ -242,6 +356,122 @@
       if (this.destroyed || this.failed === reason || (this.failed && reason !== 'context lost')) return;
       this.failed = reason;
       if (this.options.onFail) this.options.onFail(reason);
+    }
+
+    // ----- hover, clicks, cursor -----------------------------------------------------------------------------
+    // The graph's state as the hover rules read it.
+    hoverView() { return { hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId, diskState: this.diskState, isCoarse: this.isCoarse, pointerAtTravel: this.pointerAtTravel, dragging: !!this.dragging, stale: this.frameStale(), overHovered: this.overHoveredFn || (this.overHoveredFn = (x, y) => this.overHovered(x, y)), sticky: !!this.stickyFocus }; }
+    // A press, release or click picks against the chart as it is, as the SVG page's hit test does at the event: when the
+    // last drawn frame lags the camera (a travel's step came after it) the frame is drawn now; when the box was laid out
+    // at another size since the last fit (a panel opened beside the chart by a double click's first click, the box's
+    // ResizeObserver not yet called), the point is taken through the map's viewBox as the SVG page shows it until then
+    // (the old size scaled into the new box and centred: relaid, until the next fit). With sticky focus the canvas as
+    // shown is the rule (the old frame unscaled where it was, until the observer's fit draws the new one): no relaid.
+    // A pan drag's moves and release are picked as before (hover.js, move).
+    freshFrame() {
+      if (this.destroyed) return;
+      if (this.frameStale()) this.render();
+      if (this.stickyFocus) return;
+      const box = this.container.getBoundingClientRect(), [w, h] = this.box || [0, 0];
+      if (!(w > 0 && h > 0 && box.width > 0 && box.height > 0) || (box.width === w && box.height === h)) return;
+      const old = this.boxFit(), s = Math.min(box.width / this.width, box.height / this.height);
+      this.relaid = { left: box.left, top: box.top, s, x: (box.width - this.width * s) / 2, y: (box.height - this.height * s) / 2, old };
+    }
+    // Whether the last drawn frame (what picking reads) lags the camera: a pan's move came after it.
+    frameStale() { const c = this.pickInput && this.pickInput.camera, t = this.transform; return !!c && (c.x !== t.x || c.y !== t.y || c.k !== t.k); }
+    // graph.js, overHovered (2345-2352), copied as it is (no fit term): whether the client point is over the hovered
+    // object, at least ten pixels round its centre; the box's place is the frame's (frameRect).
+    overHovered(clientX, clientY) {
+      const node = this.hoveredId && this.universe ? this.universe.byId.get(this.hoveredId) : null;
+      if (!node || !Number.isFinite(node.x)) return false;
+      const box = this.frameRect || this.container.getBoundingClientRect(), t = this.transform;
+      return Math.hypot(clientX - (box.left + node.x * t.k + t.x), clientY - (box.top + node.y * t.k + t.y)) <= Math.max((node.r || 0) * t.k, 10) + 2;
+    }
+    // What the machine returned: the hover set (and a frame), the disk peeked or closed; the cursor follows what is under.
+    applyHover(w) {
+      if (w && w.changed) {
+        if (w.hoveredId !== this.hoveredId || w.hoveredLinkId !== this.hoveredLinkId) { if (w.hoveredId !== this.hoveredId) this.focusHover = false; this.hoveredId = w.hoveredId; this.hoveredLinkId = w.hoveredLinkId; this.scheduleRender(); }
+        if (w.disk) this.setDisk(w.disk);
+      }
+      const cursor = TauGLHover.cursorOf(this.hover.under);
+      if (cursor !== this.cursorShown) { this.canvas.style.cursor = cursor; this.cursorShown = cursor; }
+    }
+    // An object chosen on the map (a click, a tap, Enter on its stop; not the card's ends, which open theirs at once):
+    // with sticky focus one not yet selected is only selected where the camera is (the page's onPick), the selected one
+    // opened (onSelect: the page travels to it); without, onSelect as graph.js (hover.js, chooseAction).
+    choose(node, pointer) {
+      if (!node) return;
+      const how = TauGLHover.chooseAction(this.stickyFocus, node.id, this.selectedId, !!this.options.onPick);
+      if (how === 'pick') {
+        this.options.onPick(node);
+      } else if (this.options.onSelect) this.options.onSelect(node);
+    }
+    // A click's action (hover.js, clickAction), as graph.js's handlers act.
+    clicked(action) {
+      if (!action || !this.universe) return;
+      if (action.select !== undefined) this.choose(this.universe.byId.get(action.select), true);
+      else if (action.zoomTo !== undefined) this.zoomTo(action.zoomTo);
+      else if (action.toggleDisk) this.toggleDisk();
+      else if (action.open !== undefined) { if (action.open) window.open(action.open, '_blank', 'noopener'); }
+      else if (action.clear) this.select(null, true);
+    }
+    // The pick at a client point, through the box's place as the last frame placed it (frameRect), read afresh only
+    // before the first frame.
+    // Where Chrome hit-tested a mouse event: the fractional place of the pointer event before it, when that is the same
+    // whole pixel, else the event's own. A mouse event's clientX is the pointer's cut to a whole number (measured on
+    // Chrome, mouse and touch: 100.7 and 100.2 give 100, 99.999 gives 99), so the pointer's place is kept only when it
+    // cuts to the event's. Dropped when the mouse leaves the box, on pointercancel and on blur.
+    exactOf(event) {
+      const p = this.pointerHit;
+      return p && Math.trunc(p[0]) === event.clientX && Math.trunc(p[1]) === event.clientY ? p : [event.clientX, event.clientY];
+    }
+    // A mouse event's place and pick: { at (client px), hit }. A tap's events (from touch: sourceCapabilities.firesTouchEvents)
+    // whose place picks nothing go where Blink's touch adjustment moves them on the SVG page (pick.js, adjust), and are
+    // picked there (that place kept as the mouse's, hitAt, for the frames after). Mouse and pen events are picked where
+    // they are.
+    // The events come to the canvas (their target), so nothing lies over the point: no cover test there. The place a
+    // tap is moved to may lie under the page's controls: tested.
+    eventPick(event) {
+      const at = this.exactOf(event), hit = this.pickClient(at[0], at[1], event.target !== this.canvas);
+      const caps = event.sourceCapabilities, input = this.pickInput;
+      // Blink adjusts every tap, but one that picks something stayed on it in all but 1 of 1370 measured taps; one on a
+      // disk item is moved as often as not (pick.js, tap, adjust).
+      if ((hit && hit.tier !== 'disk') || !(caps && caps.firesTouchEvents) || !input || (this.testPick && this.testPick.noTouchAdjust)) return { at, hit };
+      // pick.js tap's rule (Node-tested), with this page's own pick (its cover test) at the place the tap lands.
+      const rect = this.frameRect || this.container.getBoundingClientRect(), adj = TauGLPick.adjust(input, at[0] - rect.left, at[1] - rect.top);
+      if (!adj) return { at, hit };
+      return { at: [adj.x + rect.left, adj.y + rect.top], hit: this.pickAt(adj.x, adj.y) };
+    }
+    pickClient(clientX, clientY, cover = true) {
+      const r = this.relaid;
+      if (r) {
+        // The frame's point through the viewBox; the cover test at the pointer's own place.
+        const hit = this.pickAt(r.old.x + (clientX - r.left - r.x) / r.s * r.old.fit, r.old.y + (clientY - r.top - r.y) / r.s * r.old.fit, false);
+        if (!hit || !cover || (this.testPick && this.testPick.cover === false)) return hit;
+        const top = document.elementFromPoint(clientX, clientY);
+        return top && this.container.contains(top) ? hit : null;
+      }
+      const rect = this.frameRect || this.container.getBoundingClientRect();
+      return this.pickAt(clientX - rect.left, clientY - rect.top, cover);
+    }
+    // After a drawn frame (render): what lies under the resting mouse may have changed (a wheel, a travel, a re-made mark,
+    // the names placed again, a scroll that moved the box), and Chrome's hover update would see it. The geometry
+    // first; the page's layout (the cover test) only where the answer differs from what is under.
+    hoverFrame() {
+      const m = this.hover, at = m && m.lastMouse && (m.hitAt || m.lastMouse), rect = this.frameRect, input = this.pickInput;
+      if (!at || !rect || !input) return;
+      const x = at[0] - rect.left, y = at[1] - rect.top, [bw, bh] = this.box && this.box[0] > 0 ? this.box : [this.width, this.height];
+      if (!(x >= 0 && y >= 0 && x < bw && y < bh)) return;
+      const geo = TauGLPick.at(input, x, y);
+      if (TauGLHover.key(geo) === TauGLHover.key(m.under) && TauGLPick.present(input, m.under)) return;
+      this.applyHover(TauGLHover.frame(m, this.hoverView(), geo ? this.pickAt(x, y, 'resting') : null, this.presentNow));
+      this.tooltipUpdate(false);
+    }
+    // The tooltip's owner: what is under the mouse, if it has a title (roadmaps, layers, papers drawn, the sun with a
+    // disk; not names).
+    tooltipUpdate(moved, x, y) {
+      const under = this.hover.under, titled = under && (under.tier === 'roadmap' || under.tier === 'star' || under.tier === 'artefact' || under.tier === 'core' || under.tier === 'live');
+      this.tooltip.update(TauGLHover.key(under), titled ? this.tooltipOf(under.id) : null, moved, x, y, this.isCoarse);
     }
 
     // A camera gesture under way (d3-zoom keeps it on the box until its end event): a drag, a wheel's run, a pinch, a travel.
@@ -435,6 +665,7 @@
         const marks = this.markPass(frame);
         this.diskPass(frame);
         this.namesPass(frame);
+        this.pickFrame();
         const activeNode = this.universe.byId.get(this.activeId()), area = activeNode && activeNode.level === 'galaxy' ? this.scene.strokes.galaxyIndex.get(activeNode.id) : undefined;
         draws += p.field.draw(frame);
         draws += p.polar.draw(frame, 'guides', table);
@@ -465,6 +696,7 @@
       this.topFrames = (this.topFrames || 0) + 1;
       if (mapPart) { this.draws = draws; this.lastFrameMs = performance.now() - started; } else this.topMs = performance.now() - started;
       if (!mapPart) return;
+      this.hoverFrame();
       // The sector rules' inner end follows the disk while it opens or closes (setDisk): a frame each until it is there
       // (none asked for under a test clock: a check moves the clock and draws).
       const clock = this.now();
@@ -560,6 +792,24 @@
       this.solvedAt = { t, fit: this.boxFit() };
       this.solveVersion = (this.solveVersion || 0) + 1;
       return true;
+    }
+    // For picking: each name shown, in drawing order, its hit box in the box's px (graph.js's
+    // tau-label-hit: at the name's point, w × h, from -h + 3 above it or -font below), node id, kind, whether it takes the
+    // pointer (an area's or a field's name that is not a fallback), and the box's fit (for the stroke band, pick.js). In
+    // the camera and fit of the solve that placed them (solvedAt), so cached by solveVersion.
+    get nameHits() {
+      if (this.hitsVersion !== this.solveVersion) { this.hitsVersion = this.solveVersion; this.hitsList = this.nameState && this.namePlacement ? this.hitsOf(this.nameState, this.namePlacement) : []; }
+      return this.hitsList;
+    }
+    hitsOf(st, p) {
+      const out = [], at = this.solvedAt || { t: this.transform, fit: this.boxFit() }, t = at.t, fit = at.fit;
+      p.order.forEach(i => {
+        if (!p.shown[i]) return;
+        const r = st.records[i], w = p.w[i], h = p.h[i], a = p.anchor[i];
+        const x = p.x[i] * t.k + t.x - (a === 1 ? w / 2 : a === 2 ? w : 0), y = p.y[i] * t.k + t.y + (p.above[i] ? -h + 3 : -r.font);
+        out.push({ x: fit.x + x * fit.fit, y: fit.y + y * fit.fit, w: w * fit.fit, h: h * fit.fit, fit: fit.fit, id: r.nodeId, kind: r.kind, takesPointer: (r.kind === 'galaxy' || r.kind === 'field') && !p.fallback[i] });
+      });
+      return out;
     }
     // Each line of each name shown, in placement order (the drawing order): its raster face, line, pen in chart px, anchor
     // share, baseline offset (2.5: line i of n at -(n-1-i)(font+3) above, i(font+3) below) and colours.
@@ -694,6 +944,7 @@
       this.universe = universe; this.busy = false;
       // Every mark is made afresh: what was under the mouse is gone without a leave, and the next frame enters what
       // is there.
+      TauGLHover.reset(this.hover, null);
       this.selectedId = universe.byId.has(settings.selectedId) ? settings.selectedId : null;
       this.showReferences = !!settings.showReferences;
       this.progressVersion = (this.progressVersion || 0) + 1;
@@ -731,6 +982,8 @@
       const progress = values instanceof Map ? values : new Map(Object.entries(values || {}));
       progress.forEach((value, id) => { if (this.universe.byId.has(id)) this.progressValues.set(id, value); });
       this.progressVersion++;
+      // graph.js removes every roadmap, layer and paper mark: the one under the mouse is entered again at the next frame.
+      TauGLHover.reset(this.hover, ['roadmap', 'star', 'artefact']);
       this.scheduleRender();
       return this;
     }
@@ -854,6 +1107,128 @@
       const t = this.transform, k = t.k, x0 = -t.x / k, y0 = -t.y / k, w = this.width / k, h = this.height / k;
       return { x: x0 - w * margin, y: y0 - h * margin, w: w * (1 + 2 * margin), h: h * (1 + 2 * margin) };
     }
+    // ----- picking ----------------------------------------------------------------------------------------------
+    // The drawn frame as picking reads it (pick.js, at): its camera and fit, its lists and flags, the marks' arrays, the
+    // names as placed, made anew for every frame (pickVersion counts them). The marks' ids and the layers' progress flags
+    // are kept per scene and progress.
+    // The marks' ids by tier and each id's [tier, index], per scene.
+    markBase() {
+      const scene = this.scene, marks = scene.marks;
+      let base = this.pickBase;
+      if (!base || base.scene !== scene) {
+        base = this.pickBase = { scene, ids: { roadmaps: marks.roadmaps.map(d => d.id), stars: marks.stars.map(d => d.id), artefacts: marks.artefacts.map(d => d.id) },
+          index: new Map([].concat(marks.roadmaps.map((d, i) => [d.id, ['roadmap', i]]), marks.stars.map((d, i) => [d.id, ['star', i]]), marks.artefacts.map((d, i) => [d.id, ['artefact', i]]))) };
+      }
+      return base;
+    }
+    pickFrame() {
+      const scene = this.scene, marks = scene.marks, pass = marks.pass, base = this.markBase();
+      if (base.progressVersion !== this.progressVersion) { base.progressVersion = this.progressVersion; base.starProgress = Uint8Array.from(marks.stars, s => hasProgress({ progress: this.progressOf(s) }) ? 1 : 0); }
+      const t = this.transform, [bw, bh] = this.box || [0, 0];
+      this.pickInput = {
+        camera: { x: t.x, y: t.y, k: t.k }, fit: this.boxFit(), box: bw > 0 && bh > 0 ? [bw, bh] : [this.width, this.height], coarse: this.isCoarse,
+        lists: this.visibleMarks, flags: this.state.bytes, offsets: pass.offsets, roadmaps: pass.roadmaps,
+        stars: { x: pass.stars.x, y: pass.stars.y, r: pass.stars.r, nearest: pass.stars.nearest, progress: base.starProgress }, artefacts: pass.artefacts,
+        ids: base.ids, sun: scene.sun, disk: !!this.universe.disk, names: this.nameHits, diskItems: null, links: [], card: !!(this.card && this.card.shown), live: null, test: this.testPick || null, sticky: !!this.stickyFocus
+      };
+      this.pickVersion = (this.pickVersion || 0) + 1;
+      // The first pointer move on a page took 4.6 ms (software, hovercost; 3.4 of it the pick), the others well under 1:
+      // picking's and the hover rules' code run for the first time. One pick and one move of a scratch hover machine at
+      // rest after the first frame take that out of the first pointer move.
+      if (!this.pickWarm && window.requestIdleCallback) {
+        this.pickWarm = true;
+        window.requestIdleCallback(() => {
+          const input = this.pickInput;
+          if (!input || this.destroyed) return;
+          const x = input.box[0] / 2, y = input.box[1] / 2, hit = TauGLPick.at(input, x, y);
+          TauGLHover.cursorOf(TauGLHover.move(TauGLHover.create(), this.hoverView(), hit, -1, -1, pick => TauGLPick.present(input, pick)) && null);
+        });
+      }
+    }
+    // What takes the pointer at a point of the box (CSS px, its corner at 0, 0), from the last drawn frame (pick.js), as
+    // graph.js's pick finds it: { id, kind, tier, index }, or null. As graph.js's, nothing is found where something
+    // outside the box lies over the point (the page's controls, a dialog; testPick.cover false, a control, skips that).
+    // The page's layout is read only where the geometry found something. Kept for the same point and frame.
+    // cover false: the caller knows nothing lies over the point (an event whose target is the canvas); 'resting': the
+    // resting mouse's point after a frame (hoverFrame), whose cover test is remembered (covered).
+    pickAt(x, y, cover = true) {
+      const input = this.pickInput;
+      if (!input || this.destroyed) return null;
+      const cache = this.pickCache;
+      if (cache && cache.x === x && cache.y === y && cache.version === this.pickVersion && cache.cover === cover) return cache.hit;
+      const started = performance.now();
+      let hit = TauGLPick.at(input, x, y);
+      if (hit && cover && this.covered(x, y, cover === 'resting')) hit = null;
+      this.pickMs = performance.now() - started;
+      this.pickCache = { x, y, version: this.pickVersion, cover, hit };
+      return hit;
+    }
+    // Whether something outside the box lies over its point x, y (CSS px from its corner): the page's controls, a dialog.
+    // Through the frame's place of the box (frameRect), not a fresh layout read. remember (the resting mouse, hoverFrame):
+    // the answer is kept for the same client point until the next mouse event (coverMemo), so a mouse resting over a
+    // control above a mark costs one elementFromPoint, not one a frame.
+    covered(x, y, remember) {
+      if (this.testPick && this.testPick.cover === false) return false;
+      const box = this.frameRect || this.container.getBoundingClientRect(), cx = box.left + x, cy = box.top + y, memo = this.coverMemo;
+      if (remember && memo && memo.x === cx && memo.y === cy) return memo.covered;
+      const top = document.elementFromPoint(cx, cy), covered = !top || !this.container.contains(top);
+      if (remember) this.coverMemo = { x: cx, y: cy, covered };
+      return covered;
+    }
+    pick(x, y) { const hit = this.pickAt(x, y); return hit ? { id: hit.id, kind: hit.kind, tier: hit.tier } : null; }
+    // Where an object's mark is drawn, { x, y, r } in the box's pixels (graph.js, screenOf): the sun's disc while its
+    // corona is within the view and 15% round it; a roadmap's disc (1.12 r) once resolved, else its beacon; a layer's
+    // disc; a paper's diamond (6 px to its points); null when the last frame did not draw it.
+    screenOf(id) {
+      const u = this.universe, scene = this.scene;
+      if (!u || !scene || id == null) return null;
+      const t = this.transform, k = t.k, fit = this.boxFit(), at = (x, y, r) => ({ x: fit.x + (x * k + t.x) * fit.fit, y: fit.y + (y * k + t.y) * fit.fit, r: r * fit.fit });
+      const sun = scene.sun;
+      if (sun && id === sun.id) {
+        const rect = this.visibleRect(.15), reach = sun.r * 2.1;
+        return sun.x + reach > rect.x && sun.x - reach < rect.x + rect.w && sun.y + reach > rect.y && sun.y - reach < rect.y + rect.h ? at(sun.x, sun.y, sun.r * k) : null;
+      }
+      const drawn = this.drawnMark(id);
+      if (!drawn) return null;
+      const node = u.byId.get(id);
+      if (drawn.tier === 'roadmap') return at(node.x, node.y, drawn.resolved ? node.r * 1.12 * k : TauGLPick.roadmapBeaconR(node.r, !!node.unmapped, false, k) * k);
+      if (drawn.tier === 'star') return at(node.x, node.y, node.r * k);
+      return at(node.x, node.y, 6);
+    }
+    // An object's mark as the last frame drew it: { tier, index, resolved }, or null.
+    drawnMark(id) {
+      const base = this.pickBase, input = this.pickInput, where = base && base.scene === this.scene && base.index.get(id);
+      if (!where || !input) return null;
+      const [tier, index] = where, off = input.offsets[tier === 'roadmap' ? 'roadmaps' : tier === 'star' ? 'stars' : 'artefacts'], flag = input.flags[(off + index) * 2];
+      return flag & TauGLPass.SHOWN ? { tier, index, resolved: !!(flag & TauGLPass.RESOLVED) } : null;
+    }
+    // A paper's or roadmap's progress words as given with its progress ({ progress, progressLabel }), else its own
+    // (graph.js's setProgress writes progressLabel only for an object value).
+    progressLabelOf(node) {
+      const value = this.progressValues.get(node.id);
+      return value && typeof value === 'object' ? value.progressLabel : node.progressLabel;
+    }
+    // What an object is called (its mark's aria-label) and its tooltip (its <title>), kept per id for the progress known
+    // now (pick.js, labelOf, titleOf).
+    textsOf(id) {
+      if (this.textsVersion !== this.progressVersion || this.textsUniverse !== this.universe) { this.texts = new Map(); this.textsVersion = this.progressVersion; this.textsUniverse = this.universe; }
+      let texts = this.texts.get(id);
+      if (!texts) {
+        const node = this.universe.byId.get(id), progress = this.progressOf(node), label = this.progressLabelOf(node), normalize = TauGLNameStyles.normalizeText;
+        texts = { label: TauGLPick.labelOf(node, progress, label, normalize), title: TauGLPick.titleOf(node, progress, label, normalize) };
+        this.texts.set(id, texts);
+      }
+      return texts;
+    }
+    // The text the browser shows over an object as its tooltip (graph.js, tooltipOf): a roadmap's, layer's or paper's
+    // drawn in the last frame, the sun's while there is a disk; else null.
+    tooltipOf(id) {
+      const u = this.universe;
+      if (!u || id == null) return null;
+      if (u.core && id === u.core.id) return u.disk ? TauGLPick.SUN_TITLE : null;
+      return this.drawnMark(id) ? this.textsOf(id).title : null;
+    }
+
     // The same shape as TauGraph's captureState (graph.js): camera, selection, hover, references, disk, landed counts,
     // open pull requests and each star's state, age and time shown.
     // The open pull requests' stars' clock: graph.testClock (checks only) when set, else
