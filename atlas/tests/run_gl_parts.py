@@ -11,8 +11,8 @@ part fails). The run's own folder is made under --tmp DIR (default $TMPDIR, else
 folder where that path is too deep for Chrome): each part's temp folder there goes at the end, the logs stay (there,
 or in --logs DIR).
 
-Everyday runs. NEITHER IS A GATE: the full run (every part, the link parts and equivalence-links included) stays the
-gate before a commit goes out.
+Everyday runs. NEITHER IS A GATE: the full run (every part, the link and disk parts and equivalence-links included)
+stays the gate before a commit goes out.
   --changed [BASE]  the parts the files changed against BASE touch (select_gl_parts.py, the map gl_parts_map.json;
                     default BASE: the merge-base with origin/main, else main, else HEAD~1; A..B for two commits):
                     prints what was selected and why. A file not in the map, or a shared file, selects everything (every
@@ -68,7 +68,8 @@ folder that holds the page's atlas/ (from the page URL in SUITE ARGS). A shard t
 sequences unrun: those run again, each in a process of its own. Each sequence is reported as a part of its own
 (equivalence-links:SEQ) from the shard's --report; a sequence passed only with more than a tenth of its steps' names
 re-placed (Run.measured) fails, as it did when each sequence ran in a process of its own. equivalence-links:SEQ runs one
-sequence; equivalence-gl / equivalence-gl:SEQ the same for scope picking (no links, no disk items).
+sequence; equivalence-gl / equivalence-gl:SEQ the same for scope picking (no links, no disk items), and
+equivalence-disk / equivalence-disk:SEQ for scope disk (the links' sequences and the disk's).
 """
 import glob
 import json
@@ -93,7 +94,7 @@ PARTS = ['names-more', 'names-place', 'names-atlas', 'clouds', 'screenshots', 'n
 # The parts of links, the link card and open pull requests' stars: --parts link-parts.
 PARTS_LINKS = ['links', 'live', 'card', 'picking-links', 'stops-links', 'fboidentity', 'picking-live', 'linkmeasure', 'liveclock']  # longest first (software, 2026-12-16)
 # The Mathlib disk's parts: --parts disk-parts.
-PARTS_DISK = []
+PARTS_DISK = ['disk', 'disk-pointer']
 # Other browser checks run as parts of their own: sticky (validate_gl_sticky_browser.py SITE [--chrome GL_CHROME with
 # --gpu]: GL's sticky focus option, on and off against SVG; passes when its exit status is 0). In the full run.
 OTHER_PARTS = ['sticky']
@@ -111,13 +112,13 @@ EQUIVALENCE_LINKS = {'overview': 17, 'names': 22, 'stars': 11, 'focus': 14, 'sel
                      'same-frame': 7, 'hover-travel': 32, 'touch-hits': 49, 'pinch': 4, 'click-across': 36, 'focus-press': 12, 'keys': 13, 'tooltips': 11,
                      'tooltips-phone': 2, 'references': 9, 'paper-links': 16, 'link-card': 23, 'link-keys': 17, 'live': 13}
 # Scope disk: the links scope's and the disk's two sequences (their least step counts: the checker's own).
-EQUIVALENCE_DISK = {}
+EQUIVALENCE_DISK = {**EQUIVALENCE_LINKS, 'disk': 16, 'disk-active-items': 26}
 STAGGER = 2.5  # seconds between the first starts
 # --smoke: one camera's picture per layer (base map, clouds, marks, rings, names, links, open pull requests, the card),
 # one pick per tier (marks and names, links, live stars), the keyboard stops, one equivalence sequence. Each GL suite part
 # runs with --smoke (validate_gl_browser.py SMOKE_UNTIL: it ends after its first camera's checks).
 SMOKE_PARTS = ['screenshots', 'clouds', 'marks-core', 'highlight', 'namepix', 'names-place', 'picking', 'stops', 'links',
-               'picking-links', 'card', 'live', 'picking-live', 'equivalence-links:overview']
+               'picking-links', 'card', 'live', 'picking-live', 'disk', 'equivalence-links:overview']
 
 
 def expand(parts, pieces=True):

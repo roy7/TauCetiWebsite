@@ -35,10 +35,49 @@
     return tw.from + (tw.to - tw.from) * cubicInOut(t);
   }
 
+  // The items drawn (graph.js, collectDisk), in the disk's order, into out (an Int32Array of the items' count at least):
+  // nothing while closed; the landmarks, every item once the open disk overfills the chart (fine), and the item
+  // highlighted, whose centre at the target scale (open 1, peek .42; not the scale drawn mid-animation) lies within the
+  // view grown by 12 px. disk: scene.js packDisk; view: { state, k, rect (map units: the cull, graph.js's cullRect),
+  // width, height, active (an item index or -1) }. Returns { count, fine, scale }.
+  function list(disk, view, out) {
+    const result = { count: 0, fine: false, scale: 0 };
+    if (!disk || !view.state || view.state === 'closed') return result;
+    const open = view.state === 'open', scale = open ? 1 : DISK_PEEK, k = view.k, r = view.rect, m = 12 / k;
+    const fine = open && disk.outer * k >= Math.min(view.width, view.height) * 1.05;
+    const x0 = r.x, x1 = r.x + r.w, y0 = r.y, y1 = r.y + r.h, X = disk.x, Y = disk.y, T = disk.tier, active = view.active;
+    let n = 0;
+    for (let i = 0; i < disk.n; i++) {
+      if (!(T[i] === 1 || fine || i === active)) continue;
+      const x = X[i] * scale, y = Y[i] * scale;
+      if (x + m > x0 && x - m < x1 && y + m > y0 && y - m < y1) out[n++] = i;
+    }
+    result.count = n; result.fine = fine; result.scale = scale;
+    return result;
+  }
+  // A drawn item's core width (graph.js, diskCoreWidth): its base, grown (diskGrow) and 1.25 times while highlighted.
+  const grow = (k, diskK) => Math.max(1, Math.min(2.2, Math.sqrt(k / diskK)));
+  // The rings of a frame: the active and the selected item while drawn, each after its own item (its place in the list),
+  // in the list's order: [{ at (list position), item }], at most two.
+  function rings(listed, count, active, selected) {
+    const out = [];
+    if (active < 0 && selected < 0) return out;
+    for (let p = 0; p < count && out.length < 2; p++) { const i = listed[p]; if (i === active || i === selected) out.push({ at: p, item: i }); }
+    return out;
+  }
+
   // The disk's names' fade in (graph-gl.js, diskNameFade): their opacity NAME_FADE_MS after the opening's end (start),
   // linear from 0 to 1; 1 with no fade (start null).
   const NAME_FADE_MS = 180;
   const nameFade = (start, now) => start == null ? 1 : Math.min(1, Math.max(0, (now - start) / NAME_FADE_MS));
 
-  window.TauGLDisk = { DISK_PEEK, DISK_TIMES, look, tween, at, ruleAt, cubicOut, cubicInOut, NAME_FADE_MS, nameFade };
+  // A Lean name as a map label (graph.js, leanLabel), copied: verbatim, its last components, as many as say what it is.
+  const leanLabel = name => {
+    const parts = String(name).split('.');
+    let label = parts.pop();
+    while (parts.length && label.length < 14) label = parts.pop() + '.' + label;
+    return label.length > 34 ? '…' + label.slice(-33) : label;
+  };
+
+  window.TauGLDisk = { leanLabel,  DISK_PEEK, DISK_TIMES, look, tween, at, ruleAt, list, grow, rings, cubicOut, cubicInOut, NAME_FADE_MS, nameFade };
 })();

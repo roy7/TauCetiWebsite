@@ -116,6 +116,24 @@
       w.ray(g.b1, g.t0, g.r1, radii, angles, [3, 3, index, 0]);
     });
     ranges.outlines = [first, w.count() - first];
+    // The Mathlib disk (graph.js, drawDisk): its base, a filled circle (kind 4, its alpha
+    // .045), then a rule between neighbouring areas (kind 5, .14 between categories, else .06). Both are drawn at the
+    // disk's scale and opacity of the frame (uniforms): radii, and the base points, times the scale.
+    first = w.count();
+    const disk = universe.disk;
+    if (disk && universe.core) {
+      const R = disk.outer, n = RING_SEGMENTS * 2, radii = [0, 0, ...split(R)], sag = R * (1 - Math.cos(Math.PI / n));
+      // A fan of triangles from the centre (which no margin moves) to the outer circle's chords, pushed out by a margin
+      // and the chords' sagitta at draw time.
+      for (let j = 0; j < n; j++) {
+        const a0 = Math.PI * 2 * j / n, a1 = Math.PI * 2 * (j + 1) / n, info = [4, 0, 0, .045];
+        w.vertex(0, 0, 0, 0, 0, radii, [0, 0, 0, 0], info);
+        w.vertex(Math.cos(a0) * R, Math.sin(a0) * R, 1, 0, sag, radii, [0, 0, 0, 0], info);
+        w.vertex(Math.cos(a1) * R, Math.sin(a1) * R, 1, 0, sag, radii, [0, 0, 0, 0], info);
+      }
+      diskRules(disk).forEach(rule => w.ray(rule.angle, disk.inner, disk.outer, [...split(disk.inner), ...split(disk.outer)], [...split(rule.angle), 0, 0], [5, 0, 0, rule.major ? .14 : .06]));
+    }
+    ranges.disk = [first, w.count() - first];
     return { data: new Float32Array(w.values), ranges, galaxies, ruleInner: guides ? guides.inner : 0 };
   }
 
@@ -435,12 +453,59 @@
     return { routes, figures, galaxyIndex, areaRoutes, routePaint: Float32Array.of(...rgb('#6f8496'), .6) };
   }
 
+  // ----- the Mathlib disk (graph.js, drawDisk, collectDisk, paintDiskItems) -----
+  // Its rules, in drawn order: one between each two neighbouring areas (sorted by their first angle), at the middle of the
+  // gap, major between categories (no code, or another code than the area before).
+  function diskRules(disk) {
+    const order = disk.sectors.slice().sort((a, b) => a.a0 - b.a0);
+    return order.map((s, index) => {
+      const before = order[(index + order.length - 1) % order.length], end = index ? before.a1 : before.a1 - Math.PI * 2;
+      return { angle: (end + s.a0) / 2, major: !s.code || s.code !== before.code };
+    });
+  }
+  // A disk item's core width before its growth and highlight (graph.js, diskCoreWidth): a landmark's grows with its
+  // importance; a header item's is 1.3 px.
+  const diskBaseWidth = d => d.tier === 1 ? 2 + .1 * Math.max(0, Math.min(7, d.importance)) : 1.3;
+  // The disk packed once per universe, null without one (or without the sun it opens from). Items in the disk's order:
+  //   x, y        their places (doubles, as the data has them: the view's and the names' tests)
+  //   px, py      their places as the SVG writes their dots (toFixed(2)), where they are drawn
+  //   tier, importance, theorem, width (the core's width before growth and highlight)
+  //   ids, index  (id → item index), ranking (item indices by tier, then importance, stable; null when a tier or an
+  //               importance is not a number: collectDisk's sort then), data (the items' texture: two RGBA32F texels an
+  //               item, DISK_ROW items a row: the dot's place high x, y, low x, y; its width, theorem, landmark, 0)
+  // dust: its specks (toFixed(1), as speckPath writes them), each position and class (DISK_DUST_LAYOUT), one draw.
+  // rules (diskRules), sectors (for their names: id, nodeId, a0, a1, items, lines as strings), inner, outer.
+  const DISK_ROW = 1024, DISK_DUST_LAYOUT = [['a_pos', 4], ['a_class', 1], ['a_galaxy', 1]];
+  function packDisk(universe) {
+    const disk = universe.disk;
+    if (!disk || !universe.core) return null;
+    const items = disk.items, n = items.length, rows = Math.max(1, Math.ceil(n / DISK_ROW));
+    const out = { n, inner: disk.inner, outer: disk.outer, ids: new Array(n), index: new Map(), x: new Float64Array(n), y: new Float64Array(n), px: new Float64Array(n), py: new Float64Array(n),
+      tier: new Float64Array(n), importance: new Float64Array(n), theorem: new Uint8Array(n), width: new Float64Array(n), items,
+      data: new Float32Array(DISK_ROW * 2 * rows * 4), rows };
+    items.forEach((d, i) => {
+      const px = +d.x.toFixed(2), py = +d.y.toFixed(2);
+      out.ids[i] = d.id; out.index.set(d.id, i); out.x[i] = d.x; out.y[i] = d.y; out.px[i] = px; out.py[i] = py;
+      out.tier[i] = d.tier; out.importance[i] = d.importance; out.theorem[i] = d.theorem ? 1 : 0; out.width[i] = diskBaseWidth(d);
+      out.data.set([high(px), high(py), low(px), low(py), out.width[i], d.theorem ? 1 : 0, d.tier === 1 ? 1 : 0, 0], i * 8);
+    });
+    const total = items.every(d => Number.isFinite(d.tier) && Number.isFinite(d.importance));
+    out.ranking = total ? Int32Array.from(items.map((d, i) => i).sort((a, b) => items[a].tier - items[b].tier || items[b].importance - items[a].importance || a - b)) : null;
+    const dust = [];
+    [0, 1, 2].forEach(cls => disk.dust.forEach(p => { if (p.cls !== cls) return; const x = +p.x.toFixed(1), y = +p.y.toFixed(1); dust.push(high(x), high(y), low(x), low(y), cls, 1); }));
+    out.dust = new Float32Array(dust);
+    out.rules = diskRules(disk);
+    out.sectors = disk.sectors.map(s => ({ id: s.id, labelId: 'disksector:' + s.id, a0: s.a0, a1: s.a1, items: s.items,
+      lines: [(s.short || s.label).toUpperCase(), ...(s.sectorId === s.code ? [s.code] : [])] }));
+    return out;
+  }
+
   function pack(universe, progressOf) {
     const polar = packPolar(universe), marks = layoutMarks(universe);
     return {
       universe, field: packField(universe.bounds), polar, dust: packDust(polar.galaxies), sun: packSun(universe.core),
       galaxies: polar.galaxies, galaxyTable: (active, activeNode) => galaxyTable(polar.galaxies, progressOf, active, activeNode),
-      marks, strokes: packStrokes(universe, marks)
+      marks, strokes: packStrokes(universe, marks), disk: packDisk(universe)
     };
   }
 
@@ -500,5 +565,6 @@
     };
   }
 
-  window.TauGLScene = { packNames, packSun, layoutMarks, ANCHOR, pack, packLanded, packMarks, packAreaRoutes, routeBuilder, ROUTE_SCALES, progressValue, progressColor, rgb, colours: { ACCENT, TINT, BACKGROUND: '#0b1016' }, FIELD_LAYOUT, POLAR_LAYOUT, DUST_LAYOUT, LANDED_LAYOUT, ROADMAP_LAYOUT, STAR_LAYOUT, ARTEFACT_LAYOUT, STROKE_LAYOUT, STROKE_FLOATS, nameHash, seededRandom, cloudShape, cloudStar };
+  window.TauGLScene = { packNames, packSun, packDisk, diskRules, DISK_ROW, DISK_DUST_LAYOUT, layoutMarks, ANCHOR, pack, packLanded, packMarks, packAreaRoutes, routeBuilder, ROUTE_SCALES, progressValue, progressColor, rgb, colours: { ACCENT, TINT, BACKGROUND: '#0b1016' }, FIELD_LAYOUT, POLAR_LAYOUT, DUST_LAYOUT, LANDED_LAYOUT,
+    ROADMAP_LAYOUT, STAR_LAYOUT, ARTEFACT_LAYOUT, STROKE_LAYOUT, STROKE_FLOATS, nameHash, seededRandom, cloudShape, cloudStar };
 })();

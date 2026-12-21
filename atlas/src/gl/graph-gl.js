@@ -1,6 +1,11 @@
 /* TauGraphGL: the map drawn with WebGL2, behind the same surface as TauGraph, chosen with #renderer=gl in the address
    (app.js). It has: the context, its size and its loss, frames on demand, the camera and its gestures, the background
-   (the field, the sector map's guides and areas, their dust), the sun (which opens the disk on hover and click), the landed clouds, and export and print through the SVG renderer; the roadmaps' marks (routes, roadmaps, figures, layers' stars, papers), with the per-frame pass (pass.js); the names; picking (pick.js), hover, clicks and the cursor (hover.js), the highlight looks (program-ring.js), the keyboard stops (stops.js) and the tooltip; links and open pull requests. The rest of the surface exists and keeps its state.
+   (the field, the sector map's guides and areas, their dust), the sun (which opens the disk on hover and click), the
+   landed clouds, and export and print through the SVG renderer; the roadmaps' marks (routes, roadmaps, figures,
+   layers' stars, papers), with the per-frame pass (pass.js) that decides which are drawn and which roadmaps are
+   resolved; the names; picking (pick.js), hover, clicks and the cursor (hover.js), the highlight looks
+   (program-ring.js), the keyboard stops (stops.js) and the tooltip; links and open pull requests; the Mathlib disk
+   (disk.js; its base and rules, dust, items and rings, names, picks and stops).
 
    The renderer never writes onto the universe's objects: its own records (progress, the stars' clocks) are kept
    here, so that an SVG graph built beside it, or after it, shares the universe safely. */
@@ -144,7 +149,10 @@
       this.scratch = TauGL.scratch(gl);
       if (this.mapTex) this.mapTex.release();
       this.mapTex = TauGL.mapTarget(gl); this.mapCopy = TauGL.mapCopy(gl); this.mapValid = false;
-      this.programs = { field: TauGLField.create(gl), polar: TauGLPolar.create(gl), sun: TauGLSun.create(gl), dust: TauGLDust.create(gl, this.scratch), landed: TauGLLanded.create(gl, this.scratch), strokes: TauGLStrokes.create(gl), links: TauGLLinkProgram.create(gl), live: TauGLLive.create(gl), roadmaps: TauGLRoadmaps.create(gl), stars: TauGLStars.create(gl), artefacts: TauGLArtefacts.create(gl), names: TauGLNames.program.create(gl), rings: TauGLRings.create(gl) };
+      this.programs = { field: TauGLField.create(gl), polar: TauGLPolar.create(gl), sun: TauGLSun.create(gl), dust: TauGLDust.create(gl, this.scratch), landed: TauGLLanded.create(gl, this.scratch),
+        strokes: TauGLStrokes.create(gl), links: TauGLLinkProgram.create(gl), live: TauGLLive.create(gl), roadmaps: TauGLRoadmaps.create(gl), stars: TauGLStars.create(gl), artefacts: TauGLArtefacts.create(gl), names: TauGLNames.program.create(gl), rings: TauGLRings.create(gl), disk: TauGLDiskProgram.create(gl) };
+      // The disk's list is the context's buffer: sent again at the next frame.
+      this.diskSent = -1;
       // The names' text atlas (text-atlas.js): its pages are the context's, made again with it (2.3: a context restored
       // resets the atlas). testAtlasSize (checks only): its pages' size in texels.
       if (this.textAtlas) this.textAtlas.destroy();
@@ -1018,6 +1026,8 @@
         draws += p.polar.draw(frame, 'guides', table);
         // The distance rings' names, with the guides (graph.js, drawField: after the rules, under everything else).
         draws += p.names.draw(frame, 'rings', this.textAtlas.textures);
+        // The Mathlib disk: its base and rules, dust, items and their rings, under the sun.
+        draws += this.drawDisk(frame, table);
         draws += p.sun.draw(frame);
         // The sun's focus ring, while its stop is focused and shows its focus (stops).
         if (this.sunRing && this.scene.sun) { const sun = this.scene.sun; draws += p.rings.draw(frame, { x: sun.x, y: sun.y, radius: sun.r * 2.1 * frame.k, width: 2, rgba: SUN_FOCUS, opacity: 1 }); }
@@ -1204,7 +1214,7 @@
       const out = this.namePlacement || (this.namePlacement = TauGLNames.placer());
       if (this.testNames === false || this.testNames === 'rings') st.count = 0;
       const holding = (!!this.holding || !!this.liveNames) && !this.testNoHold;
-      TauGLNames.place(st, { k: t.k, x: t.x, y: t.y, width: this.width, height: this.height, names: this.scene.names, pass: this.scene.marks.pass, overlays: this.testNoOverlays ? [] : this.overlayBoxes(), disk: null,
+      TauGLNames.place(st, { k: t.k, x: t.x, y: t.y, width: this.width, height: this.height, names: this.scene.names, pass: this.scene.marks.pass, overlays: this.testNoOverlays ? [] : this.overlayBoxes(), disk: this.diskSolids(),
         widthOf: r => { let w = 0; for (let i = 0; i < r.lines.length; i++) w = Math.max(w, m.width(r.face, r.lines[i])); return w; }, holding, rooms: this.testNameRooms, reversed: !!this.testNameOrder }, holding ? this.nameMemory : null, out);
       if (this.holding) this.heldUsed = true;
       this.nameMemory = out.memory; this.solveKey[12] = out.memory;
@@ -1310,7 +1320,7 @@
     collectNames() {
       const u = this.universe, t = this.transform;
       const view = { k: t.k, x: t.x, y: t.y, width: this.width, height: this.height, near: this.visibleRect(.15), chart: this.visibleRect(0), T: this.thresholds(), active: this.activeId(),
-        core: u.core, sectors: u.layout === 'sectors', framed: f => this.framingScale(u.fields[f]), disk: null };
+        core: u.core, sectors: u.layout === 'sectors', framed: f => this.framingScale(u.fields[f]), disk: this.diskNamesInput() };
       return TauGLNames.collect(this.scene.names, this.scene.marks.pass, this.scene.marks, view, this.nameState);
     }
     // graph.js's thresholds, copied: the screen sizes at which each level is named.
@@ -1502,6 +1512,8 @@
         this.ruleTween = still || from === to ? null : { from, to, start: now, duration: TauGLDisk.DISK_TIMES[state] };
         this.ruleInner = to;
       }
+      // The framed disk's names rasterised during the opening: its last frame finds them ready.
+      if (state === 'open' && !still) this.diskPrewarm = this.diskPrewarmLines(); else this.diskPrewarm = null;
       this.scheduleRender();
       return this;
     }
@@ -1524,6 +1536,143 @@
       // No disk drawn (a universe without one, or without the sun it is packed round): no tween either, so none is left
       // under way (a switch mid-animation kept diskAnimating, which hides the names).
       if (!disk) { this.diskCount = 0; this.diskTween = null; this.diskAnimating = false; if (this.programs && this.programs.disk) this.programs.disk.layerRelease(); return; }
+      // Closed and at rest: nothing drawn, no list; the last such frame's look is used again (scale 0), with no
+      // key, list or look made each frame.
+      const rest = this.diskRest;
+      if (rest && this.diskState === 'closed' && !this.diskTween && !this.diskCount && rest.test === this.testDisk && rest.disk === disk) { frame.disk = rest.look; return; }
+      const look = TauGLDisk.at(this.diskState || 'closed', this.diskTween, this.now(), this.diskLook || (this.diskLook = {}));
+      if (look.done) {
+        this.diskTween = null;
+        if (this.diskAnimating) {
+          this.diskAnimating = false;
+        }
+      } else if (this.testClock == null) this.loop.request();
+      this.diskDrawn = { s: look.s, o: look.o };
+      const t = this.transform, active = this.activeId(), ai = active != null && disk.index.has(active) ? disk.index.get(active) : -1;
+      const si = this.selectedId != null && disk.index.has(this.selectedId) ? disk.index.get(this.selectedId) : -1;
+      const key = [this.diskState, t.x, t.y, t.k, this.width, this.height, ai, disk];
+      if (!this.diskKey || key.some((v, i) => v !== this.diskKey[i])) {
+        this.diskKey = key;
+        const items = this.diskItems && this.diskItems.length >= disk.n ? this.diskItems : (this.diskItems = new Int32Array(disk.n));
+        const before = this.diskCount || 0, kept = this.diskKept && this.diskKept.length >= disk.n ? this.diskKept : (this.diskKept = new Int32Array(disk.n));
+        const result = TauGLDisk.list(disk, { state: this.diskState, k: t.k, rect: this.visibleRect(.15), width: this.width, height: this.height, active: ai }, items);
+        let same = result.count === before;
+        for (let i = 0; same && i < result.count; i++) same = items[i] === kept[i];
+        if (!same) {
+          kept.set(items.subarray(0, result.count)); this.diskVersion = (this.diskVersion || 0) + 1;
+          // Each item's place in the list + 1 (0: not drawn), for picking's present and the stops.
+          const where = this.diskWhere && this.diskWhere.length === disk.n ? this.diskWhere : (this.diskWhere = new Int32Array(disk.n));
+          where.fill(0);
+          for (let p = 0; p < result.count; p++) where[items[p]] = p + 1;
+        }
+        this.diskCount = result.count; this.diskFine = result.fine;
+      }
+      const test = this.testDisk || {};
+      frame.disk = { s: look.s, o: look.o, grow: TauGLDisk.grow(t.k, this.diskScale()), active: ai, selected: si, base: test.base === false ? 0 : 1, rules: test.rules || 1, dust: test.dust !== false, core: test.core || 1, ring: test.ring !== false, hidden: !!test.hidden };
+      this.diskRest = this.diskState === 'closed' && look.done && !this.diskCount && !(look.s > 0) ? { look: frame.disk, test: this.testDisk, disk } : null;
+    }
+    // The disk drawn: base and rules (polar), dust, then the items in the list's order with the
+    // ring of the active and the selected item each right after its own item.
+    // At an opacity under 1 the group is drawn whole into a layer at full opacity, and the layer laid over the map at
+    // the group's (graph.js: the group's opacity).
+    drawDisk(frame, table) {
+      const d = frame.disk, p = this.programs;
+      if (!d || !(d.s > 0) || !(d.o > 0) || d.hidden) { p.disk.layerRelease(); return 0; }
+      if (d.o >= 1) { p.disk.layerRelease(); return this.drawDiskGroup(frame, table); }
+      const target = frame.target, buffer = frame.buffer;
+      frame.target = p.disk.layerBegin(buffer); frame.disk = { ...d, o: 1 };
+      let draws = 0;
+      try { draws = this.drawDiskGroup(frame, table); } finally { frame.target = target; frame.disk = d; }
+      return draws + p.disk.layerEnd(target, buffer, d.o);
+    }
+    drawDiskGroup(frame, table) {
+      const d = frame.disk, p = this.programs, disk = this.scene.disk;
+      let draws = p.polar.draw(frame, 'disk', table) + p.dust.drawDisk(frame);
+      const n = this.diskCount || 0;
+      if (!n) return draws;
+      if (this.diskSent !== this.diskVersion) { p.disk.list(this.diskItems, n, this.diskVersion); this.diskSent = this.diskVersion; }
+      const rings = d.ring ? TauGLDisk.rings(this.diskItems, n, d.active, d.selected) : [], fit = frame.k / frame.scale;
+      let from = 0;
+      for (const r of rings) {
+        draws += p.disk.draw(frame, d, from, r.at + 1);
+        const i = r.item, c = disk.width[i] * d.grow * (i === d.active ? 1.25 : 1) * d.core;
+        // (At the item's place as the data has it, as graph.js's ring's cx, cy; its dot is at toFixed(2): under .005 apart.)
+        draws += p.rings.draw(frame, { x: disk.x[i] * d.s, y: disk.y[i] * d.s, radius: (c * 1.6 + 3) * d.s * fit, width: 1.5, rgba: ACCENT_RGBA, opacity: d.o });
+        from = r.at + 1;
+      }
+      draws += p.disk.draw(frame, d, from, n);
+      return draws;
+    }
+    // A disk item's name's lines (graph.js, collectDisk): a landmark's title wrapped (28 by 2), a header item's Lean name
+    // as a label (leanLabel); made on first need and kept per item for the scene.
+    diskLinesOf(i) {
+      const disk = this.scene.disk, kept = this.diskLines && this.diskLinesFor === disk ? this.diskLines : (this.diskLinesFor = disk, this.diskLines = new Array(disk.n));
+      let lines = kept[i];
+      if (!lines) {
+        const d = disk.items[i], texts = d.tier === 1 ? TauGLNameStyles.wrapText(d.title, 28, 2) : [TauGLDisk.leanLabel(d.name)];
+        lines = kept[i] = Int32Array.from(texts, text => this.measure.lineId(text));
+      }
+      return lines;
+    }
+    // The frame's disk items for picking (pick.js, diskItems): the list, the dots' places (toFixed(2), as the SVG's hit
+    // paths have them), the disk's scale as drawn, the cores' widths, growth and the item highlighted (the halos' reach);
+    // null with none drawn.
+    diskPick() {
+      const disk = this.scene && this.scene.disk, n = this.diskCount || 0;
+      if (!disk || !n) return null;
+      const active = this.activeId();
+      return { list: this.diskItems, count: n, x: disk.px, y: disk.py, s: (this.diskDrawn || TauGLDisk.look(this.diskState)).s, ids: disk.ids, where: this.diskWhere,
+        width: disk.width, grow: TauGLDisk.grow(this.transform.k, this.diskScale()), active: active != null && disk.index.has(active) ? disk.index.get(active) : -1 };
+    }
+    // The disk's items' stops: each drawn item, its name (made once per item: pick.js,
+    // diskLabel) and its core's box, in the list's order.
+    diskStops() {
+      const disk = this.scene && this.scene.disk, n = this.diskCount || 0;
+      if (!disk || !n) return [];
+      const labels = this.diskLabels && this.diskLabelsFor === disk ? this.diskLabels : (this.diskLabelsFor = disk, this.diskLabels = new Array(disk.n));
+      const t = this.transform, k = t.k, fit = this.boxFit(), s = (this.diskDrawn || TauGLDisk.look(this.diskState)).s, grow = TauGLDisk.grow(k, this.diskScale()), active = this.activeId(), out = new Array(n);
+      for (let p = 0; p < n; p++) {
+        const i = this.diskItems[p], id = disk.ids[i], c = disk.width[i] * grow * (id === active ? 1.25 : 1);
+        out[p] = { id, label: labels[i] || (labels[i] = TauGLPick.diskLabel(disk.items[i], TauGLNameStyles.normalizeText)),
+          box: { x: fit.x + (disk.x[i] * s * k + t.x) * fit.fit, y: fit.y + (disk.y[i] * s * k + t.y) * fit.fit, r: c / 2 * fit.fit } };
+      }
+      return out;
+    }
+    // The names' disk input (names.js, collect: view.disk), the solver's solids (place: inputs.disk) from the frame's list.
+    diskNamesInput() {
+      const disk = this.scene && this.scene.disk;
+      if (!disk || !this.diskState || this.diskState === 'closed') return null;
+      const st = this.diskNames && this.diskNames.packed === disk ? this.diskNames : (this.diskNames = {
+        packed: disk, stamp: new Uint32Array(disk.n), stamped: new Uint32Array(1), named: new Int32Array(184), labelIds: new Array(disk.n),
+        sectorLines: disk.sectors.map(s => Int32Array.from(s.lines, text => this.measure.lineId(text))), linesOf: i => this.diskLinesOf(i),
+        ownBase: 1 + this.scene.marks.stars.length + this.scene.marks.roadmaps.length });
+      const active = this.activeId();
+      st.open = this.diskState === 'open'; st.animating = !!this.diskAnimating; st.list = this.diskItems; st.count = this.diskCount || 0;
+      st.active = active != null && disk.index.has(active) ? disk.index.get(active) : -1;
+      st.selected = this.selectedId != null && disk.index.has(this.selectedId) ? disk.index.get(this.selectedId) : -1;
+      return st;
+    }
+    diskSolids() {
+      const disk = this.scene && this.scene.disk, n = this.diskCount || 0;
+      if (!disk || this.diskState !== 'open' || !n) return null;
+      const so = this.diskSolidArrays && this.diskSolidArrays.x.length >= n ? this.diskSolidArrays : (this.diskSolidArrays = { x: new Float64Array(disk.n), y: new Float64Array(disk.n), tier: new Float64Array(disk.n), owner: new Int32Array(disk.n), n: 0 });
+      const base = 1 + this.scene.marks.stars.length + this.scene.marks.roadmaps.length;
+      for (let p = 0; p < n; p++) { const i = this.diskItems[p]; so.x[p] = disk.x[i]; so.y[p] = disk.y[i]; so.tier[p] = disk.tier[i]; so.owner[p] = base + i; }
+      so.n = n;
+      return so;
+    }
+    // The lines to rasterise while the disk opens: the framed disk's names, its areas' and its landmarks' in the
+    // disk's ranking (180), as [rface, line] pairs, taken a slice a frame (namesPass).
+    diskPrewarmLines() {
+      const disk = this.scene && this.scene.disk, atlas = this.textAtlas;
+      if (!disk || !atlas) return null;
+      const S = TauGLNameStyles, small = this.width < 600 || this.height < 300, out = [];
+      const sectorFace = this.measure.faceOf(S.ROW.disksector, small ? 9 : 10), sectorFill = S.ROWS[S.ROW.disksector].fill;
+      disk.sectors.forEach(s => { if (s.items) s.lines.forEach(text => out.push([sectorFace, this.measure.lineId(text), sectorFill])); });
+      const face = this.measure.faceOf(S.ROW.mathlibLandmark, 10.5), fill = S.ROWS[S.ROW.mathlibLandmark].fill, R = disk.ranking || [];
+      let named = 0;
+      for (let q = 0; q < R.length && named < 180; q++) { const i = R[q]; if (disk.tier[i] !== 1) break; named++; this.diskLinesOf(i).forEach(line => out.push([face, line, fill])); }
+      return { pairs: out, next: 0 };
     }
     toggleDisk() {
       if (this.diskState === 'open') {
@@ -1608,7 +1757,7 @@
         camera: { x: t.x, y: t.y, k: t.k }, fit: this.boxFit(), box: bw > 0 && bh > 0 ? [bw, bh] : [this.width, this.height], coarse: this.isCoarse,
         lists: this.visibleMarks, flags: this.state.bytes, offsets: pass.offsets, roadmaps: pass.roadmaps,
         stars: { x: pass.stars.x, y: pass.stars.y, r: pass.stars.r, nearest: pass.stars.nearest, progress: base.starProgress }, artefacts: pass.artefacts,
-        ids: base.ids, sun: scene.sun, disk: !!this.universe.disk, names: this.nameHits, diskItems: null, links: this.linkPicks(), card: !!(this.card && this.card.shown), live: this.livePicks(), test: this.testPick || null, sticky: !!this.stickyFocus
+        ids: base.ids, sun: scene.sun, disk: !!this.universe.disk, names: this.nameHits, diskItems: this.diskPick(), links: this.linkPicks(), card: !!(this.card && this.card.shown), live: this.livePicks(), test: this.testPick || null, sticky: !!this.stickyFocus
       };
       this.pickVersion = (this.pickVersion || 0) + 1;
       // The first pointer move on a page took 4.6 ms (software, hovercost; 3.4 of it the pick), the others well under 1:
@@ -1700,6 +1849,14 @@
         const LS = TauGLLiveStars, grow = LS.grow(k), place = at(star.x, star.y, LS.LIVE_HALO * grow), [width, height] = this.box || [0, 0], reach = LS.LIVE_HALO * grow * 2.3 * fit.fit + 2;
         return place.x + reach < 0 || place.y + reach < 0 || place.x - reach > width || place.y - reach > height ? null : place;
       }
+      // A disk item (graph.js 2668-2670): at the disk's scale as drawn, its core's half width, while the last frame drew it.
+      const disk = scene.disk;
+      if (disk && disk.index.has(id)) {
+        const i = disk.index.get(id), n = this.diskCount || 0;
+        if (!n || (this.diskState === 'closed' && !this.diskAnimating) || !this.diskWhere || !this.diskWhere[i]) return null;
+        const look = this.diskDrawn || TauGLDisk.look(this.diskState), active = this.activeId();
+        return at(disk.x[i] * look.s, disk.y[i] * look.s, disk.width[i] * TauGLDisk.grow(k, this.diskScale()) * (id === active ? 1.25 : 1) / 2);
+      }
       const drawn = this.drawnMark(id);
       if (!drawn) return null;
       const node = u.byId.get(id);
@@ -1770,7 +1927,7 @@
       const open = this.diskState === 'open', sun = u.core && u.disk ? { id: u.core.id, label: TauGLPick.sunLabel(open), title: TauGLPick.SUN_TITLE, expanded: String(open) } : null;
       const st = this.linkState, name = id => { const n = u.byId.get(id); return (n && (n.label || n.title)) || id; };
       const links = st ? st.links.map(l => ({ id: l.id, label: TauGLLinks.label(l, name), box: this.linkBox(l.id) })) : [];
-      return TauGLStops.order({ disk: [], sun, ids: base.ids, lists: this.visibleMarks, links, textsOf: id => this.textsOf(id), boxOf: id => this.screenOf(id), test });
+      return TauGLStops.order({ disk: this.diskStops(), sun, ids: base.ids, lists: this.visibleMarks, links, textsOf: id => this.textsOf(id), boxOf: id => this.screenOf(id), test });
     }
     // The refresh (stops.js) whole, now: the stops of the last drawn frame.
     // Thousands of stops (the open disk's items at a fine scale): the flush makes, names and
@@ -2059,7 +2216,28 @@
             atlasTexels: this.nameStats ? this.nameStats.texels : null, disk: this.programs && this.programs.disk ? this.programs.disk.bytes : 0 },
           frames: this.frames, draws: this.draws, frameMs: this.lastFrameMs, passMs: this.passMs === undefined ? null : this.passMs, lost: this.lost, failed: this.failed, buffer: [this.gl.drawingBufferWidth, this.gl.drawingBufferHeight], twinMs: this.twinMs === undefined ? null : this.twinMs, twinLabelsDue: this.twinLabelsDue === undefined ? null : this.twinLabelsDue, routeMs: this.programs && this.programs.strokes ? this.programs.strokes.buildMs : null, keepMs: this.keepMs === undefined ? null : this.keepMs, names: this.nameStats || null, tooltip: this.tooltip ? this.tooltip.state() : null, stops: { count: this.stopsStats.count, pending: !!this.stopsPending, refreshes: this.stopsStats.refreshes, ms: this.stopsStats.ms }, pick: { ms: this.moveMs === undefined ? null : this.moveMs, pickMs: this.pickMs === undefined ? null : this.pickMs, version: this.pickVersion || 0 } }
       };
+      // Opt-in: the disk as the last frame drew it.
+      if (options && options.disk) out.disk = this.diskQuery();
       return out;
+    }
+    // The disk as drawn: null without one; else its state, whether it moves, its scale, opacity and
+    // whether it shows, the sector rules' inner end now (map units; null without guides), its rules ({ angle (radians, in
+    // (-π, π] as atan2 gives it), major } in drawn order) and its items drawn ({ id, tier, x, y (box px), r (half the core's width, times the box's
+    // fit), ring (its ring's radius in box px, or 0) } in drawn order). A frame still to come is drawn first.
+    diskQuery() {
+      const disk = this.scene && this.scene.disk;
+      if (!disk) return null;
+      if (this.renderScheduled && !this.destroyed && !this.lost) this.render();
+      const look = this.diskDrawn || TauGLDisk.look(this.diskState || 'closed'), fit = this.boxFit(), t = this.transform, k = t.k;
+      const grow = TauGLDisk.grow(k, this.diskScale()), active = this.activeId(), ai = active != null && disk.index.has(active) ? disk.index.get(active) : -1;
+      const si = this.selectedId != null && disk.index.has(this.selectedId) ? disk.index.get(this.selectedId) : -1, items = [], n = this.diskCount || 0;
+      for (let p = 0; p < n; p++) {
+        const i = this.diskItems[p], c = disk.width[i] * grow * (i === ai ? 1.25 : 1);
+        items.push({ id: disk.ids[i], tier: disk.tier[i], x: fit.x + (disk.x[i] * look.s * k + t.x) * fit.fit, y: fit.y + (disk.y[i] * look.s * k + t.y) * fit.fit, r: c / 2 * fit.fit,
+          ring: i === ai || i === si ? (c * 1.6 + 3) * look.s * fit.fit : 0 });
+      }
+      return { state: this.diskState || 'closed', animating: !!this.diskAnimating, scale: look.s, opacity: look.o, shown: this.diskState !== 'closed' || !!this.diskTween,
+        ruleInner: this.universe.guides ? this.ruleInnerAt(this.now()) : null, rules: disk.rules.map(r => ({ angle: Math.atan2(Math.sin(r.angle), Math.cos(r.angle)), major: r.major })), items };
     }
     // What the last frame's pass drew, by id, in the scene's order: areas, roadmaps, resolved roadmaps, layers, papers (as
     // graph.js's visible scene lists them: its galaxies, constellations, those resolved, stars and artefacts).

@@ -671,7 +671,7 @@ NEUTRAL = """async ([grid, mouse, tip, scope]) => { const g = TauExplorer.graph,
   // has no such query: an older build).
   const linkCardLive = d.links === undefined ? null : { links: d.links, card: d.card, live: d.live,
     nova: (d.live || []).filter(s => s.state === 'merged' && s.scale > 1).map(s => [box.left + s.x, box.top + s.y, s.r, s.scale]) };
-  return { state, query, stops, joinOrder, reach, pointer, tooltips, drawn, linkCardLive, renderer: (TauExplorer.renderer || { drawing: 'svg' }).drawing, box: [box.left, box.top], fit: fit.fit, diskDisc,
+  return { state, query, stops, joinOrder, reach, pointer, tooltips, drawn, linkCardLive, renderer: TauExplorer.renderer.drawing, box: [box.left, box.top], fit: fit.fit, diskDisc,
     now: Date.now(), suppress: g.suppressClicksUntil === Infinity ? 'held' : (g.suppressClicksUntil || 0) }; }"""
 # Scope picking, at a step that differs: the SVG page's widthCache given the GL page's widths for its frame's name lines
 # ([key, width], nameWidths, first in placement order wins as seedWidths has it) and the names placed again; UNSEED puts
@@ -2491,6 +2491,10 @@ PICKING_LEAST = {'overview': 12, 'names': 17, 'stars': 6, 'focus': 11, 'selected
 LINKS_LEAST = {'overview': 17, 'coarse-focus-selected': 13, 'same-frame': 7, 'names': 22, 'stars': 11, 'focus': 14, 'selected': 18, 'camera': 10, 'phone': 4,
                'tauceti': 10, 'hover-travel': 32, 'touch-hits': 49, 'pinch': 4, 'click-across': 36, 'focus-press': 12, 'keys': 13, 'tooltips': 11,
                'tooltips-phone': 2, 'references': 9, 'paper-links': 16, 'link-card': 23, 'link-keys': 17, 'live': 13}
+# --scope disk: scope links' set and the disk's sequences, with the disk's items (grid picks, stops) and names compared
+# (scope links' disk exclusions off). The disk's sequences' least counts: their own (None: the
+# sequence's in SEQUENCES).
+DISK_LEAST = {**LINKS_LEAST, 'disk': None, 'disk-active-items': None}
 
 
 # ----- serving, running, reporting -------------------------------------------------------------------------------
@@ -2545,7 +2549,7 @@ def main():
     ap.add_argument('--verbose', action='store_true', help='print every step as it is recorded')
     ap.add_argument('--renderers', help='GL mode: BASE,HEAD renderers (svg or gl) on the one --site; the base must be svg')
     ap.add_argument('--site', type=Path, help='GL mode: the site both pages load')
-    ap.add_argument('--scope', choices=['picking', 'links'], help='GL mode: what is compared (picking: no links, no disk items; links: no disk items)')
+    ap.add_argument('--scope', choices=['picking', 'links', 'disk'], help='GL mode: what is compared (picking: no links, no disk items; links: no disk items; disk: everything, the disk\'s items, names and stops included)')
     ap.add_argument('--gpu', action='store_true', help='GL mode: GL pages on the machine\'s GPU (else SwiftShader)')
     ap.add_argument('--chrome', help='GL mode with --gpu: the browser to run GL pages in')
     ap.add_argument('--svg-refs', choices=['auto', 'record', 'use', 'off'], help='GL mode (svg,gl): the SVG base recorded and played back (svg_tape.py)')
@@ -2585,6 +2589,8 @@ def main():
         chosen = [s[:6] + (PICKING_LEAST[s[0]],) + s[7:] for s in chosen if s[0] in PICKING_LEAST]
     elif SCOPE == 'links':
         chosen = [s[:6] + (LINKS_LEAST[s[0]],) + s[7:] for s in chosen if s[0] in LINKS_LEAST]
+    elif SCOPE == 'disk':
+        chosen = [s[:6] + (DISK_LEAST[s[0]] if DISK_LEAST[s[0]] is not None else s[6],) + s[7:] for s in chosen if s[0] in DISK_LEAST]
 
     report, failed, structural, error, t0 = [], 0, 0, None, time.time()
     servers, sides = [serve(args.base), serve(args.head)], []

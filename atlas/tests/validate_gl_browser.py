@@ -8,7 +8,7 @@
   ratio of 1.25), with a control for every layer drawn that must fail (that layer hidden on the SVG side: dust, near
   dust, the outline, the rules, the rings, the field's stars, the tints; and the GL camera moved by 3 px);
 - the sun and the landed clouds against the SVG's (the overview, a cloud whole and close up, the sun whole,
-  small, at its limb at scale 900, its granules at 25), each with a control that must
+  small, at its limb at scale 900, its granules at 25, with the disk open and peeking), each with a control that must
   fail; the light of the landed clouds and of the far dust against the SVG's; the sun's pick, tooltip, hover (also when
   the camera brings it under a pointer at rest) and click as in SVG; no frame while idle with either in view;
 - the roadmaps' marks against the SVG's, each picture taken with and without the marks so that only the
@@ -253,6 +253,19 @@ LIMITS = {'Sector zoom highlighted': {'mean': .2, 'share24': .0012}, 'Deep zoom 
           # (First software run: roadmap ring at the overview light 1.02 of the SVG's, mean 17.6 over its own 103
           # pixels: a ring 1.4 px wide, antialiased differently pixel by pixel; its light is what is held.)
           'Highlight': {'light': .1, 'mean': 32},
+          # The Mathlib disk (disk_part): about twice the larger of the first GPU run's and the software run's
+          # measures (RTX 2080 Ti and SwiftShader, 2026-12-17), each control over (measured: control/limit in disk_part's records). The rings' squares are
+          # 30-34 px: a ring 1.5 px wide antialiased differently pixel by pixel (as Highlight's).
+          'Disk peek over the overview': {'mean': 2.4, 'share24': .004}, 'Disk peek, its square': {'mean': 4.8, 'share24': .009},
+          'Disk open framed, phone': {'mean': 3.8, 'share24': .016}, 'Disk open framed, ratio 2': {'mean': .8, 'share24': .004},
+          'Disk open framed, under 160 px': {'mean': 4.4, 'share24': .055}, 'Disk open framed': {'mean': 1.3, 'share24': .0064},
+          # Disk dust's share8 between the two runs' measures and their control's (software .0031, GPU control dust
+          # off .0054, 2026-12-17): .0055 let the GPU control pass. Its mean cannot part them (software .23, GPU
+          # control .21): share8 is the check.
+          'Disk dust': {'mean': .46, 'share8': .0042},
+          'Disk open fine, 3 times': {'mean': 1.3, 'share24': .011}, 'Disk open fine, 12 times': {'mean': .24, 'share24': .0026},
+          'Disk rule close up': {'mean': .033, 'share24': .00026}, 'Disk ring': {'mean': 12., 'share24': .16},
+          'Disk mid-animation, closed to open': {'mean': 1.2, 'share24': .0056}, 'Disk mid-animation, closed to peek': {'mean': 2.4, 'share24': .004},
           }
 
 # Every layer of the SVG renderer that a part does not compare, and the page's own controls over the
@@ -591,6 +604,24 @@ def screenshots(browser):
     control('Deep zoom across the cut, the GL camera 1 px right', cams['cut'], None, None, 1, of='Deep zoom across the cut')
     control('Field star, the SVG field stars hidden', cams['field'], None, '.tau-field')
     control('Inside an area, the SVG tints hidden', cams['tint'], None, '.tau-galaxy-disc')
+    # The disk open: the sector rules start at its rim (setDisk), seen close up where a major rule meets it (the disk's
+    # own drawing hidden on both pages: the disk part compares it).
+    disk_hidden = svg.add_style_tag(content='.tau-layer-disk { display: none !important; }')
+    gl.evaluate(DISK_TEST, {'hidden': True})
+    for page in (svg, gl):
+        page.evaluate("() => { TauExplorer.graph.setDisk('open', false); }")
+    rim = svg.evaluate("""() => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), W = g.width, H = g.height, R = Math.max(u.guides.inner, u.disk.outer);
+      const rule = u.guides.rules.filter(r => r.major)[2] || u.guides.rules[0], x = Math.cos(rule.angle) * R, y = Math.sin(rule.angle) * R, k = 4;
+      return { x: W / 2 - x * k, y: H / 2 - y * k, k, width: W, height: H }; }""")
+    pics = {}
+    result = screenshot_pair(svg, gl, 'Disk open, the rules at its rim', rim, pics=pics)
+    taken[json.dumps([rim, None], sort_keys=True)] = pics
+    record(within('Disk open, the rules at its rim'), passes(result, 'Disk open, the rules at its rim'), result)
+    control('Disk open, the rules at its rim, the SVG rules hidden', rim, None, '.tau-sector-rule')
+    for page in (svg, gl):
+        page.evaluate("() => { TauExplorer.graph.setDisk('closed', false); }")
+    disk_hidden.evaluate("e => e.remove()")
+    gl.evaluate(DISK_TEST, None)
     # The near dust alone is a few faint specks among the rules: its light is compared. Each chart is taken with and
     # without its near dust (the GL one by skipping its near pass), and each's light is summed over the whole chart
     # against its own base. (A shared base, the SVG's, counted the two bases' differences along the rules as light, and
@@ -930,6 +961,16 @@ def clouds(browser):
     screenshot_pair(svg, gl, 'Sun at 11 px', cams['sunEleven'], pics=pics)
     result = sun_crop('Sun at 11 px, its square', svg, gl, pics=pics)
     record(within('Sun at 11 px, its square'), passes(result, 'Sun at 11 px, its square'), result)
+    # The disk opened and peeking: the sun is the same (the disk's own drawing hidden on the SVG side).
+    for state in ('open', 'peek'):
+        for page in (svg, gl):
+            page.evaluate("s => { TauExplorer.graph.setDisk(s, false); }", state)
+        camera = svg.evaluate("() => { const g = TauExplorer.graph, t = g.diskTransform(); return { x: t.x, y: t.y, k: t.k, width: g.width, height: g.height }; }")
+        name = 'Sun with the disk %s' % state
+        result = screenshot_pair(svg, gl, name, camera)
+        record(within(name), passes(result, name), result)
+    for page in (svg, gl):
+        page.evaluate("() => { TauExplorer.graph.setDisk('closed', false); }")
 
     def control(name, camera, hide):
         for page in (svg, gl):
@@ -4686,6 +4727,430 @@ def picking_live(browser):
 # ----- recorded SVG references (svg_tape.py, --svg-refs) ---------------------------------------------------------------
 import io as _io
 import random as _random
+# ----- the Mathlib disk ---------------------------------------------------------------------------------------------------
+# The disk drawn by GL against the SVG renderer's: pictures (the disk's own layers with the sun and the field; the
+# marks, clouds, links and names off on both pages) at the peek over the overview, the open disk framed at 1440x900, on a
+# phone (390x844), at a ratio of 2 and in a chart under 160 px, the open disk at two finer scales, the rings of a hovered
+# and a selected item (the square round each), and the disk half open at a frozen clock (GL's test clock; the SVG
+# group's transform and the sector rules' inner end set by hand to the same values); each kind with a control of GL's
+# own look that must fail (graph.testDisk: dust off, base off, cores 1.15 times, rules' opacity twice, ring off). At each
+# camera the disk query (debugState({ disk: true })) is the SVG's: state, scale, opacity, shown, the rules' inner end
+# and the rules exactly, the items drawn (ids, tiers, order) exactly, their places within .5 px, r and the rings'
+# radii within .1 px; and the disk's names (labelBoxes of kinds disksector and mathlib, on pages with names) are the
+# SVG's, as the names' parts compare them (ids, fallbacks; y, h within .01 px, x, w within 1.1 px).
+DISK_QUERY = "() => TauExplorer.graph.debugState({ disk: true }).disk"
+DISK_TEST = "t => { const g = TauExplorer.graph; g.testDisk = t; g.scheduleRender(); }"
+# SVG: every layer but the field, the disk and the sun hidden, with the names and the page's controls.
+HIDE_SVG_DISK = """.tau-layer-landed, .tau-layer-route, .tau-layer-constellation, .tau-layer-figure, .tau-layer-link, .tau-layer-star, .tau-layer-planet, .tau-layer-artefact,
+  .tau-layer-live, .tau-ring-label, canvas.tau-live-canvas, svg.tau-above { display: none !important; }"""
+DISK_CAMERAS = """() => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), W = g.width, H = g.height, t = g.diskTransform(), o = g.overviewTransform();
+  const cam = (x, y, k) => ({ x: W / 2 - x * k, y: H / 2 - y * k, k, width: W, height: H });
+  // Finer: the landmarks' densest sector's middle at 3 and 12 times the framing scale.
+  const d = u.disk, best = d.sectors.slice().sort((a, b) => b.items - a.items || (a.id < b.id ? -1 : 1))[0], m = (best.a0 + best.a1) / 2;
+  const at = f => [Math.cos(m) * d.outer * f, Math.sin(m) * d.outer * f];
+  return { overview: { x: o.x, y: o.y, k: o.k, width: W, height: H }, framed: { x: t.x, y: t.y, k: t.k, width: W, height: H },
+    fine3: cam(...at(.62), t.k * 3), fine12: cam(...at(.55), t.k * 12),
+    // A major rule's middle close up (40 times the framing), between the areas' items.
+    rule: (() => { const r = d.sectors.slice().sort((a, b) => a.a0 - b.a0), i = Math.floor(r.length / 3), a = (r[i - 1].a1 + r[i].a0) / 2, R = (d.inner + d.outer) / 2;
+      return cam(Math.cos(a) * R, Math.sin(a) * R, t.k * 40); })(),
+    // The disk's square at the peek over the overview (box px): its centre and half side.
+    peekSquare: [o.x + u.core.x * o.k, o.y + u.core.y * o.k, Math.ceil(d.outer * .42 * o.k + 8)] }; }"""
+# The square round a ring (its radius and 4 px), from the SVG page's query.
+DISK_RING_AT = """id => { const d = TauExplorer.graph.debugState({ disk: true }).disk, item = d.items.find(i => i.id === id); return item ? [item.x, item.y, item.ring] : null; }"""
+# Two landmarks drawn near the middle of the chart, apart: [hovered, selected].
+DISK_PAIR = """() => { const g = TauExplorer.graph, d = g.debugState({ disk: true }).disk, W = g.width, H = g.height;
+  const near = d.items.filter(i => i.tier === 1 && Math.abs(i.x - W / 2) < W * .3 && Math.abs(i.y - H / 2) < H * .3);
+  const a = near[0], b = near.find(i => Math.hypot(i.x - a.x, i.y - a.y) > 60);
+  return a && b ? [a.id, b.id] : null; }"""
+# A frozen moment of a tween (GL: the test clock; SVG: the group and the rules written by hand): from state `from`
+# (still) to `to`, ms in. Returns the look written.
+DISK_FREEZE_GL = """([from, to, ms]) => { const g = TauExplorer.graph; g.testClock = 1e7; g.setDisk(from, false); g.render(); g.setDisk(to); g.testClock = 1e7 + ms; g.render();
+  const q = g.debugState({ disk: true }).disk; return [q.scale, q.opacity, q.ruleInner]; }"""
+DISK_FREEZE_SVG = """([to, look]) => { const g = TauExplorer.graph; g.setDisk(to, false);
+  g.diskGroup.attr('transform', 'scale(' + look[0] + ')').attr('opacity', look[1]); g.diskAnimating = true;
+  g.layers.field.selectAll('line.tau-sector-rule').attr('x1', d => Math.cos(d.angle) * look[2]).attr('y1', d => Math.sin(d.angle) * look[2]);
+  g.render(); }"""
+DISK_UNFREEZE_GL = """s => { const g = TauExplorer.graph; g.testClock = null; g.setDisk(s, false); g.render(); }"""
+
+
+# The disk's centre and its radius on screen, and the sun's hit's (box px), for disk_dust.
+DISK_WHERE = """() => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), c = g.screenOf(u.core.id), k = g.transform.k, f = g.boxFit().fit;
+  return { x: c.x, y: c.y, R: u.disk.outer * k * f, sun: u.core.r * 2.1 * k * f }; }"""
+
+
+def disk_dust(name, svg, gl, where, reach=6):
+    """The comparison over the open disk's pixels that are neither within `reach` px of a bright pixel (over 110 in
+    either picture: the items' light) nor on the sun: there the dust's specks (and the faint base and rules) are what
+    is drawn."""
+    bright = np.maximum(svg, gl).max(axis=2) > 110
+    grown = bright.copy()
+    for axis in (0, 1):
+        acc = grown.copy()
+        for d in range(1, reach + 1):
+            acc[tuple(slice(d, None) if a == axis else slice(None) for a in (0, 1))] |= grown[tuple(slice(None, -d) if a == axis else slice(None) for a in (0, 1))]
+            acc[tuple(slice(None, -d) if a == axis else slice(None) for a in (0, 1))] |= grown[tuple(slice(d, None) if a == axis else slice(None) for a in (0, 1))]
+        grown = acc
+    h, w = bright.shape
+    yy, xx = np.mgrid[0:h, 0:w]
+    r = np.hypot(yy - where['y'], xx - where['x'])
+    mask = ~grown & (r < where['R'] - 2) & (r > where['sun'] + 4)
+    diff = np.abs(svg - gl)[mask]
+    result = {'mean': [round(float(diff[:, c].mean()), 4) for c in range(3)], 'share8': round(float((diff.max(axis=1) > 8).mean()), 6), 'pixels': int(mask.sum())}
+    numbers[name] = result
+    print(name, json.dumps(result), flush=True)
+    return result
+
+
+def disk_query_differences(a, b):
+    """Where two disk queries differ: [problems], and the largest place, r and ring differences."""
+    out, most = [], {'place': 0., 'r': 0., 'ring': 0.}
+    if a is None or b is None:
+        return (['a query is null: %s, %s' % (a is None, b is None)] if (a is None) != (b is None) else []), most
+    for key in ('state', 'shown'):
+        if a[key] != b[key]:
+            out.append({key: [a[key], b[key]]})
+    for key in ('scale', 'opacity'):
+        if abs(a[key] - b[key]) > 1e-6:
+            out.append({key: [a[key], b[key]]})
+    if (a['ruleInner'] is None) != (b['ruleInner'] is None) or (a['ruleInner'] is not None and abs(a['ruleInner'] - b['ruleInner']) > 1e-6):
+        out.append({'ruleInner': [a['ruleInner'], b['ruleInner']]})
+    if len(a['rules']) != len(b['rules']) or any(abs(p['angle'] - q['angle']) > 1e-9 or p['major'] != q['major'] for p, q in zip(a['rules'], b['rules'])):
+        out.append({'rules': [len(a['rules']), len(b['rules'])]})
+    ia, ib = [(i['id'], i['tier']) for i in a['items']], [(i['id'], i['tier']) for i in b['items']]
+    if ia != ib:
+        first = next((n for n, (p, q) in enumerate(zip(ia, ib)) if p != q), min(len(ia), len(ib)))
+        out.append({'items': [len(ia), len(ib)], 'first difference at': first, 'svg': ia[first:first + 3], 'gl': ib[first:first + 3]})
+    else:
+        for p, q in zip(a['items'], b['items']):
+            most['place'] = max(most['place'], math.hypot(p['x'] - q['x'], p['y'] - q['y']))
+            most['r'] = max(most['r'], abs(p['r'] - q['r'])); most['ring'] = max(most['ring'], abs(p['ring'] - q['ring']))
+        if most['place'] > .5 or most['r'] > .1 or most['ring'] > .1:
+            out.append({'largest': most})
+    return out, {k: round(v, 4) for k, v in most.items()}
+
+
+def disk_same_query(name, svg, gl):
+    a, b = svg.evaluate(DISK_QUERY), gl.evaluate(DISK_QUERY)
+    problems, most = disk_query_differences(a, b)
+    numbers['disk query ' + name] = {'items': len(a['items']) if a else None, 'rules': len(a['rules']) if a else None, **most}
+    record('Disk %s: the disk query is the SVG\'s (state, scale, opacity, shown, rules\' inner end, rules; items, tiers, order exact; places within .5 px, r, ring within .1 px; %d items)'
+           % (name, len(a['items']) if a else -1), not problems and a is not None, problems[:6])
+    return a
+
+
+def disk_pages(browser, viewport, ratio=1):
+    ctx_svg, svg = open_page(browser, 'svg', viewport=viewport, device_scale_factor=ratio)
+    ctx_gl, gl = open_page(browser, 'gl', viewport=viewport, device_scale_factor=ratio)
+    svg.add_style_tag(content=HIDE_SVG_DISK + HIDE_CONTROLS); gl.add_style_tag(content=HIDE_CONTROLS)
+    gl.evaluate(MARKS_GL, [False, ['strokes', 'roadmaps', 'stars', 'artefacts', 'landed']])
+    for page in (svg, gl):
+        page.evaluate("() => { TauExplorer.graph.setLanded({}); }")
+        home(page)
+        page.mouse.move(2, 2)
+    return ctx_svg, svg, ctx_gl, gl
+
+
+def disk_names(name, svg, gl, camera, selected=None):
+    """The disk's names at a camera on pages with names (disk_names_pages), as the names' same_names."""
+    a, b = names_at(svg, camera, selected), names_at(gl, camera, selected)
+    pick = lambda st: [x for x in st['boxes'] if x['kind'] in ('disksector', 'mathlib')]
+    pa, pb = pick(a), pick(b)
+    problems, over, most = name_differences(pa, pb)
+    numbers['disk names ' + name] = {'shown': len(pa), 'mathlib': sum(x['kind'] == 'mathlib' for x in pa), 'x or w over 0.1 px': over, 'largest x or w': most}
+    record('Disk names %s: GL shows the SVG\'s disk names (ids, fallbacks), boxes y, h within 0.01 px, x, w within 1.1 px (%d names)' % (name, len(pa)), not problems, problems[:12])
+    # Every other name too (the disk's dots are solid to them, and they to the disk's).
+    rest, _, _ = name_differences([x for x in a['boxes'] if x not in pa], [x for x in b['boxes'] if x not in pb])
+    record('Disk names %s: the other names are the SVG\'s too' % name, not rest, rest[:8])
+    return len(pa)
+
+
+def disk_part(browser):
+    ctx_svg, svg, ctx_gl, gl = disk_pages(browser, {'width': 1440, 'height': 900})
+    cams = svg.evaluate(DISK_CAMERAS)
+    numbers['disk cameras'] = cams
+    taken = {}
+
+    def pair(name, camera, state='open', highlight=None):
+        for page in (svg, gl):
+            page.evaluate("s => { TauExplorer.graph.setDisk(s, false); }", state)
+        pics = {}
+        result = screenshot_pair(svg, gl, name, camera, highlight, pics=pics)
+        taken[name] = pics
+        record(within(name), passes(result, name), result)
+        disk_same_query(name, svg, gl)
+        return result
+
+    def control(name, of, look):
+        """GL's own look changed (testDisk) at the camera and state of picture `of`: must fail its thresholds."""
+        gl.evaluate(DISK_TEST, look)
+        settle(gl, 300, quiet=True)
+        result = compare('Control ' + name, taken[of]['svg'], shot(gl), keep=False)
+        gl.evaluate(DISK_TEST, None)
+        record('Control %s fails the thresholds of %s' % (name, of), not passes(result, of), result)
+
+    pair('Disk peek over the overview', cams['overview'], 'peek')
+    # Its square (the disk is small there: the whole chart's difference is the areas' dust's).
+    cx, cy, half = (int(round(v)) for v in cams['peekSquare'])
+    square = lambda image: image[cy - half:cy + half, cx - half:cx + half]
+    result = compare('Disk peek, its square', square(taken['Disk peek over the overview']['svg']), square(taken['Disk peek over the overview']['gl']))
+    record(within('Disk peek, its square'), passes(result, 'Disk peek, its square'), result)
+    # (Its dust is a few per cent of its light where the specks crowd: the dust's control is at the open disk, disk_dust.)
+    for name, look in (('cores 1.15 times', {'core': 1.15}),):
+        gl.evaluate(DISK_TEST, look); settle(gl, 300, quiet=True)
+        result = compare('Control disk peek square, GL %s' % name, square(taken['Disk peek over the overview']['svg']), square(shot(gl)), keep=False)
+        gl.evaluate(DISK_TEST, None)
+        record('Control disk peek square, GL %s fails the thresholds of Disk peek, its square' % name, not passes(result, 'Disk peek, its square'), result)
+    pair('Disk open framed', cams['framed'])
+    control('disk open framed, GL base off', 'Disk open framed', {'base': False})
+    # The dust: the disk's pixels away from its items' light and from the sun, where the dust's specks are most of
+    # what differs (disk_dust).
+    where = svg.evaluate(DISK_WHERE)
+    result = disk_dust('Disk dust, framed', taken['Disk open framed']['svg'], taken['Disk open framed']['gl'], where)
+    record(within('Disk dust, framed'), passes(result, 'Disk dust, framed'), result)
+    gl.evaluate(DISK_TEST, {'dust': False}); settle(gl, 300, quiet=True)
+    result = disk_dust('Control disk dust, framed, GL dust off', taken['Disk open framed']['svg'], shot(gl), where)
+    gl.evaluate(DISK_TEST, None)
+    record('Control disk dust, framed, GL dust off fails the thresholds of Disk dust, framed', not passes(result, 'Disk dust, framed'), result)
+    if SMOKE:
+        record('Disk smoke done', True)
+        raise SmokeDone('Disk smoke done')
+    pair('Disk open fine, 3 times the framing', cams['fine3'])
+    control('disk fine, GL cores 1.15 times', 'Disk open fine, 3 times the framing', {'core': 1.15})
+    pair('Disk open fine, 12 times the framing', cams['fine12'])
+    pair('Disk rule close up', cams['rule'])
+    control('disk rule close up, GL rules\' opacity twice', 'Disk rule close up', {'rules': 2})
+    # Rings: a landmark hovered and another selected, at 3 times the framing; the square round each ring.
+    for page in (svg, gl):
+        page.evaluate("s => { TauExplorer.graph.setDisk(s, false); }", 'open')
+        camera_to(page, cams['fine3'])
+        settle(page, 300, quiet=True)
+    ids = svg.evaluate(DISK_PAIR)
+    record('Disk rings: two landmarks to hover and select', bool(ids), ids)
+    if ids:
+        for page in (svg, gl):
+            page.evaluate("ids => { const g = TauExplorer.graph, s = g.captureState(); s.hoveredId = ids[0]; s.selectedId = ids[1]; g.restoreState(s); }", ids)
+            settle(page, 300, quiet=True)
+        disk_same_query('rings', svg, gl)
+        a, b = shot(svg), shot(gl)
+        for which, id in (('hovered', ids[0]), ('selected', ids[1])):
+            at = svg.evaluate(DISK_RING_AT, id)
+            record('Disk ring %s: the item is drawn with its ring' % which, bool(at) and at[2] > 0, at)
+            if not at:
+                continue
+            x, y, R = int(round(at[0])), int(round(at[1])), int(math.ceil(at[2] + 4))
+            name = 'Disk ring %s' % which
+            result = compare(name, a[y - R:y + R, x - R:x + R], b[y - R:y + R, x - R:x + R])
+            record(within(name), passes(result, name), result)
+            gl.evaluate(DISK_TEST, {'ring': False}); settle(gl, 300, quiet=True)
+            c = shot(gl)
+            gl.evaluate(DISK_TEST, None)
+            result = compare('Control ' + name + ', GL ring off', a[y - R:y + R, x - R:x + R], c[y - R:y + R, x - R:x + R], keep=False)
+            record('Control %s, GL ring off fails its thresholds' % name, not passes(result, name), result)
+        for page in (svg, gl):
+            page.evaluate("() => { const g = TauExplorer.graph, s = g.captureState(); s.hoveredId = null; s.selectedId = null; g.restoreState(s); }")
+    # Half open at a frozen clock: closed to open, 150 ms of 450; closed to peek, 100 of 250.
+    for frm, to, ms, camera in (('closed', 'open', 150, cams['framed']), ('closed', 'peek', 100, cams['overview'])):
+        for page in (svg, gl):
+            camera_to(page, camera)
+            settle(page, 300, quiet=True)
+        look = gl.evaluate(DISK_FREEZE_GL, [frm, to, ms])
+        svg.evaluate(DISK_FREEZE_SVG, [to, look])
+        name = 'Disk mid-animation, %s to %s at %d ms' % (frm, to, ms)
+        record(name + ': GL moves (scale between its ends)', 0 < look[0] < (1 if to == 'open' else .42), look)
+        disk_same_query(name, svg, gl)
+        result = compare(name, shot(svg), shot(gl))
+        record(within(name), passes(result, name), result)
+        gl.evaluate(DISK_UNFREEZE_GL, to)
+        svg.evaluate("s => { TauExplorer.graph.setDisk(s, false); }", to)
+    for page in (svg, gl):
+        page.evaluate("() => { TauExplorer.graph.setDisk('closed', false); }")
+    ctx_svg.close(); ctx_gl.close()
+    # The phone, a ratio of 2, a chart under 160 px: the open disk framed.
+    for label, viewport, ratio in (('phone', {'width': 390, 'height': 844}, 1), ('ratio 2', {'width': 1440, 'height': 900}, 2), ('under 160 px', {'width': 568, 'height': 150}, 1)):
+        ctx_svg, svg, ctx_gl, gl = disk_pages(browser, viewport, ratio)
+        framed = svg.evaluate(DISK_CAMERAS)['framed']
+        pair('Disk open framed, %s' % label, framed)
+        if label == 'under 160 px':
+            fit = gl.evaluate("() => TauExplorer.graph.boxFit().fit")
+            record('Disk under 160 px: the GL chart is scaled into the box', fit < 1, fit)
+        ctx_svg.close(); ctx_gl.close()
+    # The disk's names, on pages with names: framed, finer, with an item selected (named first), the peek (none).
+    ctx_svg, svg = names_page(browser, 'svg', {'width': 1440, 'height': 900})
+    ctx_gl, gl = names_page(browser, 'gl', {'width': 1440, 'height': 900})
+    gl.evaluate("() => { const g = TauExplorer.graph; g.testNames = undefined; g.scheduleRender(); }")
+    shown = 0
+    for page in (svg, gl):
+        page.evaluate("() => { TauExplorer.graph.setDisk('open', false); }")
+    for name in ('framed', 'fine3', 'fine12'):
+        shown += disk_names(name, svg, gl, cams[name])
+    pick = svg.evaluate("c => { const g = TauExplorer.graph; g.restoreCamera(c); g.settlePan(true); g.render(); const d = g.debugState({ disk: true }).disk; return (d.items.filter(i => i.tier !== 1)[40] || d.items[0]).id; }", cams['fine3'])
+    shown += disk_names('fine3, a header item selected', svg, gl, cams['fine3'], pick)
+    for page in (svg, gl):
+        page.evaluate("() => { TauExplorer.graph.select(null); TauExplorer.graph.setDisk('peek', false); }")
+    disk_names('peek', svg, gl, cams['overview'])
+    record('Disk names: some shown (%d over the open cameras)' % shown, shown > 100, shown)
+    ctx_svg.close(); ctx_gl.close()
+
+
+# ----- the Mathlib disk under the pointer and the keyboard -------------------------------------------------------------
+# GL's pick against the SVG page's (its DOM's elementsFromPoint) over the open disk framed, three times finer and the
+# peek: a 12 px grid, and every drawn item's hit edge (GL's 7 px radius -+ .3 px, 8 directions, up to 80 items; points
+# within .3 px of another item's or the sun's hit edge skipped). The keyboard stops with the disk open (framed, finer):
+# GL's tabStops() is the SVG's (ids, kinds, names, order) and its flush within 50 ms; a stop's focus hovers its item
+# (its ring drawn), Enter selects it, the disk stays open. Sticky focus off (the SVG renderer's rules).
+DISK_EDGES = """n => { const g = TauExplorer.graph, d = g.debugState({ disk: true }).disk, W = g.width, H = g.height, u = TauExplorer.getUniverse(), sun = g.screenOf(u.core.id), k = g.transform.k, f = g.boxFit().fit;
+  const items = d.items.filter(i => i.x > 8 && i.y > 8 && i.x < W - 8 && i.y < H - 8), step = Math.max(1, Math.floor(items.length / n));
+  return { picked: items.filter((i, j) => j % step === 0).slice(0, n).map(i => [i.id, i.x, i.y]), all: d.items.map(i => [i.id, i.x, i.y]), sun: sun ? [sun.x, sun.y, u.core.r * 2.1 * k * f + .5] : null }; }"""
+DISK_HIT_R = 7
+
+
+def disk_pick_compare(name, svg, gl, step=12):
+    grid_s, grid_g = svg.evaluate(PICK_GRID, step), gl.evaluate(PICK_GRID, step)
+    edges = gl.evaluate(DISK_EDGES, 80)
+    near_other = lambda px, py, own: any(o[0] != own and abs(math.hypot(px - o[1], py - o[2]) - DISK_HIT_R) < .3 for o in edges['all']) \
+        or (edges['sun'] and abs(math.hypot(px - edges['sun'][0], py - edges['sun'][1]) - edges['sun'][2]) < .6)
+    problems, compared, skipped = [], 0, 0
+    for (x, y, a), (_, _, b) in zip(grid_s, grid_g):
+        if any(abs(math.hypot(x - o[1], y - o[2]) - DISK_HIT_R) < .5 for o in edges['all']):
+            skipped += 1; continue
+        compared += 1
+        if a != b: problems.append(['grid', x, y, a, b])
+    points = []
+    for id_, cx, cy in edges['picked']:
+        for d in range(8):
+            ang = d * math.pi / 4 + .1
+            for delta in (-.3, .3):
+                px, py = cx + math.cos(ang) * (DISK_HIT_R + delta), cy + math.sin(ang) * (DISK_HIT_R + delta)
+                if near_other(px, py, id_):
+                    skipped += 1; continue
+                points.append([px, py, id_, delta])
+    pts = [[p[0], p[1]] for p in points]
+    es, eg = (svg.evaluate(PICKS, pts), gl.evaluate(PICKS, pts)) if pts else ([], [])
+    for p, a, b in zip(points, es, eg):
+        if a != b: problems.append(['edge', *p, a, b])
+    inside = sum(1 for p, a in zip(points, es) if p[3] < 0 and a and a[1] == 'disk')
+    # Each problem's distance to the nearest drawn item (GL's place), for a reader of the failure.
+    for pr in problems:
+        x, y = pr[1], pr[2]
+        pr.append(round(min((math.hypot(x - o[1], y - o[2]) for o in edges['all']), default=-1), 2))
+    numbers['disk picking ' + name] = {'grid compared': compared, 'skipped': skipped, 'edge points': len(points), 'edge points inside picking an item (SVG)': inside, 'problems': len(problems),
+                                        'problems by kind': {k: sum(1 for p in problems if p[0] == k) for k in ('grid', 'edge')}, 'problems listed': problems[:40]}
+    record('Disk picking %s: GL pick equals SVG pick on the %d px grid and at the items\' hit edges (7 -+ .3 px) (%d grid, %d edge points)' % (name, step, compared, len(points)),
+           not problems and compared > 0 and len(points) > 0, problems[:10])
+    return problems
+
+
+def disk_pointer(browser):
+    (ctx_svg, svg), (ctx_gl, gl) = picking_pages(browser, {'width': 1440, 'height': 900})
+    cams = svg.evaluate(DISK_CAMERAS)
+    for label, camera, state in (('open framed', cams['framed'], 'open'), ('open fine 3', cams['fine3'], 'open'), ('peek', cams['overview'], 'peek')):
+        for page in (svg, gl):
+            page.evaluate("s => { TauExplorer.graph.setDisk(s, false); }", state)
+        picking_at(svg, gl, camera)
+        disk_pick_compare(label, svg, gl)
+    # The hit's radius under 160 px is not times the box's fit (pick.js, DISK_HIT): checked with a chart under 160 px.
+    for c in (ctx_svg, ctx_gl):
+        c.close()
+    (ctx_svg, svg), (ctx_gl, gl) = picking_pages(browser, {'width': 568, 'height': 150})
+    framed = svg.evaluate(DISK_CAMERAS)['framed']
+    for page in (svg, gl):
+        page.evaluate("() => { TauExplorer.graph.setDisk('open', false); }")
+    picking_at(svg, gl, framed)
+    disk_pick_compare('open framed, under 160 px', svg, gl, step=4)
+    for c in (ctx_svg, ctx_gl):
+        c.close()
+    # The keyboard stops.
+    ctx_svg, svg = open_page(browser, 'svg', init=NO_LINKS, viewport={'width': 1440, 'height': 900})
+    ctx_gl, gl = open_page(browser, 'gl', viewport={'width': 1440, 'height': 900})
+    for page in (svg, gl):
+        page.evaluate("() => { TauExplorer.graph.setLanded({}); }")
+        home(page)
+        page.mouse.move(1, 1)
+        page.evaluate("() => { TauExplorer.graph.setDisk('open', false); }")
+    for label, camera in (('open framed', cams['framed']), ('open fine 3', cams['fine3'])):
+        for page in (svg, gl):
+            camera_to(page, camera)
+            settle(page, 400, quiet=True)
+        a = svg.evaluate(TAB_STOPS_ALL)
+        took = gl.evaluate("() => { const t0 = performance.now(), s = TauExplorer.graph.tabStops(); return [performance.now() - t0, s.map(x => [x.id, x.kind, x.label])]; }")
+        b = took[1]
+        first = next((i for i, (p, q) in enumerate(zip(a, b)) if p != q), None if len(a) == len(b) else min(len(a), len(b)))
+        items = sum(1 for s in a if s[1] == 'mathlib')
+        numbers['disk stops ' + label] = {'stops': len(a), 'items': items, 'flush ms': round(took[0], 1)}
+        record('Disk stops %s: GL\'s tab stops are the SVG\'s (ids, kinds, names, order; %d stops, %d items first)' % (label, len(a), items),
+               a == b and items > 0 and all(s[1] == 'mathlib' for s in a[:items]), {'first difference at': first, 'svg': a[first:first + 3] if first is not None else None, 'gl': b[first:first + 3] if first is not None else None, 'counts': [len(a), len(b)]})
+        record('Disk stops %s: GL\'s flush (tabStops) took under 50 ms' % label, took[0] < 50, round(took[0], 1))
+    # A landmark's stop focused: its item hovered with its ring; Enter selects it; the disk stays open.
+    pick = gl.evaluate("() => TauExplorer.graph.debugState({ disk: true }).disk.items.filter(i => i.tier === 1)[5].id")
+    got = []
+    for page in (svg, gl):
+        page.evaluate(FOCUS_STOP, pick)
+        settle(page, 300, quiet=True)
+        st = page.evaluate("id => { const g = TauExplorer.graph, d = g.debugState({ disk: true }); return [d.hoveredId, (d.disk.items.find(i => i.id === id) || {}).ring > 0]; }", pick)
+        page.keyboard.press('Enter')
+        settle(page, 600, quiet=True)
+        got.append([*st, page.evaluate("() => [TauExplorer.graph.selectedId, TauExplorer.graph.diskState]")])
+    record('Disk stops: a landmark\'s stop focused hovers it with its ring; Enter selects it and the disk stays open, as on the SVG page', got[0] == got[1] and got[1][0] == pick and got[1][1] and got[1][2] == [pick, 'open'], got)
+    ctx_svg.close(); ctx_gl.close()
+    disk_taps(browser)
+
+
+# A phone's taps over the open disk: on the SVG page each tap's click target (Blink's touch adjustment
+# included; the page's handlers kept from acting: TAP_HOOK, as record_gl_touch_fixture.py), against GL's eventPick for a
+# tap (pick.js tap: at, else, or on a disk item, adjust and at there) at the same point of the same frame.
+TAP_HOOK = """(() => { window.__clicks = []; const keep = e => { e.stopPropagation(); if (e.type === 'mousedown') e.preventDefault(); };
+  for (const t of ['touchstart','touchend','touchmove','pointerdown','pointerup','pointermove','mousedown','mouseup','mousemove','mouseover','mouseout','mouseenter','mouseleave','dblclick'])
+    window.addEventListener(t, keep, true);
+  const idOf = r => { if (!r) return null; if (r.matches && r.matches('g.tau-label')) return 'name:' + r.getAttribute('data-label-for'); const d = r.__data__;
+    if (d && d.id) return d.id; const c = r.getAttribute('class') || ''; return /tau-core/.test(c) ? 'core' : null; };
+  window.addEventListener('click', e => { const r = e.target.closest && e.target.closest('[tabindex], g.tau-label');
+    window.__clicks.push({ x: e.clientX, y: e.clientY, id: idOf(r) }); keep(e); e.preventDefault(); }, true); })();"""
+GL_TAPS = """points => { const g = TauExplorer.graph, I = g.pickInput, P = TauGLPick, b = g.chartBox(), core = g.universe.core.id;
+  const name = h => !h ? null : h.tier === 'name' ? 'name:' + h.kind + ':' + h.id : h.tier === 'core' ? 'core' : h.id;
+  return points.map(([x, y]) => name(P.tap(I, x - b.left, y - b.top).hit)); }"""
+
+
+def disk_taps(browser):
+    pages = []
+    for renderer in ('svg', 'gl'):
+        ctx, page = open_page(browser, renderer, init=NO_LINKS if renderer == 'svg' else None, viewport={'width': 390, 'height': 844}, device_scale_factor=1, is_mobile=True, has_touch=True, reduced_motion='reduce')
+        page.evaluate("() => { TauExplorer.graph.setLanded({}); }")
+        home(page)
+        page.evaluate("() => { const g = TauExplorer.graph; g.setDisk('open', false); const t = g.diskTransform(); g.restoreCamera({ x: t.x, y: t.y, k: t.k, width: g.width, height: g.height }); }")
+        settle(page, 500, quiet=True)
+        pages.append((ctx, page))
+    (ctx_svg, svg), (ctx_gl, gl) = pages
+    svg.evaluate(SVG_SETTLE); gl.evaluate("() => TauExplorer.graph.render()")
+    same = svg.evaluate("() => TauExplorer.graph.captureCamera()") == gl.evaluate("() => TauExplorer.graph.captureCamera()")
+    svg.evaluate(TAP_HOOK)
+    box = svg.evaluate("() => { const b = TauExplorer.graph.chartBox(); return { left: b.left, top: b.top, width: b.width, height: b.height }; }")
+    sun = svg.evaluate("() => { const g = TauExplorer.graph, b = g.chartBox(), s = g.screenOf(g.universe.core.id); return [b.left + s.x, b.top + s.y]; }")
+    # A grid of 8 px round a point a third of the way out from the sun (where the landmarks are), and 8 px round the sun.
+    pts = []
+    for cx, cy in ((sun[0] + 70, sun[1] - 40), (sun[0], sun[1])):
+        pts += [[x, y] for y in range(int(cy - 44), int(cy + 45), 8) for x in range(int(cx - 44), int(cx + 45), 8)
+                if box['left'] + 2 < x < box['left'] + box['width'] - 2 and box['top'] + 2 < y < box['top'] + box['height'] - 2]
+    got_svg = []
+    for x, y in pts:
+        n = svg.evaluate("() => window.__clicks.length")
+        svg.touchscreen.tap(x, y)
+        try:
+            svg.wait_for_function("n => window.__clicks.length > n", arg=n, timeout=600)
+        except Exception:
+            pass
+        c = svg.evaluate("n => window.__clicks[n] || null", n)
+        got_svg.append(c['id'] if c else 'NOCLICK')
+    got_gl = gl.evaluate(GL_TAPS, pts)
+    norm = lambda v: v.replace('name:', 'name:', 1) if isinstance(v, str) else v
+    agree = sum(1 for a, b in zip(got_svg, got_gl) if a == b or (isinstance(a, str) and isinstance(b, str) and a.startswith('name:') and b.startswith('name:') and a.split(':')[-1] == b.split(':')[-1]))
+    differ = [[p, a, b] for p, a, b in zip(pts, got_svg, got_gl) if not (a == b or (isinstance(a, str) and isinstance(b, str) and a.startswith('name:') and b.startswith('name:') and a.split(':')[-1] == b.split(':')[-1]))]
+    disk_hits = sum(1 for a in got_svg if isinstance(a, str) and a.startswith('mathlib:'))
+    numbers['disk taps'] = {'taps': len(pts), 'agree': agree, 'svg taps on items': disk_hits, 'differ': differ[:20]}
+    rate = agree / max(1, len(pts))
+    record('Disk taps: a phone\'s taps over the open disk land on the SVG page\'s object, at least at the picking part\'s overview rate 510/529 (%d of %d; %d on items)' % (agree, len(pts), disk_hits),
+           same and rate >= 510 / 529 and disk_hits > 10, differ[:12])
+    ctx_svg.close(); ctx_gl.close()
+
 
 import urllib.parse as _urlparse
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -4872,7 +5337,10 @@ with sync_playwright() as p:
     probe.close()
     numbers['context'] = info
     record('A WebGL2 context is available', bool(info), info)
-    PARTS_RUN = (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks), *((name, lambda b, g=group: marks(b, g)) for name, group in MARK_GROUPS.items()), ('names', names), *((name, lambda b, g=group: names(b, g)) for name, group in NAME_GROUPS.items()), ('namestiming', names_timing), ('namepix', namepix), ('picking', picking), ('highlight', highlight), ('stops', stops), ('hovercost', hovercost), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors), ('linkmeasure', link_measure), ('links', links_part), ('picking-links', picking_links), ('card', card_part), ('stops-links', stops_links), ('liveclock', live_clock), ('fboidentity', fbo_identity), ('live', live_part), ('livetiming', live_timing), ('picking-live', picking_live))
+    PARTS_RUN = (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks),
+                      *((name, lambda b, g=group: marks(b, g)) for name, group in MARK_GROUPS.items()), ('names', names),
+                      *((name, lambda b, g=group: names(b, g)) for name, group in NAME_GROUPS.items()), ('namestiming', names_timing), ('namepix', namepix), ('picking', picking), ('highlight', highlight), ('stops', stops), ('hovercost', hovercost), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors),
+                      ('linkmeasure', link_measure), ('links', links_part), ('picking-links', picking_links), ('card', card_part), ('stops-links', stops_links), ('liveclock', live_clock), ('fboidentity', fbo_identity), ('live', live_part), ('livetiming', live_timing), ('picking-live', picking_live), ('disk', disk_part), ('disk-pointer', disk_pointer))
     if only is not None and only not in dict(PARTS_RUN):
         sys.exit('validate_gl_browser.py: --only %s: no such part (parts: %s)' % (only, ', '.join(dict(PARTS_RUN))))
     for part, run in PARTS_RUN:
