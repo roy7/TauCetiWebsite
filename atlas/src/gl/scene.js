@@ -222,7 +222,7 @@
   // toFixed(2) map units, opacity toFixed(3)), in units of the sun's radius: (x, y, radius, opacity) each. null without
   // a core (the areas layout).
   function packSun(core) {
-    if (!core || ![core.x, core.y, core.r].every(Number.isFinite)) return null;
+    if (!core || ![core.x, core.y, core.r].every(Number.isFinite) || !(core.r > 0)) return null;
     const r = core.r, granules = new Float32Array(90 * 4);
     let seed = 20260921;
     const next = () => (seed = seed * 16807 % 2147483647) / 2147483647;
@@ -418,16 +418,16 @@
       routes.push({ c, info: Float32Array.of(.7 + Math.min(1, Math.log1p(r.dependencies) * .18), 0, a, b) });
     });
     // A figure's lines, roadmap by roadmap in the order of the marks (graph.js, renderConstellations).
-    const ends = segment => [universe.byId.get(segment.source), universe.byId.get(segment.target)];
+    const ends = segment => [universe.byId.get(segment.source), universe.byId.get(segment.target)], placed = o => o && [o.x, o.y].every(Number.isFinite);
     let count = 0;
-    layout.roadmaps.forEach(c => (c.figure || []).forEach(segment => { const [a, b] = ends(segment); if (a && b) count++; }));
+    layout.roadmaps.forEach(c => (c.figure || []).forEach(segment => { const [a, b] = ends(segment); if (placed(a) && placed(b)) count++; }));
     const figures = new Float32Array(count * STROKE_FLOATS);
     let i = 0;
     layout.roadmaps.forEach((c, index) => {
       p.figFirst[index] = i;
       (c.figure || []).forEach(segment => {
         const [a, b] = ends(segment);
-        if (!a || !b) return;
+        if (!placed(a) || !placed(b)) return;
         piece(figures, i++, a.x, a.y, b.x, b.y, 0, 0, 0, 0, [...figure, segment.real ? .32 : .14], [segment.real ? .8 : .6, 1, index, 0]);
       });
       p.figCount[index] = i - p.figFirst[index];

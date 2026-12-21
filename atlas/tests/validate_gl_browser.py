@@ -8,9 +8,8 @@
   ratio of 1.25), with a control for every layer drawn that must fail (that layer hidden on the SVG side: dust, near
   dust, the outline, the rules, the rings, the field's stars, the tints; and the GL camera moved by 3 px);
 - the sun and the landed clouds against the SVG's (the overview, a cloud whole and close up, the sun whole,
-  small, at its limb at scale 900, its granules at 25, with the disk open and peeking), each with a control that must
-  fail; the light of the landed clouds and of the far dust against the SVG's; the sun's pick, tooltip, hover (also when
-  the camera brings it under a pointer at rest) and click as in SVG; no frame while idle with either in view;
+  small, at its limb at scale 900, its granules at 25), each with a control that must
+  fail; the light of the landed clouds and of the far dust against the SVG's; no frame while idle with either in view;
 - the roadmaps' marks against the SVG's, each picture taken with and without the marks so that only the
   marks' own part is compared (the background's antialiasing left out): the overview (beacons), an area (beacons and
   resolved roadmaps), an area highlighted (its routes), a roadmap framed (disc, figure, layers, papers; then each kind
@@ -2889,6 +2888,8 @@ with sync_playwright() as p:
     numbers['context'] = info
     record('A WebGL2 context is available', bool(info), info)
     PARTS_RUN = (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('marks', marks), *((name, lambda b, g=group: marks(b, g)) for name, group in MARK_GROUPS.items()), ('names', names), *((name, lambda b, g=group: names(b, g)) for name, group in NAME_GROUPS.items()), ('namestiming', names_timing), ('namepix', namepix), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors))
+    if only is not None and only not in dict(PARTS_RUN):
+        sys.exit('validate_gl_browser.py: --only %s: no such part (parts: %s)' % (only, ', '.join(dict(PARTS_RUN))))
     for part, run in PARTS_RUN:
         if only == part or (only is None and part not in MARK_GROUPS and part not in NAME_GROUPS):  # a full run: marks and names whole, not their pieces too
             profile_mark(part)

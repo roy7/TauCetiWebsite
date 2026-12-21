@@ -49,7 +49,7 @@
       this.isCoarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
       this.showReferences = false; this.lastFocus = null; this.busy = false;
       this.selectedLinkId = null; this.hoveredLinkId = null; this.diskAnimating = false;
-      this.liveItems = []; this.liveClocks = new Map(); this.landedCounts = new Map(); this.progressValues = new Map();
+      this.liveItems = []; this.liveClocks = new Map(); this.landedCounts = new Map(); this.landedOwners = new Map(); this.progressValues = new Map();
       this.frames = 0; this.draws = 0; this.lastFrameMs = 0; this.lost = false; this.failed = null;
       this.loop = new TauGL.FrameLoop(part => this.render(part));
       // The names' lines and widths (text-atlas.js, Measure): Canvas 2D only, kept across a lost context.
@@ -116,7 +116,7 @@
       // The names' text atlas (text-atlas.js): its pages are the context's, made again with it (2.3: a context restored
       // resets the atlas). testAtlasSize (checks only): its pages' size in texels.
       if (this.textAtlas) this.textAtlas.destroy();
-      this.textAtlas = TauGLTextAtlas.create(gl, this.measure, this.testAtlasSize); this.atlasGeneration = (this.atlasGeneration || 0) + 1; this.namesDrawn = null;
+      this.textAtlas = TauGLTextAtlas.create(gl, this.measure, this.testAtlasSize); this.atlasGeneration = (this.atlasGeneration || 0) + 1;
       this.table = null; this.tableKey = null; this.state = null;
       if (this.scene) this.upload();
     }
@@ -514,8 +514,8 @@
       }
       const raster = atlas.stats.rasterMs, upload = atlas.stats.uploadMs, rastered = atlas.stats.rastered;
       const cells = atlas.frame(want, this.nameCells || (this.nameCells = []));
-      // The quads again when the lines, the atlas's scale or its cells' places changed (quadsKey); a line dropped by
-      // the atlas (dropped counts) is tried again the next frame.
+      // The quads again when the lines, the atlas's scale or its cells' places changed (quadsKey); a line dropped by the
+      // atlas (dropped counts) is tried again at the next frame drawn for another reason (none is asked for: a full atlas would ask for ever).
       const shared = [atlas.scale, atlas.alloc.generation, this.atlasGeneration, atlas.alloc.dropped, this.canvasBox && this.canvasBox.x, this.canvasBox && this.canvasBox.y, frame.px[0], frame.px[1], looks && looks.shift];
       const same = (key, old) => !!old && key.length === old.length && key.every((v, i) => v === old[i]);
       const ringQuadsKey = [ringKey, ...shared];
@@ -711,7 +711,7 @@
       this.ruleInner = guides ? (this.diskState === 'open' && universe.disk ? Math.max(guides.inner, universe.disk.outer) : guides.inner) : undefined;
       this.scene = TauGLScene.pack(universe, node => this.progressOf(node));
       this.scene.landed = TauGLScene.packLanded(universe, this.landedCounts.size ? this.landedOwnerCounts() : new Map());
-      this.marksVersion = this.progressVersion; this.visibleMarks = null;
+      this.marksVersion = this.progressVersion; this.visibleMarks = null; this.keptLists = null;
       this.scene.markData = TauGLScene.packMarks(this.scene.marks, node => this.progressOf(node), node => this.unlockedOf(node));
       // The names' inputs (scene.js, packNames), their lines interned in the renderer's Measure, and their state (names.js).
       this.scene.names = TauGLScene.packNames(universe, this.scene.marks, text => this.measure.lineId(text));
@@ -898,7 +898,7 @@
       const t = this.timingState;
       if (t) { t.undo.forEach(f => f()); if (t.ext) t.pending.forEach(([, q]) => this.gl.deleteQuery(q)); cancelAnimationFrame(t.raf); clearInterval(t.timer); if (t.observer) t.observer.disconnect(); this.timingState = null; }
       if (!mode) return;
-      const gl = this.gl, ext = gl.getExtension('EXT_disjoint_timer_query_webgl2'), passes = mode === 'passes';
+      const gl = this.gl, passes = mode === 'passes'; let ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');  // fetched again for a restored context
       const st = this.timingState = { mode, ext: !!ext, frames: [], gaps: [], long: [], pending: [], undo: [], current: null, raf: 0, timer: 0, lastAt: 0, printedAt: 0 };
       const wrap = (owner, name, key, gpu) => {
         const original = owner[name], own = Object.prototype.hasOwnProperty.call(owner, name);
@@ -906,7 +906,7 @@
         const timed = function (...args) {
           const frame = st.current, started = performance.now();
           let query = null;
-          if (gpu && passes && ext && frame && !frame.query) { query = gl.createQuery(); gl.beginQuery(ext.TIME_ELAPSED_EXT, query); frame.query = query; }
+          if (gpu && passes && ext && frame && !frame.query && !gl.isContextLost()) { query = gl.createQuery(); gl.beginQuery(ext.TIME_ELAPSED_EXT, query); frame.query = query; }
           try { return original.apply(this, args); } finally {
             if (query) { gl.endQuery(ext.TIME_ELAPSED_EXT); frame.query = null; st.pending.push([frame, query, 'gpu ' + key]); }
             if (frame) frame[key] = (frame[key] || 0) + performance.now() - started;
@@ -918,7 +918,7 @@
       const wrapPrograms = () => {
         const p = this.programs;
         if (!p || st.programs === p) return;
-        st.programs = p;
+        st.programs = p; ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
         for (const [name, program] of Object.entries(p)) for (const way of ['draw', 'drawFigures', 'drawRoutes', 'fill', 'upload']) wrap(program, way, name + '.' + way, way.startsWith('draw'));
         if (this.mapCopy) wrap(this.mapCopy, 'copy', 'copy', true);
         if (this.textAtlas) wrap(this.textAtlas, 'frame', 'atlas.frame', false);
@@ -931,7 +931,7 @@
         wrapPrograms();
         const frame = st.current = { at: performance.now(), part: part === 'top' && !this.loop.map && this.mapValid ? 'top' : 'map' };
         let query = null;
-        if (!passes && ext) { query = gl.createQuery(); gl.beginQuery(ext.TIME_ELAPSED_EXT, query); }
+        if (!passes && ext && !this.lost && !gl.isContextLost()) { query = gl.createQuery(); gl.beginQuery(ext.TIME_ELAPSED_EXT, query); }
         try { return render.call(this, part); } finally {
           if (query) { gl.endQuery(ext.TIME_ELAPSED_EXT); st.pending.push([frame, query, 'gpu frame']); }
           frame.total = performance.now() - frame.at; st.current = null;
@@ -944,7 +944,7 @@
       };
       st.undo.push(() => { delete this.render; });
       const tick = now => {
-        st.pending = st.pending.filter(([frame, query, key]) => {
+        st.pending = gl.isContextLost() ? [] : st.pending.filter(([frame, query, key]) => {
           if (!gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) return true;
           if (!gl.getParameter(ext.GPU_DISJOINT_EXT)) frame[key] = (frame[key] || 0) + gl.getQueryParameter(query, gl.QUERY_RESULT) / 1e6;
           gl.deleteQuery(query); return false;
@@ -981,8 +981,8 @@
       return report;
     }
 
-    // TauGraph's debugState with what this step knows: no marks or names are drawn, so the visible counts are 0 and
-    // labelBoxes is empty. gl: the renderer's own figures (frames drawn, draw calls in the last, its time in ms).
+    // TauGraph's debugState, from the last frame drawn (a frame due, or names not yet placed for the camera, are drawn
+    // first: labelBoxes). gl: the renderer's own figures (frames drawn, draw calls in the last, its time in ms).
     debugState(options) {
       const universe = this.universe || { galaxies: [], constellations: [], stars: [], planets: [], routes: [] }, k = this.transform.k;
       // What the last frame's pass drew (pass.js); its lists are indices into the scene's marks.

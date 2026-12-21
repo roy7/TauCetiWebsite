@@ -11,7 +11,7 @@
  "files": {
   "src/gl/program-dust.js": ["base pictures"],
   "src/gl/program-polar.js": ["base pictures"],
-  "src/gl/disk.js": ["pointer", "names-place"],
+  "src/gl/disk.js": ["pointer", "names-place", "screenshots"],
   "src/gl/program-field.js": ["base pictures"],
   "src/gl/program-sun.js": ["base pictures"],
   "src/gl/program-landed.js": ["clouds", "export", "fallback"],

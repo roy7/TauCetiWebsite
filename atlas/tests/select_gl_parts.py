@@ -4,7 +4,7 @@ the declared map gl_parts_map.json.
 
   select_gl_parts.py [BASE]      prints the parts selected and why, then a line `parts: a,b,...`
 
-BASE: a commit (default: the merge-base with the branch the worktree tracks, else HEAD~1); the changes are those of
+BASE: a commit (default: the merge-base with origin/main, else main, else HEAD~1); the changes are those of
 the working tree against it (committed or not, untracked files included); or A..B, the changes from commit A to B.
 Each changed file selects:
   - a file in the map's 'everything' list, or a file the map does not know: every part (the gate set);
@@ -36,12 +36,13 @@ def git(*args, cwd=ATLAS):
 
 
 def default_base():
-    up = git('rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}')
-    if up.returncode == 0 and up.stdout.strip():
-        mb = git('merge-base', 'HEAD', up.stdout.strip())
-        if mb.returncode == 0:
-            return mb.stdout.strip(), 'merge-base with %s' % up.stdout.strip()
-    return 'HEAD~1', 'HEAD~1 (no tracked branch)'
+    """The merge-base with the branch changes go into (origin/main, else main): a branch's own upstream would be
+    HEAD once it is pushed, and select nothing."""
+    for target in ('origin/main', 'main'):
+        mb = git('merge-base', 'HEAD', target)
+        if mb.returncode == 0 and mb.stdout.strip():
+            return mb.stdout.strip(), 'merge-base with %s' % target
+    return 'HEAD~1', 'HEAD~1 (no origin/main or main)'
 
 
 def changed_files(base):
@@ -191,14 +192,15 @@ def expand(names, the_map, all_seqs):
 
 
 def select(base=None, everything=(), all_seqs=(), out=print):
-    """(parts or EVERYTHING, base used). everything: the gate set's parts (to name what 'all' means)."""
+    """(parts or EVERYTHING, base used, {'base', 'files': how many changed, 'none': how many no part reads}).
+    everything: the gate set's parts (to name what 'all' means)."""
     the_map = json.loads(MAP.read_text())
     why_base = 'given'
     if base is None:
         base, why_base = default_base()
     root, files = changed_files(base)
     out('changed against %s (%s): %d file(s)' % (base, why_base, len(files)))
-    picked, all_ = [], False
+    picked, all_, none = [], False, 0
     for f in files:
         k = key_of(root, f)
         entry = the_map['files'].get(k)
@@ -209,7 +211,12 @@ def select(base=None, everything=(), all_seqs=(), out=print):
             if parts is None:
                 out('  %s: %s (everything)' % (k, why)); all_ = True
                 continue
-            parts = [p for p in parts if not p.startswith('equivalence-links:') or p.split(':', 1)[1] in all_seqs]
+            kept = [p for p in parts if not p.startswith('equivalence-links:') or p.split(':', 1)[1] in all_seqs]
+            if parts and not kept:
+                # Parts that this runner has none of (sequences not listed yet): everything, not nothing.
+                out('  %s: %s -> %s, none of them known here (everything)' % (k, why, ', '.join(parts))); all_ = True
+                continue
+            parts = kept
             out('  %s: %s -> %s' % (k, why, ', '.join(parts) or 'nothing'))
             picked += parts
         elif entry is not None:
@@ -217,16 +224,20 @@ def select(base=None, everything=(), all_seqs=(), out=print):
             out('  %s: %s' % (k, ', '.join(entry)))
             picked += parts
         elif any(fnmatch.fnmatch(k, pat) for pat in the_map['none']):
-            out('  %s: no browser part reads it' % k)
+            out('  %s: no browser part reads it' % k); none += 1
         else:
             out('  %s: not in the map (everything)' % k); all_ = True
+    info = {'base': base, 'files': len(files), 'none': none}
     if all_:
-        return EVERYTHING, base
-    return list(dict.fromkeys(picked)), base
+        return EVERYTHING, base, info
+    return list(dict.fromkeys(picked)), base, info
 
 
 if __name__ == '__main__':
+    if '-h' in sys.argv or '--help' in sys.argv:
+        print(__doc__)
+        sys.exit(0)
     sys.path.insert(0, str(HERE))
     import run_gl_parts
-    got, _ = select(sys.argv[1] if len(sys.argv) > 1 else None, all_seqs=list(run_gl_parts.EQUIVALENCE_LINKS))
+    got, _, _ = select(sys.argv[1] if len(sys.argv) > 1 else None, all_seqs=list(run_gl_parts.EQUIVALENCE_LINKS))
     print('parts:', 'everything' if got == EVERYTHING else ','.join(got))
