@@ -453,6 +453,11 @@ test('fixture: the link tier equals the SVG page\'s picks at the recorded points
   assert.ok(knife <= checked / 100, `knife-edge points ${knife} of ${checked}`);
 });
 
+test('card: present while a card is shown', () => {
+  assert.ok(P.present(frame({card: true}), {tier: 'card', id: null}));
+  assert.ok(!P.present(frame({card: false}), {tier: 'card', id: 'r1'}));
+});
+
 // ----- the live tier -----
 test('live tier: the halo\'s nominal radius, visible at the pick\'s time, over papers; the last placed wins; present by clock', () => {
   const shown = new Set(['k1', 'k2']);

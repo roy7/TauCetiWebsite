@@ -416,6 +416,7 @@ def build(output: Path, blueprints: Path | None = None, variant: str | None = No
         "GL_LINKS": "src/gl/links.js",
         "GL_RINGPROGRAM": "src/gl/program-ring.js",
         "GL_STOPS": "src/gl/stops.js",
+        "GL_CARD": "src/gl/card.js",
         "GL_TOOLTIP": "src/gl/tooltip.js",
         "GL_FIELD": "src/gl/program-field.js",
         "GL_POLAR": "src/gl/program-polar.js",

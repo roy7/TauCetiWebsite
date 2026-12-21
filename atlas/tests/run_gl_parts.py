@@ -11,16 +11,19 @@ part fails). The run's own folder is made under --tmp DIR (default $TMPDIR, else
 folder where that path is too deep for Chrome): each part's temp folder there goes at the end, the logs stay (there,
 or in --logs DIR).
 
-Everyday runs. NEITHER IS A GATE: the full run (every part) stays the gate before a commit goes out.
+Everyday runs. NEITHER IS A GATE: the full run (every part, the link parts and equivalence-links included) stays the
+gate before a commit goes out.
   --changed [BASE]  the parts the files changed against BASE touch (select_gl_parts.py, the map gl_parts_map.json;
                     default BASE: the merge-base with origin/main, else main, else HEAD~1; A..B for two commits):
                     prints what was selected and why. A file not in the map, or a shared file, selects everything (every
-                    part). Nothing changed, or changed files that select no part
+                    part and every equivalence-links sequence). Nothing changed, or changed files that select no part
                     while some are not ones no part reads, is an error, not a pass. Needs git (run it where the worktree
                     is; --list prints the selection as --parts and exits, for a run elsewhere).
-  --smoke           a fixed short set touching every layer drawn so far once (SMOKE_PARTS: each GL suite part stops
-                    after its first camera, validate_gl_browser.py --smoke). Plays recorded SVG references and never
-                    records them (a part with none runs its SVG pages live).
+  --smoke           a fixed short set touching every layer once (SMOKE_PARTS: each GL suite part stops after its
+                    first camera, validate_gl_browser.py --smoke; one equivalence sequence). Plays recorded SVG
+                    references and never records them (a part with none runs its SVG pages live). The
+                    equivalence sequence needs the site: the page URL in SUITE ARGS, or --eq-site DIR (the folder
+                    that holds atlas/index.html) to keep the GL parts on their default page and its references.
 
 Runs `validate_gl_browser.py --only PART SUITE ARGS` for each part, at most N at once (default 4), longest first by
 the measured times in FILE (--times, default gl_part_times.json beside this file; parts not in it first, then the
@@ -46,6 +49,9 @@ Timing parts (TIMING_PARTS: hovercost, namestiming, livetiming) measure millisec
 run on a quiet machine: they are not in the default list; --with-timing runs them one at a time after the others
 have ended, and --parts timing runs them alone (one at a time).
 
+sticky (OTHER_PARTS) runs validate_gl_sticky_browser.py on the site (as the equivalence shards find it: --eq-site DIR or
+the page URL), on the GPU Chrome with --gpu; one check, passed when the script exits 0. In the full run.
+
 --pin (software runs): each part pinned to its own share of the cores this runner may use (its affinity, e.g.
 taskset -c 64-71): N slots of cores/N each; when no part is waiting, the cores of finished slots go to the parts still
 running. Off by default: measured on an 8-core machine (jobs 4) every part about twice as slow with 2 cores each.
@@ -54,6 +60,15 @@ piece repeats its pages' setup (+81 s of work for marks), so on 8 cores at jobs 
 work, whole parts are as fast (2350 s with pieces vs 2331 whole); with more cores the pieces shorten the
 longest part (names 2060 s).
 Starts are 2.5 s apart (the first N), so that N browsers do not all start at once.
+
+Equivalence: --parts equivalence-links runs every scope links sequence of
+validate_equivalence_browser.py --renderers svg,gl --site SITE --scope links [--gpu] in --shards N processes (default: the
+jobs), each given a balanced --only list (by the sequences' measured seconds, else their step counts); SITE is the
+folder that holds the page's atlas/ (from the page URL in SUITE ARGS). A shard that stops on an error leaves its later
+sequences unrun: those run again, each in a process of its own. Each sequence is reported as a part of its own
+(equivalence-links:SEQ) from the shard's --report; a sequence passed only with more than a tenth of its steps' names
+re-placed (Run.measured) fails, as it did when each sequence ran in a process of its own. equivalence-links:SEQ runs one
+sequence; equivalence-gl / equivalence-gl:SEQ the same for scope picking (no links, no disk items).
 """
 import glob
 import json
@@ -76,12 +91,12 @@ from pathlib import Path
 PARTS = ['names-more', 'names-place', 'names-atlas', 'clouds', 'screenshots', 'namepix', 'marks-variants', 'marks-core', 'marks-deep', 'pixels', 'picking', 'stops', 'export', 'camera',
          'highlight', 'fallback', 'session', 'shapes']
 # The parts of links, the link card and open pull requests' stars: --parts link-parts.
-PARTS_LINKS = ['links', 'live', 'picking-links', 'stops-links', 'fboidentity', 'picking-live', 'linkmeasure', 'liveclock']  # longest first (software, 2026-12-16)
+PARTS_LINKS = ['links', 'live', 'card', 'picking-links', 'stops-links', 'fboidentity', 'picking-live', 'linkmeasure', 'liveclock']  # longest first (software, 2026-12-16)
 # The Mathlib disk's parts: --parts disk-parts.
 PARTS_DISK = []
 # Other browser checks run as parts of their own: sticky (validate_gl_sticky_browser.py SITE [--chrome GL_CHROME with
 # --gpu]: GL's sticky focus option, on and off against SVG; passes when its exit status is 0). In the full run.
-OTHER_PARTS = []
+OTHER_PARTS = ['sticky']
 # Timing checks: run alone, one at a time (--with-timing, --parts timing).
 TIMING_PARTS = ['hovercost', 'namestiming', 'livetiming']
 ALIASES = {'link-parts': PARTS_LINKS, 'disk-parts': PARTS_DISK, 'timing': TIMING_PARTS}
@@ -92,7 +107,9 @@ TIMES = HERE / 'gl_part_times.json'
 EQUIVALENCE = ['overview', 'names', 'stars', 'focus', 'selected', 'tauceti', 'camera', 'coarse-focus-selected', 'same-frame',
                'hover-travel', 'touch-hits', 'pinch', 'click-across', 'focus-press', 'keys', 'tooltips', 'tooltips-phone']
 # The sequences of scope links and their steps (LINKS_LEAST): the shards' weights when no seconds are known.
-EQUIVALENCE_LINKS = {}
+EQUIVALENCE_LINKS = {'overview': 17, 'names': 22, 'stars': 11, 'focus': 14, 'selected': 18, 'tauceti': 10, 'camera': 10, 'phone': 4, 'coarse-focus-selected': 13,
+                     'same-frame': 7, 'hover-travel': 32, 'touch-hits': 49, 'pinch': 4, 'click-across': 36, 'focus-press': 12, 'keys': 13, 'tooltips': 11,
+                     'tooltips-phone': 2, 'references': 9, 'paper-links': 16, 'link-card': 23, 'link-keys': 17, 'live': 13}
 # Scope disk: the links scope's and the disk's two sequences (their least step counts: the checker's own).
 EQUIVALENCE_DISK = {}
 STAGGER = 2.5  # seconds between the first starts
@@ -100,7 +117,7 @@ STAGGER = 2.5  # seconds between the first starts
 # one pick per tier (marks and names, links, live stars), the keyboard stops, one equivalence sequence. Each GL suite part
 # runs with --smoke (validate_gl_browser.py SMOKE_UNTIL: it ends after its first camera's checks).
 SMOKE_PARTS = ['screenshots', 'clouds', 'marks-core', 'highlight', 'namepix', 'names-place', 'picking', 'stops', 'links',
-               'picking-links', 'live', 'picking-live']
+               'picking-links', 'card', 'live', 'picking-live', 'equivalence-links:overview']
 
 
 def expand(parts, pieces=True):
