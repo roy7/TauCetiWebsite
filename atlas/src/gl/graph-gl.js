@@ -945,6 +945,9 @@
       // Every mark is made afresh: what was under the mouse is gone without a leave, and the next frame enters what
       // is there.
       TauGLHover.reset(this.hover, null);
+      // The last frame's picks are the old scene's: none until this universe's first frame (a Tab or a press before it
+      // finds nothing; the stops wait for it).
+      this.pickInput = null;
       this.selectedId = universe.byId.has(settings.selectedId) ? settings.selectedId : null;
       this.showReferences = !!settings.showReferences;
       this.progressVersion = (this.progressVersion || 0) + 1;
@@ -1148,19 +1151,20 @@
     // What takes the pointer at a point of the box (CSS px, its corner at 0, 0), from the last drawn frame (pick.js), as
     // graph.js's pick finds it: { id, kind, tier, index }, or null. As graph.js's, nothing is found where something
     // outside the box lies over the point (the page's controls, a dialog; testPick.cover false, a control, skips that).
-    // The page's layout is read only where the geometry found something. Kept for the same point and frame.
+    // The page's layout is read only where the geometry found something. Kept for the same point and frame, top frames
+    // included (an open pull request's star may fade between map frames: liveFaded is asked at the pick).
     // cover false: the caller knows nothing lies over the point (an event whose target is the canvas); 'resting': the
     // resting mouse's point after a frame (hoverFrame), whose cover test is remembered (covered).
     pickAt(x, y, cover = true) {
       const input = this.pickInput;
       if (!input || this.destroyed) return null;
       const cache = this.pickCache;
-      if (cache && cache.x === x && cache.y === y && cache.version === this.pickVersion && cache.cover === cover) return cache.hit;
+      if (cache && cache.x === x && cache.y === y && cache.version === this.pickVersion && cache.top === this.topFrames && cache.cover === cover) return cache.hit;
       const started = performance.now();
       let hit = TauGLPick.at(input, x, y);
       if (hit && cover && this.covered(x, y, cover === 'resting')) hit = null;
       this.pickMs = performance.now() - started;
-      this.pickCache = { x, y, version: this.pickVersion, cover, hit };
+      this.pickCache = { x, y, version: this.pickVersion, top: this.topFrames, cover, hit };
       return hit;
     }
     // Whether something outside the box lies over its point x, y (CSS px from its corner): the page's controls, a dialog.
