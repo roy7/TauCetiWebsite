@@ -64,7 +64,7 @@ void main() {
     // Each area's routes as made the first time it is highlighted at a scale that needs that level (scene.js,
     // packAreaRoutes): per area and level, its chunks and its pieces' vertex array (the pieces themselves are not kept
     // once sent). At most ROUTE_BYTES of pieces are kept on the GPU: past that the finest level's least recently drawn
-    // entry goes first, then the next level's (a coarse level is small and quick to make, the finest about 3 MB at most).
+    // entry goes first, then the next level's (a coarse level is small and quick to make, the finest a few MB; the entry just made stays even past the bound).
     const ROUTE_BYTES = 24 * 1024 * 1024;
     const areas = new Map(), runs = [], LEVELS = TauGLScene.ROUTE_SCALES.length;  // areas: key (area * LEVELS + level) -> { area, level, mesh, chunks, pieces, bytes, used }
     let routeBytes = 0, clock = 0, evicted = 0, buildMs = null;  // buildMs: the last area and level made, sent included
