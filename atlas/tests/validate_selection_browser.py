@@ -583,14 +583,15 @@ def check_ride(browser):
     search(page, r['label'])
     page.mouse.move(2, 2)
     settle(page)
-    lk = page.evaluate(LINK_HERE, None)
+    lk, tried = aim_link(page)
     if not lk:
-        record("A point of the roadmap's links takes the pointer (the case is met)", False)
+        record("A point of the roadmap's links takes the pointer (the case is met)", False, tried)
         context.close()
         return
-    click(page, lk[:2])
+    page.mouse.click(lk[0], lk[1])
+    settle(page)
     first = page.evaluate(RIDE)
-    record('A click on a link of the selected roadmap selects it', first['sel'] == r['id'] and first['selLink'] == lk[2], first)
+    record(f'A click on a link of the selected roadmap selects it (clicked {lk[2]})', first['sel'] == r['id'] and first['selLink'] == lk[2], first)
     # Again on the link, where its card (now shown) does not cover it.
     p = page.evaluate(LINK_HERE, lk[2]) or lk
     page.mouse.move(p[0], p[1], steps=2)
@@ -635,9 +636,11 @@ def check_ride(browser):
     page.keyboard.press('Escape')
     search(page, r['label'])
     page.mouse.move(2, 2)
-    lk = page.evaluate(LINK_HERE, None)
+    settle(page)
+    lk, tried = aim_link(page)
     if lk:
-        click(page, lk[:2])
+        page.mouse.click(lk[0], lk[1])
+        settle(page)
         before = page.evaluate(RIDE)
         click(page, (page.evaluate(LINK_HERE, lk[2]) or lk)[:2])
         j = page.evaluate(RIDE)
