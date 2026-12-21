@@ -55,14 +55,20 @@ AT = """([id, margin]) => { const g = TauExplorer.graph, b = g.container.getBoun
 LINK_POINTS = """([id, fractions]) => { const hit = Array.from(TauExplorer.graph.layers.link.node().querySelectorAll('path.tau-link-hit')).find(e => e.__data__ && e.__data__.id === id);
   if (!hit) return null; const m = hit.getScreenCTM(), L = hit.getTotalLength();
   return fractions.map(f => { const p = hit.getPointAtLength(L * f), q = new DOMPoint(p.x, p.y).matrixTransform(m); return [q.x, q.y]; }); }"""
-# A point inside the chart (30 px in) where a drawn link is what the pointer reaches: [x, y, its id], or null.
-LINK_HERE = """(only) => { const g = TauExplorer.graph, b = g.container.getBoundingClientRect();
+# Points inside the chart (30 px in) where a drawn link is what the pointer reaches, [x, y, its id], at most `limit`
+# (one per link): the link's hit is on top there and 4 px round it, with no other link and no object anywhere under
+# it, so that crossing links and dots cannot take the click. LINK_HERE: the first, or null.
+LINK_POINTS_CLEAR = """([only, limit]) => { const g = TauExplorer.graph, b = g.container.getBoundingClientRect(), found = [];
+  const clear = (hit, x, y) => { const all = document.elementsFromPoint(x, y); return all[0] === hit
+    && !all.some(e => e !== hit && (e.classList.contains('tau-link-hit') || (g.container.contains(e) && e.closest('[data-node-id]')))); };
   for (const hit of g.layers.link.node().querySelectorAll('path.tau-link-hit')) { const d = hit.__data__; if (!d || (only && d.id !== only)) continue;
     const m = hit.getScreenCTM(), L = hit.getTotalLength();
     for (let i = 1; i < 200; i++) { const p = hit.getPointAtLength(L * i / 200), q = new DOMPoint(p.x, p.y).matrixTransform(m);
       if (q.x < b.left + 30 || q.y < b.top + 30 || q.x > b.right - 30 || q.y > b.bottom - 30) continue;
-      const e = document.elementFromPoint(q.x, q.y); if (e === hit) return [q.x, q.y, d.id]; } }
-  return null; }"""
+      if ([[0, 0], [4, 0], [-4, 0], [0, 4], [0, -4]].every(([dx, dy]) => clear(hit, q.x + dx, q.y + dy))) { found.push([q.x, q.y, d.id]); break; } }
+    if (found.length >= limit) break; }
+  return found; }"""
+LINK_HERE = """(only) => (""" + LINK_POINTS_CLEAR + """)([only, 1])[0] || null"""
 # A point of the chart where nothing takes the pointer (the map's background).
 EMPTY = """() => { const g = TauExplorer.graph, b = g.container.getBoundingClientRect(), svg = g.svg.node();
   for (let y = b.top + 16; y < b.bottom - 16; y += 9) for (let x = b.left + 16; x < b.right - 16; x += 9) { const e = document.elementFromPoint(x, y); if (e === svg) return [x, y]; }
@@ -369,6 +375,25 @@ def search(page, title):
     settle(page)
 
 
+def aim_link(page, back_to=None):
+    """The pointer on a drawn link, where it is the link the page hovers (hoveredLinkId) and what the pointer reaches:
+    [x, y, its id], or None with what was tried. Points come from LINK_POINTS_CLEAR; each is checked after the move,
+    since moving the pointer can change what is drawn. back_to: a point the pointer returns to (and rests on) before
+    each try, as a hovered roadmap whose links are being chosen from."""
+    tried = []
+    for x, y, lid in page.evaluate(LINK_POINTS_CLEAR, [None, 12]):
+        if back_to:
+            page.mouse.move(back_to[0], back_to[1], steps=3)
+            settle(page)
+        page.mouse.move(x, y, steps=3)
+        settle(page)
+        under = page.evaluate("([x, y]) => { const e = document.elementFromPoint(x, y); return [TauExplorer.graph.hoveredLinkId, e && e.classList.contains('tau-link-hit') ? e.__data__.id : null]; }", [x, y])
+        tried.append({'link': lid, 'at': [round(x), round(y)], 'hovered': under[0], 'under': under[1]})
+        if under == [lid, lid]:
+            return [x, y, lid], tried
+    return None, tried
+
+
 def check_selection(browser):
     context, page = open_page(browser)
     r = page.evaluate(ROADMAP)
@@ -391,11 +416,12 @@ def check_selection(browser):
         s = state(page)
         hovered = page.evaluate("id => !!document.querySelector('.tau-layer-constellation [data-node-id=\"' + CSS.escape(id) + '\"].is-hovered')", other['id'])
         record("The mouse over another roadmap keeps the selected roadmap's links, and the other gets its hover look", s['links'] == s0['links'] and s['hov'] == other['id'] and hovered, s)
-    lk = page.evaluate(LINK_HERE, None)
+    lk, tried = aim_link(page)
     if lk:
-        click(page, lk[:2])
+        page.mouse.click(lk[0], lk[1])
+        settle(page)
         s1 = state(page)
-        record('A click on a link selects it and shows its card', s1['selLink'] == lk[2] and s1['card'], s1)
+        record(f'A click on a link selects it and shows its card (clicked {lk[2]} at {round(lk[0])},{round(lk[1])})', s1['selLink'] == lk[2] and s1['card'], s1)
         moves = ([other['at']] if other else []) + [page.evaluate(EMPTY)]
         for i, p in enumerate(m for m in moves if m):
             page.mouse.move(p[0], p[1], steps=4)
@@ -407,17 +433,15 @@ def check_selection(browser):
         s = state(page)
         record('Escape clears the selection and its link', not s['sel'] and not s['selLink'] and not s['card'], s)
     else:
-        record("A point of the selected roadmap's links takes the pointer (the case is met)", False)
+        record("A point of the selected roadmap's links takes the pointer (the case is met)", False, tried)
     # Nothing selected: a link chosen from a hovered roadmap's list keeps that list.
     if other:
         at = page.evaluate(AT, [r['id'], 40])
         page.mouse.move(at[0] + 2, at[1] + 1, steps=3)
         settle(page)
         hov = state(page)
-        lk = page.evaluate(LINK_HERE, None)
-        if lk and hov['hov'] == r['id']:
-            page.mouse.move(lk[0], lk[1], steps=2)
-            settle(page)
+        lk, tried = aim_link(page, (at[0] + 2, at[1] + 1)) if hov['hov'] == r['id'] else (None, [])
+        if lk:
             page.mouse.click(lk[0], lk[1])
             settle(page)
             s1 = state(page)
@@ -425,13 +449,13 @@ def check_selection(browser):
             page.mouse.move(e[0], e[1], steps=4)
             settle(page)
             s = state(page)
-            record("A link chosen from a hovered roadmap's links stays, with that list, when the mouse leaves", s1['selLink'] == lk[2] and s['selLink'] == lk[2] and s['card'] and s['links'] == s1['links'] and not s['sel'], {'clicked': s1, 'after': s})
+            record(f"A link chosen from a hovered roadmap's links stays, with that list, when the mouse leaves (clicked {lk[2]})", s1['selLink'] == lk[2] and s['selLink'] == lk[2] and s['card'] and s['links'] == s1['links'] and not s['sel'], {'clicked': s1, 'after': s})
             page.keyboard.press('Escape')
             settle(page)
             s = state(page)
             record('Escape lets that link go', not s['selLink'] and not s['card'], s)
         else:
-            record("The hovered roadmap's links take the pointer (the case is met)", False, hov)
+            record("The hovered roadmap's links take the pointer (the case is met)", False, {'state': hov, 'tried': tried})
     context.close()
 
     # Two steps, and a still camera on (de)selection, from the roadmap opened by the search.
