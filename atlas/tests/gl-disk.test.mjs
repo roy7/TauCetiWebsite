@@ -151,6 +151,7 @@ test('the rings: the active and the selected item while drawn, in the list\'s or
 // ----- the fixture (record_gl_disk_fixture.py): the SVG renderer's items and disk names at its cameras ------------------
 const FIXTURE = join(ROOT, 'atlas/tests/fixtures/gl/disk.json');
 const fixture = JSON.parse(readFileSync(FIXTURE, 'utf8'));
+test('the fixture is of the shape this test reads (version 1)', () => assert.equal(fixture.version, 1, 'fixture of another version: re-record with atlas/tests/record_gl_disk_fixture.py'));
 test('the items drawn and the disk\'s name candidates are the SVG renderer\'s (fixture)', () => {
   const u = { core: fixture.core, disk: fixture.disk }, p = G.TauGLScene.packDisk(u), out = new Int32Array(p.n);
   const texts = [], ids = new Map(), intern = t => { let id = ids.get(t); if (id === undefined) { id = texts.length; ids.set(t, id); texts.push(t); } return id; };
@@ -268,6 +269,7 @@ test('sticky: an item\'s click selects it where the camera is (onPick), a second
 // ----- a phone's taps over the open disk (fixtures/gl/disk-taps.json: 926 taps recorded on the SVG page) ------------------
 const TAPS = join(ROOT, 'atlas/tests/fixtures/gl/disk-taps.json');
 const taps = JSON.parse(readFileSync(TAPS, 'utf8'));
+test('the taps fixture is of the shape this test reads (version 1)', () => assert.equal(taps.version, 1, 'fixture of another version: record it again as its source note says'));
 test('a phone\'s taps over the open disk land where Blink\'s touch adjustment put them on the SVG page (fixture)', () => {
   const items = taps.items, n = items.length, top = taps.top;
   const input = { camera: { x: 0, y: 0, k: 1 }, fit: { fit: 1, x: 0, y: 0 }, box: [390, 734], coarse: true, lists: { roadmaps: [], stars: [], artefacts: [] }, flags: new Uint8Array(0), offsets: { roadmaps: 0, stars: 0, artefacts: 0 },

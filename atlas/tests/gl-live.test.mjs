@@ -16,6 +16,7 @@ const context = vm.createContext({}); context.window = context;
 const LS = context.TauGLLiveStars;
 const SRC = readFileSync(join(ROOT, 'atlas/src/graph.js'), 'utf8');
 const FIXTURE = join(ROOT, 'atlas/tests/fixtures/gl/live.json');
+test('the fixture is of the shape this test reads (version 1)', () => assert.equal(JSON.parse(readFileSync(FIXTURE, 'utf8')).version, 1, 'fixture of another version: re-record with atlas/tests/record_gl_live_fixture.py'));
 const plain = v => JSON.parse(JSON.stringify(v));
 
 // graph.js's TWINKLE, easeX/easeY, easeInOut and twinkle (top level), as text.

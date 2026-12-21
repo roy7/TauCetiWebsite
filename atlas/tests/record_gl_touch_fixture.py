@@ -20,6 +20,8 @@ from record_gl_pick_fixture import RECORD  # noqa: E402
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 site = Path(sys.argv[1])
+# The fixture's shape: raised when it changes, and checked first by the Node test that reads it.
+FIXTURE_VERSION = 1
 out = Path(sys.argv[2]) if len(sys.argv) > 2 else HERE / 'fixtures' / 'gl' / 'touch.json'
 # Every pointer and mouse event stopped in the capture phase (nothing hovers, presses or travels); each click's target
 # kept: the innermost mark, a name, the sun's hit, else null.
@@ -87,7 +89,7 @@ def main():
         browser.close()
     server.shutdown()
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(data, separators=(',', ':')))
+    out.write_text(json.dumps({'version': FIXTURE_VERSION, **data}, separators=(',', ':')))
     print('wrote', out, out.stat().st_size, 'bytes')
 
 

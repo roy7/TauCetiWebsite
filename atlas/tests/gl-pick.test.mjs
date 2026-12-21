@@ -245,6 +245,7 @@ test('labels and titles as graph.js writes them', () => {
 // ----- the fixture: the SVG page's pick at grid and edge points, at the picking cameras ------------------------------
 const FIXTURE = join(ROOT, 'atlas/tests/fixtures/gl/pick.json');
 const fixture = JSON.parse(readFileSync(FIXTURE, 'utf8'));
+test('the fixture is of the shape this test reads (version 1)', () => assert.equal(fixture.version, 1, 'fixture of another version: re-record with atlas/tests/record_gl_pick_fixture.py'));
 
 // A recorded camera's frame as pick.js reads it, from the recorded lists by id and the marks' fields.
 function inputOf(c) {
@@ -299,6 +300,7 @@ test('fixture controls: radius 1.05, firstWins, order each change some recorded 
 // are not the map's (left out). Against the object the SVG page's click landed on.
 const TOUCH_FIXTURE = join(ROOT, 'atlas/tests/fixtures/gl/touch.json');
 const touch = JSON.parse(readFileSync(TOUCH_FIXTURE, 'utf8'));
+test('the touch fixture is of the shape this test reads (version 1)', () => assert.equal(touch.version, 1, 'fixture of another version: re-record with atlas/tests/record_gl_touch_fixture.py'));
 // The taps where GL and the SVG page differ (declared differences): knife-edge choices
 // between near boxes in the overview's dense middle (1 px snap offsets), a tap Blink moved off one mark onto another, a
 // tap it moved onto a field's name (names are not targets here); at the roadmap, taps inside a resolved roadmap's

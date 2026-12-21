@@ -16,6 +16,7 @@ vm.runInContext(readFileSync(join(ROOT, 'atlas/src/gl/links.js'), 'utf8'), conte
 const L = context.TauGLLinks;
 const SRC = readFileSync(join(ROOT, 'atlas/src/graph.js'), 'utf8');
 const FIXTURE = join(ROOT, 'atlas/tests/fixtures/gl/links.json');
+test('the fixture is of the shape this test reads (version 1)', () => assert.equal(JSON.parse(readFileSync(FIXTURE, 'utf8')).version, 1, 'fixture of another version: re-record with atlas/tests/record_gl_links_fixture.py'));
 
 // A method of graph.js's class, as text (from its line at four spaces to the next line that is just its closing brace).
 function method(name) {

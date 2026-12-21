@@ -17,6 +17,8 @@ from playwright.sync_api import sync_playwright
 REPO = Path(__file__).resolve().parents[1]
 args = [a for a in sys.argv[1:]]
 url = (args[0] if args else (REPO / 'index.html').as_uri()).split('#')[0]
+# The fixture's shape: raised when it changes, and checked first by the Node test that reads it.
+FIXTURE_VERSION = 1
 out = Path(args[1]) if len(args) > 1 else REPO / 'tests' / 'fixtures' / 'gl' / 'disk.json'
 
 # collectDisk's call at this camera, its inputs and outputs copied (a render, as a frame makes it).
@@ -84,5 +86,5 @@ with sync_playwright() as p:
         page.close()
     browser.close()
 out.parent.mkdir(parents=True, exist_ok=True)
-out.write_text(json.dumps({'source': 'record_gl_disk_fixture.py: the SVG renderer\'s collectDisk at each camera', **disk, 'cameras': cameras}, separators=(',', ':')) + '\n')
+out.write_text(json.dumps({'source': 'record_gl_disk_fixture.py: the SVG renderer\'s collectDisk at each camera', 'version': FIXTURE_VERSION, **disk, 'cameras': cameras}, separators=(',', ':')) + '\n')
 print('wrote', out, out.stat().st_size, 'bytes;', [(c['name'], len(c['items']), len(c['labels'])) for c in cameras])

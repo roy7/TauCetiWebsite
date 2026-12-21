@@ -18,6 +18,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 args = [a for a in sys.argv[1:]]
 url = (args[0] if args else (REPO / 'index.html').as_uri()).split('#')[0]
+# The fixture's shape: raised when it changes, and checked first by the Node test that reads it.
+FIXTURE_VERSION = 1
 out = Path(args[1]) if len(args) > 1 else REPO / 'tests' / 'fixtures' / 'gl' / 'links.json'
 
 
@@ -133,5 +135,5 @@ with sync_playwright() as p:
     browser.close()
 out.parent.mkdir(parents=True, exist_ok=True)
 
-out.write_text(json.dumps(trim(fixture), separators=(',', ':')))
+out.write_text(json.dumps({'version': FIXTURE_VERSION, **trim(fixture)}, separators=(',', ':')))
 print('wrote', out, len(fixture['cases']), 'cases; largest link counts', json.dumps(setup['largest']))
