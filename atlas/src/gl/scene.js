@@ -222,7 +222,7 @@
   // toFixed(2) map units, opacity toFixed(3)), in units of the sun's radius: (x, y, radius, opacity) each. null without
   // a core (the areas layout).
   function packSun(core) {
-    if (!core || ![core.x, core.y, core.r].every(Number.isFinite)) return null;
+    if (!core || ![core.x, core.y, core.r].every(Number.isFinite) || !(core.r > 0)) return null;
     const r = core.r, granules = new Float32Array(90 * 4);
     let seed = 20260921;
     const next = () => (seed = seed * 16807 % 2147483647) / 2147483647;

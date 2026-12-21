@@ -8,9 +8,8 @@
   ratio of 1.25), with a control for every layer drawn that must fail (that layer hidden on the SVG side: dust, near
   dust, the outline, the rules, the rings, the field's stars, the tints; and the GL camera moved by 3 px);
 - the sun and the landed clouds against the SVG's (the overview, a cloud whole and close up, the sun whole,
-  small, at its limb at scale 900, its granules at 25, with the disk open and peeking), each with a control that must
-  fail; the light of the landed clouds and of the far dust against the SVG's; the sun's pick, tooltip, hover (also when
-  the camera brings it under a pointer at rest) and click as in SVG; no frame while idle with either in view;
+  small, at its limb at scale 900, its granules at 25), each with a control that must
+  fail; the light of the landed clouds and of the far dust against the SVG's; no frame while idle with either in view;
 - export through a hidden SVG graph: the SVG renderer's file for the same state, element by element but for the
   declared differences, well-formed, nothing left behind (nodes, listeners), the Download button's file; print:
   beforeprint builds the graph, print shows it and hides the canvas, afterprint removes everything;
@@ -33,11 +32,10 @@
 
 Usage: validate_gl_browser.py [PAGE_URL] [--shots DIR] [--only PART] [--no-stop] [--gpu [--chrome PATH]]   (default
 page: index.html beside atlas/, as the other suites). --shots DIR keeps each camera's svg, gl and diff images there (PNG).
---only runs one part: screenshots, clouds, pixels, marks, export, shapes, camera, fallback or session (run_gl_parts.py
-runs the parts side by side), or a piece of one (marks-core, marks-deep, marks-variants; names-place, names-more, names-atlas;
-namestiming, the names pass's cost alone). --no-stop reports every failed check and goes on (for measuring).
+--only runs one part: screenshots, clouds, pixels, export, shapes, camera, fallback or session. --no-stop reports
+every failed check and goes on (for measuring).
 --fixed-settle: every settle a fixed wait, as before the quiet settles (for comparing).
---smoke (run_gl_parts.py --smoke; NOT A GATE, the full run is): a part ends after its first camera's checks (SMOKE_UNTIL);
+--smoke: a part ends after its first camera's checks (SMOKE_UNTIL);
 recorded SVG references are played where they answer, never recorded.
 --svg-refs auto|record|use|off (default auto): recorded SVG references (svg_tape.py). Each part's conversation with its
 SVG pages is kept on disk (ATLAS_SVG_REFS, else tmp/svg-refs) under a key of the SVG page without its GL scripts, the
@@ -1616,6 +1614,8 @@ with sync_playwright() as p:
     numbers['context'] = info
     record('A WebGL2 context is available', bool(info), info)
     PARTS_RUN = (('screenshots', screenshots), ('clouds', clouds), ('pixels', pixels), ('export', export_and_print), ('shapes', shapes), ('camera', camera_parity), ('fallback', fallback), ('session', navigation_and_errors))
+    if only is not None and only not in dict(PARTS_RUN):
+        sys.exit('validate_gl_browser.py: --only %s: no such part (parts: %s)' % (only, ', '.join(dict(PARTS_RUN))))
     for part, run in PARTS_RUN:
         if only == part or only is None:
             profile_mark(part)

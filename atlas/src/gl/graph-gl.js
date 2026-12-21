@@ -37,7 +37,7 @@
       this.isCoarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
       this.showReferences = false; this.lastFocus = null; this.busy = false;
       this.selectedLinkId = null; this.hoveredLinkId = null; this.diskAnimating = false;
-      this.liveItems = []; this.liveClocks = new Map(); this.landedCounts = new Map(); this.progressValues = new Map();
+      this.liveItems = []; this.liveClocks = new Map(); this.landedCounts = new Map(); this.landedOwners = new Map(); this.progressValues = new Map();
       this.frames = 0; this.draws = 0; this.lastFrameMs = 0; this.lost = false; this.failed = null;
       this.loop = new TauGL.FrameLoop(part => this.render(part));
       // Whatever fails from here on, the box is left as it was and the context let go, for the SVG renderer.
@@ -594,8 +594,8 @@
       return this;
     }
 
-    // TauGraph's debugState with what this step knows: no marks or names are drawn, so the visible counts are 0 and
-    // labelBoxes is empty. gl: the renderer's own figures (frames drawn, draw calls in the last, its time in ms).
+    // TauGraph's debugState, from the last frame drawn (a frame due, or names not yet placed for the camera, are drawn
+    // first: labelBoxes). gl: the renderer's own figures (frames drawn, draw calls in the last, its time in ms).
     debugState(options) {
       const universe = this.universe || { galaxies: [], constellations: [], stars: [], planets: [], routes: [] }, k = this.transform.k;
       // What the last frame's pass drew (pass.js); its lists are indices into the scene's marks.
