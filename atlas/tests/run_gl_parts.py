@@ -7,8 +7,9 @@
 
 Flags it does not know, and values it does not take, are refused (exit status 2); -h or --help prints this. Each part
 runs in a process group of its own, stopped with the runner (and after --timeout S seconds, default three hours: the
-part fails). The run's own folder is made under --tmp DIR (default atlas/tmp, on disk): each part's temp folder there
-goes at the end, the logs stay (there, or in --logs DIR).
+part fails). The run's own folder is made under --tmp DIR (default $TMPDIR, else atlas/tmp, on disk; the system's temp
+folder where that path is too deep for Chrome): each part's temp folder there goes at the end, the logs stay (there,
+or in --logs DIR).
 
 Everyday runs. NEITHER IS A GATE: the full run (every part, the link and disk parts and equivalence-links included)
 stays the gate before a commit goes out.
@@ -359,12 +360,16 @@ def main():
     except (OSError, ValueError):
         known = {}
     measured = known.get(mode, {})
-    # A folder of this run's own (two runs never share a part's folder or Chrome profile): under --tmp DIR, else
-    # atlas/tmp (on disk: the system's temp folder may be memory). Each part's temp folder in it goes at the end; the
-    # logs stay (in it, or in --logs DIR).
-    tmp_root = Path(opts.get('--tmp', str(HERE.parent / 'tmp')))
+    # A folder of this run's own (two runs never share a part's folder or Chrome profile): under --tmp DIR, else $TMPDIR
+    # where it is set, else atlas/tmp (on disk: the system's temp folder may be memory). Chrome refuses a socket path
+    # over 107 characters, which it makes under a part's folder: a root too deep for that gives way to the system's
+    # temp folder, said. Each part's temp folder goes at the end; the logs stay (in the run's folder, or in --logs DIR).
+    tmp_root = Path(opts.get('--tmp') or os.environ.get('TMPDIR') or str(HERE.parent / 'tmp'))
+    if len(str(tmp_root.resolve())) > 50:
+        print('run folder: %s is too deep for Chrome\'s socket path; the system\'s temp folder instead' % tmp_root, flush=True)
+        tmp_root = Path(tempfile.gettempdir())
     tmp_root.mkdir(parents=True, exist_ok=True)
-    base = Path(tempfile.mkdtemp(prefix='gl-parts-', dir=tmp_root))
+    base = Path(tempfile.mkdtemp(prefix='gl', dir=tmp_root))
     logs = Path(opts.get('--logs', str(base / 'logs')))
     logs.mkdir(parents=True, exist_ok=True)
     print('logs in %s' % logs, flush=True)
