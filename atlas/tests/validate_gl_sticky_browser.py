@@ -57,8 +57,9 @@ PLAN = """(id) => { const g = TauExplorer.graph, b = g.chartBox(), u = g.univers
     const inside = [.25, .55, .85].map(fr => { let best = null; for (const p of pts) if (!best || Math.abs(p[2] - fr * R) < Math.abs(best[2] - fr * R)) best = p; return [best[0], best[1]]; });
     const hp = g.linkPoints(d.id, [.02, .1, .3]) || [];
     const outside = hp.map(([x, y]) => [b.left + x, b.top + y]).filter(([x, y]) => inBox(x, y) && Math.hypot(x - cx, y - cy) > R * 1.02);
-    // the drawn line just outside the disc (between R and the hit path's start)
-    const rim = [1.1, 1.2, 1.35].map(fr => { let best = null; for (const p of pts) if (!best || Math.abs(p[2] - fr * R) < Math.abs(best[2] - fr * R)) best = p; return [best[0], best[1]]; }).filter(([x, y]) => inBox(x, y));
+    // the drawn line just outside the disc (between it and the hit path's start; a small layer's dot takes 10 px)
+    const D = node.level === 'star' ? Math.max(R, 10) : R;
+    const rim = [1.1, 1.2, 1.35].map(fr => { let best = null; for (const p of pts) if (!best || Math.abs(p[2] - fr * D) < Math.abs(best[2] - fr * D)) best = p; return [best[0], best[1]]; }).filter(([x, y]) => inBox(x, y));
     links.push({ id: d.id, source: d.source, target: d.target, inside, rim, outside }); }
   const ring = []; for (const fr of [1.5, 2, 2.6]) for (let a = 0; a < 12; a++) { const x = cx + Math.cos(a * Math.PI / 6) * R * fr, y = cy + Math.sin(a * Math.PI / 6) * R * fr; if (inBox(x, y)) ring.push([x, y]); }
   const scr = c => { const s = g.screenOf(c.id); return s ? [b.left + s.x, b.top + s.y, c.r * t.k * f.fit] : null; };
@@ -119,11 +120,11 @@ def steps_of(plan):
     for l in plan['links']:
         for tag in ('inside', 'rim', 'outside'):
             for i, p in enumerate(l[tag]): out += [('A', f"{l['id']} {tag[:3]}{i}", cx, cy, 'park'), ('A', f"{l['id']} {tag[:3]}{i}", p[0], p[1], 'jump')]
-    # A link clicked inside the circle.
     # A link clicked inside the circle (round the mark: its drawn disc keeps the pointer).
-    link = next((l for l in plan['links'] if l['rim']), None)
+    which = 'outside' if plan['level'] == 'star' else 'rim'
+    link = next((l for l in plan['links'] if l[which]), None)
     if link:
-        p = link['rim'][-1]
+        p = link[which][0 if which == 'outside' else -1]
         # Then the layer's own dot clicked: it is opened again (as before), which lets the link go. (A second click on
         # the link would ride it: R.)
         out += [('A', 'centre', cx, cy, 'park'), ('A', f"click-in {link['id']}", p[0], p[1], 'click'), ('A', 'click the dot', cx, cy, 'click')]
@@ -204,11 +205,13 @@ def check_on(plan, svg, on):
     for a, r in zip(svg, on):
         g, lab = r['group'], r['label']
         if r.get('missing'): bad.append(f'{g} {lab}: no link found'); continue
-        # On a link's line (inside its circle, at its rim, outside), the selected object or the roadmap round it must
+        # On a link's line (inside its circle, at its rim, outside; for a layer only outside, along the link's own hit
+        # line: graph.js starts it at the layer's dot, by the chord's length, so that a curved one starts a little farther
+        # out, and just outside the disc the layer takes the pointer), the selected object or the roadmap round it must
         # not take the pointer from the link (another mark drawn above links may).
         if g == 'A' and lab.split(' ')[-1][:3] == 'ins' and plan['level'] == 'star' and r['pick'] != plan['id'] + '/star':
             bad.append(f'A {lab}: on the layer\'s own disc, {r["pick"]} takes the pointer, not the layer')
-        if g == 'A' and lab.split(' ')[-1][:3] in ('rim', 'out') + (() if plan['level'] == 'star' else ('ins',)) and not (r['pick'] or '').endswith('/link') and (r['pick'] or '').rsplit('/', 1)[0] in holders:
+        if g == 'A' and lab.split(' ')[-1][:3] in ('out',) + (() if plan['level'] == 'star' else ('rim', 'ins')) and not (r['pick'] or '').endswith('/link') and (r['pick'] or '').rsplit('/', 1)[0] in holders:
             bad.append(f'A {lab}: on the line, {r["pick"]} takes the pointer, not the link')
         if g == 'A' and (r['pick'] or '').endswith('/link') and r['hovLink'] != r['pick'].rsplit('/', 1)[0]:
             bad.append(f'A {lab}: the link under the pointer is not picked out (hovered link {r["hovLink"]})')
@@ -232,17 +235,26 @@ def check_on(plan, svg, on):
 CAM = """() => { const g = TauExplorer.graph, s = TauExplorer.getState(); return { sel: g.selectedId, view: [s.view, s.id || null, s.layer || null], cam: [g.transform.x, g.transform.y, g.transform.k].map(v => +v.toFixed(2)), w: g.width }; }"""
 AT = """(id) => { const g = TauExplorer.graph, b = g.chartBox(), s = g.screenOf(id); return s ? [b.left + s.x, b.top + s.y] : null; }"""
 EMPTY = """() => { const g = TauExplorer.graph, b = g.chartBox(); for (let y = 40; y < b.height - 40; y += 17) for (let x = 40; x < b.width - 40; x += 17) if (!g.pick(x, y)) return [b.left + x, b.top + y]; return null; }"""
-FOCUS = """(id) => { const g = TauExplorer.graph; const el = g.stops && g.stops.elements ? g.stops.elements.get(id) : g.container.querySelector('[data-node-id="' + CSS.escape(id) + '"]'); if (!el) return false; el.focus(); return document.activeElement === el; }"""
+# A point of the chart that picks the object itself (its area, away from its layers and links), as near the middle as any.
+ON = """(id) => { const g = TauExplorer.graph, b = g.chartBox(), cx = b.width / 2, cy = b.height / 2, pts = [];
+  for (let y = 40; y < b.height - 40; y += 17) for (let x = 40; x < b.width - 40; x += 17) pts.push([x, y, Math.hypot(x - cx, y - cy)]);
+  for (const [x, y] of pts.sort((p, q) => p[2] - q[2])) { const p = g.pick(x, y), e = document.elementFromPoint(b.left + x, b.top + y); if (p && p.id === id && e && g.container.contains(e)) return [b.left + x, b.top + y]; }
+  return null; }"""
+FOCUS = """(id) => { const g = TauExplorer.graph; const el = g.stops && g.stops.elements ? g.stops.elements.get(id) : g.container.querySelector('[tabindex][data-node-id="' + CSS.escape(id) + '"]'); if (!el) return false; el.focus(); return document.activeElement === el; }"""
 
 
-def two_step(page, layer, parent_pt, parent_label):
+def two_step(page, layer, parent, parent_label):
     rec = []
     def note(label):
         page.evaluate(IDLE); page.evaluate(SETTLE); rec.append({'label': label, **page.evaluate(CAM)})
     def click(pt, label, double=False):
         if not pt: rec.append({'label': label, 'missing': True}); return
         page.mouse.move(pt[0], pt[1], steps=3); page.evaluate(SETTLE)
-        (page.mouse.dblclick if double else page.mouse.click)(pt[0], pt[1]); note(label)
+        page.mouse.click(pt[0], pt[1])
+        # A person's double click: the second press a tenth of a second after the first (the panel is laid out by then;
+        # at once, what lies under it depends on whether the chart's new size was seen yet, on either page).
+        if double: page.wait_for_timeout(120); page.mouse.down(click_count=2); page.mouse.up(click_count=2)
+        note(label)
     page.keyboard.press('Escape'); open_by_search(page, parent_label); note('search: roadmap')
     click(page.evaluate(EMPTY), 'empty (deselect)')
     if page.evaluate(FOCUS, layer):
@@ -250,9 +262,10 @@ def two_step(page, layer, parent_pt, parent_label):
         page.keyboard.press('Enter'); note('Enter 2')
     else: rec.append({'label': 'Enter', 'missing': True})
     page.keyboard.press('Escape'); note('Escape')
-    # The roadmap round the layer (where it was in the plan: at the layer's view).
-    click(parent_pt, 'parent, 1st click')
-    click(parent_pt, 'parent, 2nd click')
+    # The roadmap round the layer, at the layer's view: its area, where each click finds it (the panel opened by the first
+    # one moves the chart).
+    click(page.evaluate(ON, parent), 'parent, 1st click')
+    click(page.evaluate(ON, parent), 'parent, 2nd click')
     click(page.evaluate(AT, layer), 'layer, 1st click')
     click(page.evaluate(AT, layer), 'layer, 2nd click')
     click(page.evaluate(EMPTY), 'empty (deselect) 2')
@@ -260,7 +273,7 @@ def two_step(page, layer, parent_pt, parent_label):
     page.keyboard.press('Escape'); note('Escape 2')
     # Last: a double click on the roadmap round the layer (as SVG, its second click picking after the first
     # one's travel began).
-    click(parent_pt, 'parent double click', double=True)
+    click(page.evaluate(ON, parent), 'parent double click', double=True)
     return rec
 
 
@@ -489,7 +502,7 @@ def main():
             steps = steps_of(plan)
             res['svg'] = run(page, steps)
             parent = plan['parents'][0] if plan['parents'] else None
-            if parent: res['svgTwo'] = two_step(page, rid['id'], plan['parentPts'][0][:2] if plan['parentPts'] else None, parent['label'])
+            if parent: res['svgTwo'] = two_step(page, rid['id'], parent['id'], parent['label'])
             res['svgErrors'] = list(errs)
             ctx.close(); b.close()
             for mode in ('off', 'on'):
@@ -499,7 +512,7 @@ def main():
                 assert page.evaluate('[TauExplorer.graph.linkRide, TauExplorer.graph.liveRinged]') == [mode == 'on'] * 2
                 select_by_click(page, rid['id'])
                 res[mode] = run(page, steps)
-                if parent: res[mode + 'Two'] = two_step(page, rid['id'], plan['parentPts'][0][:2] if plan['parentPts'] else None, parent['label'])
+                if parent: res[mode + 'Two'] = two_step(page, rid['id'], parent['id'], parent['label'])
                 if mode == 'on' and plan['links']: res['ride'] = ride(page, rid['id'], next((l['id'] for l in plan['links'] if l['outside']), plan['links'][0]['id']))
                 # (4) the open pull request's star on the layer's roadmap.
                 # The roadmap opened by the search (the camera shows it whole), then let go (Escape: nothing active, so
@@ -558,9 +571,11 @@ def main():
             for name, q in res.get('busy', {}).items():
                 x = q['x']['id']
                 bad += [f'{name}: {e}' for e in check_busy(q.get('on', []), x, name.startswith('touch'))]
-                strip = lambda rs: [{k: v for k, v in r.items() if k not in ('z',)} for r in rs]
-                if strip(q.get('svg', [])) != strip(q.get('off', [])):
-                    d = next(((a, c) for a, c in zip(q['svg'], q['off']) if a != c), None)
+                # The points themselves come from each page's own link curve (the SVG's is a drawn path's, rounded): .1 px.
+                strip = lambda rs: [{k: v for k, v in r.items() if k not in ('z', 'xy')} for r in rs]
+                apart = max([abs(u - v) for a, c in zip(q.get('svg', []), q.get('off', [])) for u, v in zip(a.get('xy') or [], c.get('xy') or [])] or [0])
+                if strip(q.get('svg', [])) != strip(q.get('off', [])) or apart > .1:
+                    d = next(((a, c) for a, c in zip(strip(q['svg']), strip(q['off'])) if a != c), apart)
                     bad.append(f'{name}: extras off differs from SVG at {d}')
                 print(f"\n-- {name} ({q['x']['links']} links)")
                 for a, c, o in zip(q.get('svg', []), q.get('off', []), q.get('on', [])):
