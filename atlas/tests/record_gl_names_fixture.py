@@ -2,7 +2,7 @@
 """Records the fixture of the GL renderer's names: from the SVG renderer's page, fully measured
 (every name's lines measured, as the GL renderer measures them), at about ten cameras:
   - the universe's parts the names read (fields, areas, empty sectors, the core; every roadmap; the layers and papers of
-    the roadmaps some camera resolves), the chart's size, the camera, thresholds(), framingScale of every field, the
+    the roadmaps some camera resolves), the chart's size, the camera, thresholds(), the scale that frames each field, the
     control boxes (overlayBoxes) and the SVG's measured widths (widthCache) of every candidate's lines;
   - the candidates as collectScene made them (copied as renderLabels receives them, before it changes them), and its
     placement (shown, fallback, box, x, y, anchor, above), with the flags debugState() reports;
@@ -37,7 +37,7 @@ CAPTURE = """() => { const g = TauExplorer.graph, original = g.renderLabels, cop
   got.labels.forEach(l => l.lines.forEach((line, i) => { const key = l.font + (l.kind === 'card' && i === 0 ? 'u' : 'n') + '|' + line; if (g.widthCache.has(key)) w[key] = g.widthCache.get(key); }));
   const t = g.transform;
   return { ...got, widths: w, width: g.width, height: g.height, transform: { x: t.x, y: t.y, k: t.k }, T: g.thresholds(), active: g.activeId(), overlays: g.overlayBoxes(),
-    rect: g.cullRect(), framed: (u.fields || []).map(f => g.framingScale(f)),
+    rect: g.cullRect(), framed: (u.fields || []).map(f => g.transformFor(g.footprint(f.id)).k),
     visible: { galaxies: v.galaxies.map(x => x.id), constellations: v.constellations.map(x => [x.id, !!x.resolved]), stars: v.stars.map(x => x.id) },
     flags: { labelVisible: (u.fields || []).map(f => !!f.labelVisible), headingVisible: u.galaxies.map(x => !!x.headingVisible), nameVisible: u.constellations.map(x => !!x.nameVisible), starNameVisible: [], starNamed: u.stars.filter(x => x.nameVisible).map(x => x.id) },
     memory: g.fallbackSpots ? { k: g.fallbackSpots.k, width: g.fallbackSpots.width, height: g.fallbackSpots.height, spots: [...g.fallbackSpots.spots] } : null }; }"""
