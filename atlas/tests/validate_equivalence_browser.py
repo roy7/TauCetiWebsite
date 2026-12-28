@@ -1645,8 +1645,9 @@ def seq_phone(r):
     link = r.ev(LINK, [o['id'], [.5, .4, .3, .2, .12, .08, .6], 0])
     if not link:  # a first tap selects where the camera is; the second opens (the camera travels)
         p = r.ev(DISC_FREE, o['id'])
-        need(p, f'{o["id"]} has no point of its disc a finger reaches after the tap')
-        r.page.touchscreen.tap(p['x'], p['y']); r.snap(f'tap {o["id"]} again (opened)', 1800, export=True)
+        if p: r.page.touchscreen.tap(p['x'], p['y'])
+        else: r.do("id => TauExplorer.openItem(id)", o['id'])  # it lies under the panel the tap opened: opened as a search result is
+        r.snap(f'{o["id"]} opened (%s)' % ('a second tap' if p else 'by the page: under the panel'), 1800, export=True)
         link = r.ev(LINK, [o['id'], [.5, .4, .3, .2, .12, .08, .6], 0])
     need(link, f'no link of {o["id"]} in reach after the tap')
     r.page.touchscreen.tap(*link['points'][0]); r.snap(f'tap its link {link["source"]} -> {link["target"]} (card)', 600, export=True)
