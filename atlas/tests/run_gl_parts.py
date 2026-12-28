@@ -90,7 +90,7 @@ HERE = Path(__file__).resolve().parent
 TIMES = HERE / 'gl_part_times.json'
 # The sequences of the checker's scope picking (validate_equivalence_browser.py, PICKING_LEAST).
 EQUIVALENCE = ['overview', 'names', 'stars', 'focus', 'selected', 'tauceti', 'camera', 'coarse-focus-selected', 'same-frame',
-               'hover-travel', 'touch-hits', 'pinch', 'click-across', 'focus-press', 'keys', 'tooltips', 'tooltips-phone']
+               'hover-travel', 'phone-low', 'touch-hits', 'pinch', 'click-across', 'focus-press', 'keys', 'tooltips', 'tooltips-phone']
 # The sequences of scope links and their steps (LINKS_LEAST): the shards' weights when no seconds are known.
 EQUIVALENCE_LINKS = {}
 # Scope disk: the links scope's and the disk's two sequences (their least step counts: the checker's own).
