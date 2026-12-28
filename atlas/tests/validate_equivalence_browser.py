@@ -1661,13 +1661,15 @@ def seq_phone(r):
 def seq_phone_low(r):
     """A phone: a roadmap in the lower part of the chart, which the panel its selection opens takes, tapped. The SVG page
     slides it above the panel (graph.js, keepInSight), GL does not: a declared difference, whose matcher (svg_slides)
-    computes that slide. Every other sequence of the GL mode runs with the SVG page's slide off (run)."""
+    computes that slide. The cameras differ from there on, so it ends there. Every other sequence of the GL mode runs with the SVG page's slide off (run)."""
     tap_low(r)
 
 
 def seq_phone_under(r):
-    """As phone-low, with the SVG page's slide off: the roadmap stays under the panel, and everything is the same."""
-    tap_low(r)
+    """As phone-low, with the SVG page's slide off: the roadmap stays under the panel, and everything is the same; then
+    it is opened."""
+    o = tap_low(r)
+    r.do("id => TauExplorer.openItem(id)", o['id']); r.snap(f'{o["id"]} opened by the page', 1800)
 
 
 def tap_low(r):
@@ -1678,7 +1680,7 @@ def tap_low(r):
     o = low[0]
     SLIDE.clear(); SLIDE.update(r.ev("id => { const g = TauExplorer.graph, t = g.transform; return { id, y: g.universe.byId.get(id).y, before: [t.x, t.y, t.k] }; }", o['id']))
     r.page.touchscreen.tap(o['x'], o['y']); r.snap(f'tap roadmap {o["id"]} low on the chart (selected)', 1800, export=True)
-    r.do("id => TauExplorer.openItem(id)", o['id']); r.snap(f'{o["id"]} opened by the page', 1800)
+    return o
 
 
 def seq_coarse_focus_selected(r):
@@ -2399,7 +2401,7 @@ SEQUENCES = [
     ('tauceti', '/atlas/tauceti/', DESKTOP, False, False, False, 8, seq_tauceti),
     # Hover, clicks, focus, tooltips.
     ('hover-travel', '/atlas/', DESKTOP, False, True, False, 14, seq_hover_travel),
-    ('phone-low', '/atlas/', PHONE, True, True, False, 3, seq_phone_low),
+    ('phone-low', '/atlas/', PHONE, True, True, False, 2, seq_phone_low),
     ('phone-under', '/atlas/', PHONE, True, True, False, 3, seq_phone_under),
     ('touch-hits', '/atlas/', PHONE, True, True, False, 30, seq_touch_hits),
     ('pinch', '/atlas/', PHONE, True, True, False, 4, seq_pinch),
@@ -2574,12 +2576,12 @@ KNOWN_DIFFERENCES = {
 # (the counts of svg,svg runs, 2026-12-15 and 12-28).
 # Not run: disk and disk-active-items, phone (its link taps are required).
 PICKING_LEAST = {'overview': 12, 'names': 17, 'stars': 6, 'focus': 11, 'selected': 13, 'tauceti': 5, 'camera': 10, 'coarse-focus-selected': 13, 'same-frame': 7,
-                 'hover-travel': 33, 'phone-low': 3, 'phone-under': 3, 'touch-hits': 49, 'pinch': 4, 'click-across': 36, 'focus-press': 12, 'keys': 13, 'tooltips': 11, 'tooltips-phone': 2}
+                 'hover-travel': 33, 'phone-low': 2, 'phone-under': 3, 'touch-hits': 49, 'pinch': 4, 'click-across': 36, 'focus-press': 12, 'keys': 13, 'tooltips': 11, 'tooltips-phone': 2}
 # --scope links: links on in both pages, their steps back (the full least counts), phone with its link taps, and the
 # links' own sequences. Not run: disk and disk-active-items.
 # The counts of svg,svg --scope links runs (2026-12-15 and 12-28).
 LINKS_LEAST = {'overview': 17, 'coarse-focus-selected': 13, 'same-frame': 7, 'names': 22, 'stars': 11, 'focus': 14, 'selected': 18, 'camera': 10, 'phone': 5,
-               'tauceti': 10, 'hover-travel': 33, 'phone-low': 3, 'phone-under': 3, 'touch-hits': 49, 'pinch': 4, 'click-across': 36, 'focus-press': 12, 'keys': 13, 'tooltips': 11,
+               'tauceti': 10, 'hover-travel': 33, 'phone-low': 2, 'phone-under': 3, 'touch-hits': 49, 'pinch': 4, 'click-across': 36, 'focus-press': 12, 'keys': 13, 'tooltips': 11,
                'tooltips-phone': 2, 'references': 9, 'paper-links': 16, 'link-card': 23, 'link-keys': 17, 'live': 13}
 
 
