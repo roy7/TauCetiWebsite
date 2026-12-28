@@ -242,11 +242,10 @@ LIMITS = {'Sector zoom highlighted': {'mean': .2, 'share24': .0012}, 'Deep zoom 
           'Marks deep dashed layer': {'mean': .03, 'share24': .0002}, 'Marks deep solid layer': {'mean': .045, 'share24': .0007},
           'Marks deep figure': {'mean': .0048, 'block8': .0025}, 'Marks ratio 2 roadmap': {'mean': .085, 'share24': .0011, 'block8': .064},
           'Marks phone roadmap open': {'mean': .55, 'share24': .003},
-          
-          # The deep route: per pixel of the routes there (route_pixels), not over the chart: the point where a route bends most
-          # can be an area's hub, so 1 or 27 routes are in view as the data has it (2 on 2026-12-17's, 27 on 2026-12-28's: over the chart
-          # mean .0151 and .1351, per route pixel about 4 on both). These are the chart's limits then, .02 and .006, over that
-          # data's 3,296 route pixels of 941,528.
+          # The deep route: per pixel of the routes there (route_pixels), not over the chart. The point where a route bends
+          # most can be an area's hub, so how many routes are in view depends on the data: 2 on 2026-12-17's, 27 on
+          # 2026-12-28's (GPU: over the chart mean .0151 and .1351, per route pixel 4.3 and 4.1). The limits are the
+          # chart's earlier ones, .02 and .006, over the first data's 3,296 route pixels of 941,528.
           'Marks deep route': {'route mean': 5.7, 'route block8': 1.7},
           'Marks just under the resolve size': {'mean': .1, 'share12': .0012},
           'Marks just over the resolve size': {'mean': .12, 'share24': .0005},
