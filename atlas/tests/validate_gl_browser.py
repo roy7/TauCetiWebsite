@@ -3841,8 +3841,9 @@ def live_part(browser):
                 if label == 'ratio 1' and cname == 'roadmap framed' and tname == 'twinkle b':
                     for control, test in LIVE_CONTROLS:
                         # At the framing scale one star fills the view: each control at a camera centred on a star it
-                        # changes (the merged one for the nova's, an open one for the phase), the picture there first.
-                        want = 'merged' if control in ('nova peak scale 2.0', 'a merged star drawn as closed') else 'open' if control == 'open stars\' phase ignored' else None
+                        # changes (the merged one for the nova's, an open one for the phase and the easing, the closed one for the fade),
+                        # the picture there first: with all four in view the merged one's light hides the others' change.
+                        want = 'merged' if control in ('nova peak scale 2.0', 'a merged star drawn as closed') else 'open' if control in ('open stars\' phase ignored', 'linear easing') else 'closed' if control == 'the group fade on the halo only' else None
                         if want:
                             at = gl.evaluate("([c, want]) => { const g = TauExplorer.graph, s = (g.liveStars || []).find(q => q.state === want); if (!s) return c;"
                                              " return { x: g.width / 2 - s.x * c.k, y: g.height / 2 - s.y * c.k, k: c.k, width: g.width, height: g.height }; }", [camera, want])
