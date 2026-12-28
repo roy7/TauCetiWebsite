@@ -1633,7 +1633,7 @@ def seq_disk(r):
 
 
 def seq_phone(r):
-    """A phone: a roadmap tapped (selected), its link tapped twice, another roadmap tapped. The link taps are required
+    """A phone: a roadmap tapped (selected; opened where no link is in reach), its link tapped twice, another roadmap tapped. The link taps are required
     (the minimum of 4 steps counts them: without them the sequence takes at most 3). The tap on another roadmap runs
     only where one is left in the finger's reach beside the open panel (on today's pages none is): when it does not
     run, the output says "tap on another roadmap skipped", so that it is seen."""
