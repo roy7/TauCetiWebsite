@@ -61,8 +61,8 @@ RECORD = """step => { const g = TauExplorer.graph, u = g.universe, b = g.chartBo
   for (let y = step / 2; y < b.height; y += step) for (let x = step / 2; x < b.width; x += step) if (!covered(x, y)) points.push([x, y, pickAt(x, y)]);
   // Edge points: each disc tier's 40 marks nearest the middle, 8 directions, the SVG's own radius -+ .3 px.
   const kf = t.k * f.fit, at = (x, y) => [f.x + (x * t.k + t.x) * f.fit, f.y + (y * t.k + t.y) * f.fit], discs = [];
-  marks.roadmaps.forEach(c => { const node = u.byId.get(c.id), res = !!node.resolved; discs.push([...at(c.x, c.y), Math.max(P.roadmapHitR(c.r, c.spacing, res, t.k, g.isCoarse) + .5, res ? 0 : P.roadmapBeaconR(c.r, c.unmapped, false, t.k) + (c.unmapped ? 1 : 1.1) / t.k / 2) * kf]); });
-  marks.stars.forEach(s => discs.push([...at(s.x, s.y), Math.max(P.starHitR(s.r, s.nearest, t.k, g.isCoarse) + .5, s.r + (s.progress ? 1 : 1.3) / (2 * kf)) * kf]));
+  marks.roadmaps.forEach(c => { const node = u.byId.get(c.id), res = !!node.resolved; discs.push([...at(c.x, c.y), ((res ? P.roadmapHitR(c.r, c.spacing, true, t.k, g.isCoarse) : P.roadmapPointR(c.r, c.spacing, c.unmapped, false, t.k, g.isCoarse)) + .5) * kf]); });
+  marks.stars.forEach(s => [P.starHitR, P.starDotR].forEach(R => discs.push([...at(s.x, s.y), Math.max(R(s.r, s.nearest, t.k, g.isCoarse) + .5, s.r + (s.progress ? 1 : 1.3) / (2 * kf)) * kf])));
   marks.artefacts.forEach(a => discs.push([...at(a.x, a.y), ((g.isCoarse ? 14 : 10) + .5) * f.fit]));
   if (u.core && u.disk) discs.push([...at(u.core.x, u.core.y), (u.core.r * 2.1 + .5) * kf]);
   discs.filter(d => d[0] >= 0 && d[1] >= 0 && d[0] < b.width && d[1] < b.height).sort((p, q) => Math.hypot(p[0] - b.width / 2, p[1] - b.height / 2) - Math.hypot(q[0] - b.width / 2, q[1] - b.height / 2)).slice(0, 160)
@@ -79,7 +79,7 @@ STATE = """([x, y]) => { const g = TauExplorer.graph, b = g.chartBox(), p = x ==
 CLICKS = "() => { window.__clicks = 0; window.addEventListener('click', () => { window.__clicks++; }, true); }"
 # Points: roadmaps whose middle picks them (nearest the middle first), names that take the pointer at their middle, the
 # sun's middle, a bare point, the middle of .graph-tools.
-POINTS = """() => { const g = TauExplorer.graph, b = g.chartBox(), t = g.transform, out = { roadmaps: [], names: [], sun: null, bare: null, tools: null };
+POINTS = """() => { const g = TauExplorer.graph, b = g.chartBox(), t = g.transform, out = { roadmaps: [], names: [], sun: null, bare: null, clear: null, tools: null };
   g.visible.constellations.forEach(c => { const x = c.x * t.k + t.x, y = c.y * t.k + t.y; if (x < 40 || y < 40 || x > b.width - 40 || y > b.height - 40) return; const p = g.pick(x, y);
     if (p && p.id === c.id) out.roadmaps.push([b.left + x, b.top + y, c.id, Math.hypot(x - b.width / 2, y - b.height / 2), c.r * t.k]); });
   out.roadmaps.sort((p, q) => p[3] - q[3]);
@@ -87,6 +87,11 @@ POINTS = """() => { const g = TauExplorer.graph, b = g.chartBox(), t = g.transfo
     if (p && p.tier === 'name') out.names.push([x, y, p.id, p.kind, q.left, q.top, q.width, q.height]); });
   const core = g.universe.core; if (core && g.universe.disk) { const x = core.x * t.k + t.x, y = core.y * t.k + t.y, p = g.pick(x, y); if (p && p.tier === 'core') out.sun = [b.left + x, b.top + y]; }
   for (let j = 1; j < 12 && !out.bare; j++) for (let i = 1; i < 16; i++) { const x = b.width * i / 16, y = b.height * j / 12, e = document.elementFromPoint(b.left + x, b.top + y); if (e && g.container.contains(e) && g.pick(x, y) === null) { out.bare = [b.left + x, b.top + y]; break; } }
+  // clear: the bare point farthest from every name, for the drag (names are placed again as the map moves, and one that
+  // settled under the press would be hovered at moments the record does not hold).
+  const boxes = [...g.container.querySelectorAll('g.tau-label')].map(el => el.getBoundingClientRect()); let far = -1;
+  for (let j = 1; j < 24; j++) for (let i = 1; i < 32; i++) { const x = b.left + b.width * i / 32, y = b.top + b.height * j / 24, d = Math.min(...boxes.map(q => Math.hypot(Math.max(q.left - x, 0, x - q.right), Math.max(q.top - y, 0, y - q.bottom))));
+    if (d <= far) continue; const e = document.elementFromPoint(x, y); if (e && g.container.contains(e) && g.pick(x - b.left, y - b.top) === null) { far = d; out.clear = [x, y]; } }
   const tools = document.querySelector('.graph-tools'); if (tools) { const q = tools.getBoundingClientRect(); if (q.width > 0) out.tools = [q.left + q.width / 2, q.top + q.height / 2]; }
   return out; }"""
 # Along the segment from a to b (client px), the first point whose pick is not `id`, and the point .5 px before it.
@@ -261,7 +266,7 @@ def main():
         pts = page.evaluate(POINTS); r = pts['roadmaps']
         if len(r) < 2 or not pts['names']:
             raise SystemExit('the overview lacks roadmaps or names for the drag')
-        route = [pts['bare'], r[0][:2], r[1][:2], pts['names'][0][:2]] + ([pts['sun']] if pts['sun'] else []) + [pts['bare']]
+        route = [pts['clear'], r[0][:2], r[1][:2], pts['names'][0][:2]] + ([pts['sun']] if pts['sun'] else []) + [pts['clear']]
         move(*route[0]); page.mouse.down(); log('down (drag)')
         for (x0, y0), (x1, y1) in zip(route, route[1:]):
             for i in range(1, 5):
