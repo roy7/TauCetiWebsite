@@ -1818,7 +1818,7 @@
     cardAt(x, y) {
       const card = this.card, rect = card && card.shown ? card.rect() : null;
       if (!rect) return null;
-      if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) return null;
+      if (x < rect.left - 1 || x > rect.right + 1 || y < rect.top - 1 || y > rect.bottom + 1) return null;  // its stroke lies half outside
       const box = this.frameRect || this.container.getBoundingClientRect(), cx = box.left + x, cy = box.top + y;
       const top = document.elementFromPoint(cx, cy);
       return top && card.contains(top) ? TauGLCard.pickOf(top) : null;
