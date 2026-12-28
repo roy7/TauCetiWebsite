@@ -26,7 +26,7 @@ const always = () => true;
 // One case: the graph's state g, the machine's `under` to start from, then steps; the graph's state after each step is
 // what the machine returned (as graph-gl.js applies it). Returns the state at the end.
 function run(steps, start = {}, mtest) {
-  const m = H.create(mtest), g = {hoveredId: null, hoveredLinkId: null, diskState: 'closed', isCoarse: false, pointerAtTravel: null, dragging: false, ...start.g};
+  const m = H.create(mtest), g = {hoveredId: null, hoveredLinkId: null, diskState: 'closed', isCoarse: false, pointerAtTravel: null, dragging: false, focusHover: false, ...start.g};
   m.under = start.under || null; m.lastMouse = start.lastMouse || null;
   for (const [kind, ...a] of steps) {
     let w = null;
@@ -34,7 +34,7 @@ function run(steps, start = {}, mtest) {
     else if (kind === 'out') w = H.out(m, g, a[0]);
     else if (kind === 'frame') w = H.frame(m, g, a[0], a[1] || always);
     else if (kind === 'reset') H.reset(m, a[0]);
-    if (w) { g.hoveredId = w.hoveredId; g.hoveredLinkId = w.hoveredLinkId; if (w.disk) g.diskState = w.disk; }
+    if (w) { g.hoveredId = w.hoveredId; g.hoveredLinkId = w.hoveredLinkId; if (w.focusHover !== undefined) g.focusHover = w.focusHover; if (w.disk) g.diskState = w.disk; }
   }
   return {g, m};
 }
@@ -78,7 +78,9 @@ const RULES = [
   ['link: its move picks it out away from the hovered node', [['move', L1]], {g: {hoveredId: 'r1'}, under: R1}, {hoveredLinkId: 'star:3', hoveredId: 'r1'}],
   ['link: leaving it for elsewhere clears both', [['move', null]], {g: {hoveredId: 'r1', hoveredLinkId: 'star:3'}, under: L1}, {hoveredLinkId: null, hoveredId: null}],
   ['link: leaving it for its hovered roadmap keeps the roadmap', [['move', R1]], {g: {hoveredId: 'r1', hoveredLinkId: 'star:3'}, under: L1}, {hoveredLinkId: null, hoveredId: 'r1'}],
-  ['link: over the hovered node (overHovered) it is not picked out', [['move', L1]], {g: {hoveredId: 'r1', overHovered: () => true}, under: R1}, {hoveredLinkId: null, hoveredId: 'r1'}],
+  ['focus: the mouse entering the object a stop\'s focus hovers makes the hover the mouse\'s', [['move', R1]], {g: {hoveredId: 'r1', focusHover: true}}, {hoveredId: 'r1', focusHover: false}],
+  ['focus: a move that enters nothing leaves the stop\'s hover', [['move', null]], {g: {hoveredId: 'r1', focusHover: true}}, {hoveredId: 'r1', focusHover: true}],
+  ['focus: onto a link of the object it keeps it', [['move', L1]], {g: {hoveredId: 'r1', focusHover: true}, under: R1}, {hoveredId: 'r1', focusHover: true}],
   ['link: resting after a travel, no pick-out', [['move', L1, 10, 10]], {g: {hoveredId: 'r1', pointerAtTravel: [10, 10]}, under: R1}, {hoveredLinkId: null}],
   ['link: coarse, its move does nothing and its leave keeps', [['move', L1], ['move', null]], {g: {isCoarse: true, hoveredId: 'r1'}, under: R1}, {hoveredLinkId: null, hoveredId: 'r1'}],
   ['link: a removed link under the mouse is no leave', [['frame', null, p => p.tier !== 'link']], {g: {hoveredId: 'r1', hoveredLinkId: 'star:3'}, under: L1, lastMouse: [50, 50]}, {hoveredLinkId: 'star:3', hoveredId: 'r1'}],
@@ -184,7 +186,7 @@ function replayFailures(mtest) {
   const out = [], path = fixture.path, m = H.create(mtest);
   const g = {hoveredId: null, hoveredLinkId: null, diskState: path.length ? path[0].diskState : 'closed', isCoarse: false, pointerAtTravel: null, dragging: false, selectedId: null};
   let focus = null, clicks = 0, camera = null;
-  const apply = w => { if (w) { g.hoveredId = w.hoveredId; g.hoveredLinkId = w.hoveredLinkId; if (w.disk) g.diskState = w.disk; } };
+  const apply = w => { if (w) { g.hoveredId = w.hoveredId; g.hoveredLinkId = w.hoveredLinkId; if (w.focusHover !== undefined) g.focusHover = w.focusHover; if (w.disk) g.diskState = w.disk; } };
   const NODE = new Set(['roadmap', 'star', 'artefact']);
   const focusTo = (id, tier) => {
     if (id === focus) return;
@@ -194,7 +196,9 @@ function replayFailures(mtest) {
   };
   path.forEach((e, n) => {
     const p = asPick(e.pick), present = q => !q || q.tier !== 'roadmap' || e.visible.includes(q.id);
-    const travelled = camera && JSON.stringify(e.camera) !== JSON.stringify(camera);
+    // A travel moves the camera, or (to where it already is) only notes where the mouse rests.
+    const before = path[n - 1] && path[n - 1].pointerAtTravel, resting = e.pointerAtTravel && JSON.stringify(e.pointerAtTravel) !== JSON.stringify(before);
+    const travelled = camera && (JSON.stringify(e.camera) !== JSON.stringify(camera) || !!resting);
     const travel = () => { g.pointerAtTravel = e.pointerAtTravel; if (!g.isCoarse) g.hoveredId = null; };
     const a = e.action;
     if (a.startsWith('move') || a === 'drag') { g.dragging = a === 'drag' || a === 'move pressed' ? g.dragging : false; apply(H.move(m, g, p, e.x, e.y, present)); }
@@ -254,6 +258,17 @@ test('resting: exactly 1.5 px away on x or on y is no longer resting; just under
   assert.equal(run([['move', R1, 8.6, 10]], at).g.hoveredId, null, '1.4 px on x');
   assert.equal(run([['move', R1, 10, 11.2]], at).g.hoveredId, null, '1.2 px on y');
   assert.equal(run([['move', R1, 10, 12]], at).g.hoveredId, 'r1', 'x at the point, y 2 px away');
+});
+
+test('a roadmap\'s disc and its dot: another element to enter, one object to click', () => {
+  // The mouse rests where a travel put it over the disc: no hover. A wheel then shows the roadmap as a dot: entered.
+  const disc = {id: 'r1', kind: 'constellation', tier: 'roadmap', index: 0}, dot = {...disc, dot: true}, m = H.create();
+  const g = {hoveredId: null, hoveredLinkId: null, diskState: 'closed', isCoarse: false, pointerAtTravel: [5, 5], focusHover: false};
+  assert.equal(H.move(m, g, disc, 5, 5, () => true).hoveredId, null);
+  g.pointerAtTravel = null;
+  assert.equal(H.frame(m, g, disc, () => true).hoveredId, null, 'the same element: not entered again');
+  assert.equal(H.frame(m, g, dot, () => true).hoveredId, 'r1');
+  assert.deepEqual(H.clickAction(disc, dot, false), {select: 'r1'});
 });
 
 test('click: two tiers with the same id are two objects (the key, not the id)', () => {

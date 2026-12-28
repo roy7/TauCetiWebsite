@@ -108,8 +108,8 @@ test('place: graph.js\'s spot, period, phase and title; an umbrella\'s pull requ
   assert.equal(out.length, 2);
   const h = S.nameHash('7@c3'), [x, y] = S.cloudStar(nodes[3], S.cloudShape(nodes[3], 12), S.seededRandom(h), true);
   assert.deepEqual([out[0].x, out[0].y, out[0].period, out[0].phase, out[0].state], [x, y, 5 + ((h >>> 8) % 4000) / 1000, -((h >>> 4) % 9000) / 1000, 'open']);
-  // The title, against graph.js's template (its .text(d => ...) for the star's <title>).
-  const tpl = /all\.select\('title'\)\.text\(d => ([\s\S]*?)\);\n/.exec(SRC);
+  // The title, against graph.js's template (drawLive's title, on the star's <title> and its hit's).
+  const tpl = /const title = d => (`#\$\{d\.number\}[\s\S]*?);\n/.exec(SRC);
   assert.ok(tpl);
   const svgTitle = vm.runInNewContext('d => ' + tpl[1]);
   assert.equal(out[0].title, svgTitle({...items[0], umbrella: null}));
