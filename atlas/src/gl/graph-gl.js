@@ -415,10 +415,9 @@
       this.showReferences = !!settings.showReferences;
       this.progressVersion = (this.progressVersion || 0) + 1;
       if (universe.disk) this.diskState = this.diskState || 'closed';
-      // Landed counts given before the universe came are placed on it now (graph.js, setUniverse: drawLanded). With no
-      // counts graph.js's drawLanded returns before it writes landedOwners: the last owners stay (the open pull requests'
-      // stars are placed round them; the live stars' picking checks found it), so here too.
-      if (this.landedCounts.size) this.landedOwners = this.landedOwnerCounts();
+      // Landed counts given before the universe came are placed on it now (graph.js, setUniverse: drawLanded); with
+      // none, no owners are left from the last universe (the open pull requests' stars are placed round them).
+      this.landedOwners = this.landedOwnerCounts();
       this.scene = null; this.nameMemory = null; this.solveKey = null;
       // The sector rules start where this universe's guides and the disk's state put them, without a tween.
       const guides = universe.guides;
@@ -427,7 +426,7 @@
       this.diskDrawn = universe.disk ? TauGLDisk.look(this.diskState || 'closed') : null;
       this.ruleInner = guides ? (this.diskState === 'open' && universe.disk ? Math.max(guides.inner, universe.disk.outer) : guides.inner) : undefined;
       this.scene = TauGLScene.pack(universe, node => this.progressOf(node));
-      this.scene.landed = TauGLScene.packLanded(universe, this.landedCounts.size ? this.landedOwnerCounts() : new Map());
+      this.scene.landed = TauGLScene.packLanded(universe, this.landedOwners);
       if (!this.lost) this.upload();
       if (settings.camera) this.restoreCamera(settings.camera);
       else if (settings.keepCamera && this.transform !== d3.zoomIdentity) this.scheduleRender();
@@ -452,9 +451,9 @@
     // Open pull requests on a cloud's outskirts move at the next setLive or setUniverse, as in graph.js.
     setLanded(counts) {
       this.landedCounts = counts instanceof Map ? counts : new Map(Object.entries(counts || {}));
-      // As graph.js's drawLanded: no counts, no clouds, and the owners (where stars are placed) left as they were.
-      if (this.landedCounts.size) this.landedOwners = this.landedOwnerCounts();
-      if (this.scene) { this.scene.landed = TauGLScene.packLanded(this.universe, this.landedCounts.size ? this.landedOwners : new Map()); if (!this.lost) this.programs.landed.upload(this.scene); }
+      // As graph.js's drawLanded: no counts, no clouds and no owners (where stars are placed).
+      this.landedOwners = this.landedOwnerCounts();
+      if (this.scene) { this.scene.landed = TauGLScene.packLanded(this.universe, this.landedOwners); if (!this.lost) this.programs.landed.upload(this.scene); }
       this.scheduleRender();
       return this;
     }

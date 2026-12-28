@@ -128,7 +128,7 @@ test('the map copy: the blit when a check asks for it; a refused blit reported, 
 function stateful() {
   const c = vm.createContext({performance: {now: () => 1000}}), diskAt = [];
   c.window = c;
-  for (const file of ['context', 'camera', 'disk', 'graph-gl']) vm.runInContext(readFileSync(join(ROOT, `atlas/src/gl/${file}.js`), 'utf8'), c);
+  for (const file of ['context', 'camera', 'scene', 'disk', 'graph-gl']) vm.runInContext(readFileSync(join(ROOT, `atlas/src/gl/${file}.js`), 'utf8'), c);
   const g = Object.create(c.TauGraphGL.prototype);
   Object.assign(g, {
     universe: {byId: new Map([['a', {}]]), starEdges: [{}, {}], constellationEdges: [{}], disk: {outer: 50}, guides: {inner: 20}},
@@ -136,7 +136,7 @@ function stateful() {
     landedCounts: new Map(), liveItems: [], liveClocks: new Map(), testClock: 1000,
     captureCamera: () => ({k: 1}), restoreCamera() {}, scheduleRender() {}, render() { diskAt.push(this.ruleInnerAt(this.now())); }
   });
-  return {g, diskAt};
+  return {g, diskAt, c};
 }
 
 test('restoreState gives back the hovered and the selected link; a link this universe lacks is dropped', () => {
@@ -156,4 +156,15 @@ test('a closed disk restored while it opens is closed at once and stays closed, 
   g.restoreState(held);
   assert.deepEqual(diskAt, [20]); assert.equal(g.diskState, 'closed'); assert.ok(!g.diskTween && !g.ruleTween && !g.diskAnimating);
   g.testClock = 9000; assert.equal(g.ruleInnerAt(g.now()), 20);
+});
+
+test('no landed counts leave no owners and no clouds, whether given again, restored or with a new universe', () => {
+  const {g, c} = stateful(), packed = [], universe = {byId: new Map([['a', {id: 'a', x: 1, y: 2, starIds: ['s']}]]), constellations: [], starEdges: [], constellationEdges: []};
+  c.TauGLScene.pack = () => ({}); c.TauGLScene.packLanded = (u, owners) => { packed.push(JSON.stringify([...owners])); return {}; };
+  Object.assign(g, {universe, scene: {}, lost: true, landedOwners: new Map()});
+  const none = JSON.parse(JSON.stringify(g.captureState())), counted = () => { g.setLanded({a: 3}); assert.equal(g.landedOwners.get('a'), 3); assert.equal(packed.at(-1), '[["a",3]]'); };
+  const empty = how => { assert.equal(g.landedOwners.size, 0, how); assert.equal(packed.at(-1), '[]', how); };
+  counted(); g.setLanded({}); empty('given again');
+  counted(); g.restoreState(none); empty('restored');
+  counted(); g.landedCounts = new Map(); g.progressValues = new Map(); g.setUniverse(universe, {camera: {}}); empty('a universe set');
 });
