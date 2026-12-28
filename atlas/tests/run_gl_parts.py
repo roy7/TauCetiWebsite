@@ -108,7 +108,7 @@ EQUIVALENCE = ['overview', 'names', 'stars', 'focus', 'selected', 'tauceti', 'ca
                'hover-travel', 'phone-low', 'phone-under', 'touch-hits', 'pinch', 'click-across', 'focus-press', 'keys', 'tooltips', 'tooltips-phone']
 # The sequences of scope links and their steps (LINKS_LEAST): the shards' weights when no seconds are known.
 EQUIVALENCE_LINKS = {'overview': 17, 'names': 22, 'stars': 11, 'focus': 14, 'selected': 18, 'tauceti': 10, 'camera': 10, 'phone': 5, 'coarse-focus-selected': 13,
-                     'same-frame': 7, 'hover-travel': 33, 'phone-low': 3, 'touch-hits': 49, 'pinch': 4, 'click-across': 36, 'focus-press': 12, 'keys': 13, 'tooltips': 11,
+                     'same-frame': 7, 'hover-travel': 33, 'phone-low': 3, 'phone-under': 3, 'touch-hits': 49, 'pinch': 4, 'click-across': 36, 'focus-press': 12, 'keys': 13, 'tooltips': 11,
                      'tooltips-phone': 2, 'references': 9, 'paper-links': 16, 'link-card': 23, 'link-keys': 17, 'live': 13}
 # Scope disk: the links scope's and the disk's two sequences (their least step counts: the checker's own).
 EQUIVALENCE_DISK = {}
