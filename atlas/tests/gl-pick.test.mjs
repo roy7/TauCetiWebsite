@@ -347,12 +347,13 @@ test('touch fixture controls: an 18 or 22 px square, the distance alone, each ch
 });
 
 // ----- the live tier -----
-test('live tier: the halo\'s nominal radius, visible at the pick\'s time, over papers; the last placed wins; present by clock', () => {
-  const shown = new Set(['k1', 'k2']);
-  const live = {stars: [{key: 'k1', x: 405, y: 470, r: 5.5, url: 'u1'}, {key: 'k2', x: 408, y: 470, r: 5.5, url: 'u2'}, {key: 'k3', x: 600, y: 600, r: 11, url: 'u3'}], keys: new Set(['k1', 'k2', 'k3']), visible: k => shown.has(k)};
+test('live tier: the halo\'s nominal radius, visible at the pick\'s time, under papers; the last placed wins; present by clock', () => {
+  const shown = new Set(['k0', 'k1', 'k2']);
+  const live = {stars: [{key: 'k0', x: 405, y: 470, r: 5.5, url: 'u0'}, {key: 'k1', x: 705, y: 670, r: 5.5, url: 'u1'}, {key: 'k2', x: 708, y: 670, r: 5.5, url: 'u2'}, {key: 'k3', x: 600, y: 600, r: 11, url: 'u3'}], keys: new Set(['k0', 'k1', 'k2', 'k3']), visible: k => shown.has(k)};
   const f = frame({live});
-  assert.deepEqual({...P.at(f, 405, 470)}, {id: 'k2', kind: 'live', tier: 'live', index: 1, url: 'u2'}, 'over the paper; the later star wins');
-  assert.equal(P.at(f, 405 - 5.4, 470).id, 'k1');
+  assert.equal(P.at(f, 405, 470).tier, 'artefact', 'the paper lies over the star (#66)');
+  assert.deepEqual({...P.at(f, 705, 670)}, {id: 'k2', kind: 'live', tier: 'live', index: 2, url: 'u2'}, 'the later star wins');
+  assert.equal(P.at(f, 705 - 5.4, 670).id, 'k1');
   assert.equal(P.at(f, 600 + 10.9, 600), null, 'a faded star is passed over');
   shown.add('k3');
   assert.equal(P.at(f, 600 + 10.9, 600).id, 'k3');
