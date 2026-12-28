@@ -851,7 +851,7 @@
     // A click's action (hover.js, clickAction), as graph.js's handlers act.
     clicked(action) {
       if (!action || !this.universe) return;
-      if (action.select !== undefined) this.choose(this.universe.byId.get(action.select));
+      if (action.select !== undefined) this.choose(this.universe.byId.get(action.select), true);
       else if (action.zoomTo !== undefined) this.zoomTo(action.zoomTo);
       else if (action.toggleDisk) this.toggleDisk();
       else if (action.toggleLink !== undefined) {
