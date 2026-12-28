@@ -1287,17 +1287,26 @@ class Run:
             these = {x[0] for (x, _), k in zip(pairs, got) if k < .06}
             what = "a link's band" if tier == 'link' else "a disk item's hit circle"
             if these: near |= these; kinds.append(f'{len(these)} on {what}')
-        if not near: return problems, b
+        # The pointer's own pick, by the same rule, when both pages answer a link and each other's differ: at the centre of
+        # an opened roadmap all its links begin, so that a pointer put there lies on every one's cap line.
+        pa, pb, pointer = a.get('pointer') or {}, b.get('pointer') or {}, False
+        ka, kb = pa.get('pick'), pb.get('pick')
+        if ka != kb and ka and kb and ka[1] == kb[1] == 'link' and self.mouse:
+            got = ask(KNIFE, [[*self.mouse, [ka[0]]], [*self.mouse, [kb[0]]]])
+            pointer = got is not None and max(got) < .06
+        if not near and not pointer: return problems, b
         # A cap, so that the rule cannot excuse a moved link or item: at most 5 such points a step (measured: 2 at most).
         if len(near) > 5:
             self.notes.append(f'{len(near)} grid points knife-edge ({", ".join(kinds)}): over the cap of 5, not excused')
             return problems, b
         b2 = json.loads(json.dumps(b))
         b2['reach'] = [x if y[0] in near else y for x, y in zip(ra, rb)] + rb[len(ra):]
+        if pointer: b2['pointer']['pick'] = ka
         extra = []
         left = neutral_diff(a, b2, tip, focus_head, extra, drag)
         self.notes.extend(extra)
-        self.notes.append(f'{len(near)} grid point(s) knife-edge ({", ".join(kinds)}; within .06 px) taken as equal')
+        if near: self.notes.append(f'{len(near)} grid point(s) knife-edge ({", ".join(kinds)}; within .06 px) taken as equal')
+        if pointer: self.notes.append(f'the pointer on the edge of both links picked ({ka[0]}, {kb[0]}; within .06 px): taken as equal')
         return left, b2
 
     def measured(self, a, b, problems, tip, pointer, focus_head, drag):
