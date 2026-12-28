@@ -175,7 +175,9 @@ test('the items drawn and the disk\'s name candidates are the SVG renderer\'s (f
     gl.forEach((l, i) => { const s = svg[i]; for (const key of ['nodeId', 'kind', 'lines', 'font', 'anchor', 'above', 'priority', 'active']) assert.deepEqual(l[key], s[key], c.name + ' ' + l.id + ' ' + key);
       if (l.kind === 'mathlib') { assert.equal(l.landmark, !!s.landmark, l.id); assert.equal(l.chosen, !!s.chosen, l.id); }
       assert.ok(close(l.x, s.x, 1e-9) && close(l.y, s.y, 1e-9), l.id);
-      assert.deepEqual(l.alternatives.map(a => [a.x, a.y, a.above, a.anchor]), s.alternatives.map(a => [a.x, a.y, a.above, a.anchor]), l.id); });
+      assert.deepEqual(l.alternatives.map(a => [a.above, a.anchor]), s.alternatives.map(a => [a.above, a.anchor]), l.id);
+      // (The other spots' places as the name's own: the last digit of a sum may round apart.)
+      assert.ok(l.alternatives.every((a, j) => close(a.x, s.alternatives[j].x, 1e-9) && close(a.y, s.alternatives[j].y, 1e-9)), l.id); });
     candidates += gl.length;
   }
   assert.ok(fixture.cameras.length >= 10 && candidates > 200, fixture.cameras.length + ' cameras, ' + candidates + ' candidates');
