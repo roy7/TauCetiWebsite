@@ -8,7 +8,7 @@
   'use strict';
   const { DISK_PEEK, DISK_TIMES } = window.TauGLCamera;
   const BACKGROUND = [11 / 255, 16 / 255, 22 / 255];
-  const LABEL = 'Interactive mathematics universe. Tab to an object and press Enter to open it.';
+  const LABEL = 'Interactive mathematics universe. Tab to an object and press Enter to select it, and Enter again to open it.';
   const SVG_NS = 'http://www.w3.org/2000/svg';
   // The keyboard stops' elements changed (made, removed, reordered, renamed) in one slice of a refresh at most
   // (sliceStops): where the browser keeps an accessibility tree (a screen reader, or a Windows tool that asks for one),
@@ -58,9 +58,6 @@
       this.isCoarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
       this.showReferences = false; this.lastFocus = null; this.busy = false;
       this.selectedLinkId = null; this.hoveredLinkId = null; this.diskAnimating = false;
-      // focusHover: the hover was set by a keyboard stop's focus (stopFocus), not the mouse: the keyboard's path keeps
-      // graph.js's rule (the focused object's links, so that Tab reaches them) with or without sticky focus.
-      this.focusHover = false;
       this.liveItems = []; this.liveClocks = new Map(); this.landedCounts = new Map(); this.landedOwners = new Map(); this.progressValues = new Map();
       this.frames = 0; this.draws = 0; this.lastFrameMs = 0; this.lost = false; this.failed = null;
       this.loop = new TauGL.FrameLoop(part => this.render(part));
@@ -225,6 +222,10 @@
       // what it returns is applied (applyHover, clicked). Mouse events only: a tap's compatibility events hover and click
       // as in SVG, a finger's drag gives none.
       this.hover = TauGLHover.create(this.testHover);
+      // The selection's rules (graph.js: linkOwnerId, choose): a click selects, the selected object's links stay while the
+      // mouse passes over others; focusHover: the hover is a keyboard stop's focus; linkPin: the object whose list a
+      // selected link was chosen from. window.TauGLStickyFocus = false (before the graph is made) switches them off.
+      this.stickyFocus = window.TauGLStickyFocus !== false; this.focusHover = false; this.linkPin = null;
       // The tooltip (tooltip.js, 6), fed what is under the mouse after each move and frame.
       this.tooltip = TauGLTooltip.create();
       // On the window, in the capture phase, from the constructor: before d3-zoom's own per-gesture listener, which stops
@@ -383,7 +384,7 @@
 
     // ----- hover, clicks, cursor -----------------------------------------------------------------------------
     // The graph's state as the hover rules read it.
-    hoverView() { return { hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId, diskState: this.diskState, isCoarse: this.isCoarse, pointerAtTravel: this.pointerAtTravel, dragging: !!this.dragging, stale: this.frameStale(), overHovered: this.overHoveredFn || (this.overHoveredFn = (x, y) => this.overHovered(x, y)), sticky: !!this.stickyFocus }; }
+    hoverView() { return { hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId, diskState: this.diskState, isCoarse: this.isCoarse, pointerAtTravel: this.pointerAtTravel, dragging: !!this.dragging, stale: this.frameStale(), focusHover: !!this.focusHover }; }
     // A press, release or click picks against the chart as it is, as the SVG page's hit test does at the event: when the
     // last drawn frame lags the camera (a travel's step came after it) the frame is drawn now; when the box was laid out
     // at another size since the last fit (a panel opened beside the chart by a double click's first click, the box's
@@ -402,27 +403,19 @@
     }
     // Whether the last drawn frame (what picking reads) lags the camera: a pan's move came after it.
     frameStale() { const c = this.pickInput && this.pickInput.camera, t = this.transform; return !!c && (c.x !== t.x || c.y !== t.y || c.k !== t.k); }
-    // graph.js, overHovered (2345-2352), copied as it is (no fit term): whether the client point is over the hovered
-    // object, at least ten pixels round its centre; the box's place is the frame's (frameRect).
-    overHovered(clientX, clientY) {
-      const node = this.hoveredId && this.universe ? this.universe.byId.get(this.hoveredId) : null;
-      if (!node || !Number.isFinite(node.x)) return false;
-      const box = this.frameRect || this.container.getBoundingClientRect(), t = this.transform;
-      return Math.hypot(clientX - (box.left + node.x * t.k + t.x), clientY - (box.top + node.y * t.k + t.y)) <= Math.max((node.r || 0) * t.k, 10) + 2;
-    }
     // What the machine returned: the hover set (and a frame), the disk peeked or closed; the cursor follows what is under.
     applyHover(w) {
       if (w && w.changed) {
-        if (w.hoveredId !== this.hoveredId || w.hoveredLinkId !== this.hoveredLinkId) { if (w.hoveredId !== this.hoveredId) this.focusHover = false; this.hoveredId = w.hoveredId; this.hoveredLinkId = w.hoveredLinkId; this.scheduleRender(); }
+        if (w.hoveredId !== this.hoveredId || w.hoveredLinkId !== this.hoveredLinkId || w.focusHover !== !!this.focusHover) { this.focusHover = w.focusHover; this.hoveredId = w.hoveredId; this.hoveredLinkId = w.hoveredLinkId; this.scheduleRender(); }
         if (w.disk) this.setDisk(w.disk);
       }
       const cursor = TauGLHover.cursorOf(this.hover.under);
       if (cursor !== this.cursorShown) { this.canvas.style.cursor = cursor; this.cursorShown = cursor; }
     }
-    // An object chosen on the map (a click, a tap, Enter on its stop; not the card's ends, which open theirs at once):
-    // with sticky focus one not yet selected is only selected where the camera is (the page's onPick), the selected one
-    // opened (onSelect: the page travels to it); without, onSelect as graph.js (hover.js, chooseAction).
-    choose(node, pointer) {
+    // graph.js, choose: an object chosen on the map (a click, a tap, Enter on its stop; not the card's ends, which open
+    // theirs at once): one not yet selected is only selected where the camera is (the page's onPick), the selected one
+    // opened (onSelect: the page travels to it); hover.js, chooseAction.
+    choose(node) {
       if (!node) return;
       const how = TauGLHover.chooseAction(this.stickyFocus, node.id, this.selectedId, !!this.options.onPick);
       if (how === 'pick') {
@@ -432,7 +425,7 @@
     // A click's action (hover.js, clickAction), as graph.js's handlers act.
     clicked(action) {
       if (!action || !this.universe) return;
-      if (action.select !== undefined) this.choose(this.universe.byId.get(action.select), true);
+      if (action.select !== undefined) this.choose(this.universe.byId.get(action.select));
       else if (action.zoomTo !== undefined) this.zoomTo(action.zoomTo);
       else if (action.toggleDisk) this.toggleDisk();
       else if (action.open !== undefined) { if (action.open) window.open(action.open, '_blank', 'noopener'); }
@@ -990,10 +983,9 @@
       this.showReferences = !!settings.showReferences;
       this.progressVersion = (this.progressVersion || 0) + 1;
       if (universe.disk) this.diskState = this.diskState || 'closed';
-      // Landed counts given before the universe came are placed on it now (graph.js, setUniverse: drawLanded). With no
-      // counts graph.js's drawLanded returns before it writes landedOwners: the last owners stay (the open pull requests'
-      // stars are placed round them; the live stars' picking checks found it), so here too.
-      if (this.landedCounts.size) this.landedOwners = this.landedOwnerCounts();
+      // Landed counts given before the universe came are placed on it now (graph.js, setUniverse: drawLanded); with
+      // none, no owners are left from the last universe (the open pull requests' stars are placed round them).
+      this.landedOwners = this.landedOwnerCounts();
       this.scene = null; this.nameMemory = null; this.solveKey = null;
       // The sector rules start where this universe's guides and the disk's state put them, without a tween.
       const guides = universe.guides;
@@ -1002,7 +994,7 @@
       this.diskDrawn = universe.disk ? TauGLDisk.look(this.diskState || 'closed') : null;
       this.ruleInner = guides ? (this.diskState === 'open' && universe.disk ? Math.max(guides.inner, universe.disk.outer) : guides.inner) : undefined;
       this.scene = TauGLScene.pack(universe, node => this.progressOf(node));
-      this.scene.landed = TauGLScene.packLanded(universe, this.landedCounts.size ? this.landedOwnerCounts() : new Map());
+      this.scene.landed = TauGLScene.packLanded(universe, this.landedOwners);
       this.marksVersion = this.progressVersion; this.visibleMarks = null; this.keptLists = null;
       this.scene.markData = TauGLScene.packMarks(this.scene.marks, node => this.progressOf(node), node => this.unlockedOf(node));
       // The names' inputs (scene.js, packNames), their lines interned in the renderer's Measure, and their state (names.js).
@@ -1034,9 +1026,9 @@
     // Open pull requests on a cloud's outskirts move at the next setLive or setUniverse, as in graph.js.
     setLanded(counts) {
       this.landedCounts = counts instanceof Map ? counts : new Map(Object.entries(counts || {}));
-      // As graph.js's drawLanded: no counts, no clouds, and the owners (where stars are placed) left as they were.
-      if (this.landedCounts.size) this.landedOwners = this.landedOwnerCounts();
-      if (this.scene) { this.scene.landed = TauGLScene.packLanded(this.universe, this.landedCounts.size ? this.landedOwners : new Map()); if (!this.lost) this.programs.landed.upload(this.scene); }
+      // As graph.js's drawLanded: no counts, no clouds and no owners (where stars are placed).
+      this.landedOwners = this.landedOwnerCounts();
+      if (this.scene) { this.scene.landed = TauGLScene.packLanded(this.universe, this.landedOwners); if (!this.lost) this.programs.landed.upload(this.scene); }
       this.scheduleRender();
       return this;
     }
@@ -1402,7 +1394,7 @@
       else { this.hoveredId = null; this.focusHover = false; }
       this.scheduleRender();
     }
-    // Enter or Space: the object selected (onSelect), the sun's disk opened or closed.
+    // Enter or Space: the object selected, the selected one opened (choose); the sun's disk opened or closed.
     stopKey(id, event) {
       if (event.key !== 'Enter' && event.key !== ' ') return;
       event.preventDefault(); event.stopPropagation();
@@ -1446,7 +1438,7 @@
     captureState() {
       const now = this.now(), stars = {};
       this.liveClocks.forEach((clock, key) => { stars[key] = { state: clock.state, age: now - clock.since, born: now - clock.born }; });
-      return JSON.parse(JSON.stringify({ camera: this.captureCamera(), selectedId: this.selectedId, selectedLinkId: this.selectedLinkId, hoveredId: this.hoveredId,
+      return JSON.parse(JSON.stringify({ camera: this.captureCamera(), selectedId: this.selectedId, selectedLinkId: this.selectedLinkId, hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId,
         showReferences: !!this.showReferences, diskState: this.diskState || null, landed: Object.fromEntries(this.landedCounts), live: this.liveItems, stars }));
     }
     restoreState(state) {
@@ -1456,9 +1448,9 @@
       if (state.diskState) this.setDisk(state.diskState, false);
       this.selectedId = this.universe.byId.has(state.selectedId) ? state.selectedId : null;
       const lists = { star: u => u.starEdges, roadmap: u => u.constellationEdges, related: u => u.relatedEdges, paper: u => u.artefactEdges };
-      const link = /^(\w+):(\d+)$/.exec(state.selectedLinkId || ''), edges = link && lists[link[1]] && lists[link[1]](this.universe);
-      this.hoveredId = this.universe.byId.has(state.hoveredId) ? state.hoveredId : null; this.hoveredLinkId = null; this.linkPin = null;
-      this.selectedLinkId = edges && +link[2] < edges.length ? state.selectedLinkId : null;
+      const linkOf = id => { const link = /^(\w+):(\d+)$/.exec(id || ''), edges = link && lists[link[1]] && lists[link[1]](this.universe); return edges && +link[2] < edges.length ? id : null; };
+      this.hoveredId = this.universe.byId.has(state.hoveredId) ? state.hoveredId : null; this.hoveredLinkId = linkOf(state.hoveredLinkId); this.linkPin = null;
+      this.selectedLinkId = linkOf(state.selectedLinkId);
       this.setLive(state.live || []);
       const now = this.now(), saved = state.stars || {};
       this.liveClocks.forEach((clock, key) => {

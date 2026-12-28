@@ -77,7 +77,7 @@ through the query API both renderers offer (NEUTRAL):
   - pointer:  at the checker's last mouse position, the cursor and tooltipOf(pick().id) (and on `tip` steps the GL
               tooltip element's text after a rest);
   - tooltips: tooltipOf() of every object in reach.
-The probes (PICK, POINT, NAMES, BARE, EMPTY, SUN) run on the base page only; the head's pick() at every point they
+The probes (PICK, POINT, DISC_FREE, NAMES, BARE, EMPTY, SUN) run on the base page only; the head's pick() at every point they
 give must equal the base's ("probe disagrees" otherwise). The SVG page's names are brought to fully measured before
 each record, and the GL page's keyboard stops to rest (debugState().gl.stops.pending false). --scope picking leaves out
 links (the SVG page's edgeIndex emptied), disk items (grid points and stops) and the sequences that need them.
@@ -343,6 +343,17 @@ POINT = """(id) => { const g = TauExplorer.graph, n = TauExplorer.getUniverse().
   const owner = (document.elementFromPoint(x, y) || document.body).closest('[data-node-id]');
   return owner && owner.getAttribute('data-node-id') === id && !owner.classList.contains('tau-label') ? { id, x, y } : null; }"""
 
+# A roadmap's screen point where the pointer reaches its disc itself: its middle first, then rings at .3, .6 and .9 of its
+# radius (links are picked before the disc of an open roadmap, and a selected one's links can cross its middle).
+DISC_FREE = """(id) => { const g = TauExplorer.graph, n = TauExplorer.getUniverse().byId.get(id), r = g.svg.node().getBoundingClientRect(), t = g.transform;
+  if (!n || !Number.isFinite(n.x)) return null;
+  const pts = [[0, 0]]; [.3, .6, .9].forEach(f => { for (let i = 0; i < 16; i++) pts.push([Math.cos(i * Math.PI / 8) * n.r * f, Math.sin(i * Math.PI / 8) * n.r * f]); });
+  for (const [dx, dy] of pts) { const x = r.left + (n.x + dx) * t.k + t.x, y = r.top + (n.y + dy) * t.k + t.y;
+    if (x < r.left + 30 || x > r.right - 30 || y < r.top + 30 || y > r.bottom - 30) continue;
+    const owner = (document.elementFromPoint(x, y) || document.body).closest('[data-node-id]');
+    if (owner && owner.getAttribute('data-node-id') === id && !owner.classList.contains('tau-label')) return { id, x, y }; }
+  return null; }"""
+
 # Names that take the pointer (areas and fields), whose middle reaches the name itself.
 NAMES = """(kind) => { const out = [];
   document.querySelectorAll('#graph .tau-label-' + kind).forEach(el => { const rect = el.querySelector('rect.tau-label-hit'); if (!rect) return; const b = rect.getBoundingClientRect();
@@ -373,7 +384,7 @@ SUN_FREE = """() => { const el = document.querySelector('#graph .tau-core-hit');
   return p ? [Math.round(p[0] * 100) / 100, Math.round(p[1] * 100) / 100] : null; }"""
 # The probes that read the page's DOM: in GL mode they run on the base page only (Run.ev).
 # The disk's probes read the SVG page's DOM too (its items' groups): the base's only, the head's pick() checked there.
-PROBES = {PICK, POINT, NAMES, BARE, EMPTY, SUN, SUN_FREE, DISK_PICK, DISK_POINT}
+PROBES = {PICK, POINT, DISC_FREE, NAMES, BARE, EMPTY, SUN, SUN_FREE, DISK_PICK, DISK_POINT}
 FOCUS_ID = """(id) => { const el = document.querySelector('#graph [data-node-id="' + CSS.escape(id) + '"][tabindex]'); if (el) el.focus(); return !!el; }"""
 BLUR = "() => document.activeElement && document.activeElement.blur()"
 # The roadmap with the most links among those with at least four layers (ties by id).
@@ -1055,10 +1066,10 @@ class Side:
         # files are not routed through Python.
         ctx.route(re.compile(r'^(?!' + re.escape(origin) + r'/)'), lambda route: route.abort())
         ctx.add_init_script(INFLIGHT)
-        # GL mode: GL's sticky focus and live names off (graph-gl.js, stickyFocus, liveNames): GL must follow the SVG renderer's
+        # GL mode: GL's live names and feel options off (graph-gl.js, liveNames): GL must follow the SVG renderer's
         # rules here. The SVG page reads nothing of it. Not set without --renderers, which runs as it always has.
         if RENDERERS:
-            ctx.add_init_script('window.TauGLStickyFocus = false; window.TauGLLiveNames = false; ' + FEEL_OFF)
+            ctx.add_init_script('window.TauGLLiveNames = false; ' + FEEL_OFF)
         if SCOPE == 'picking':
             ctx.add_init_script(NO_LINKS if self.renderer == 'svg' else NO_LINKS_GL)
         page = ctx.new_page()
@@ -1632,6 +1643,11 @@ def seq_phone(r):
     o = picks[0]
     r.page.touchscreen.tap(o['x'], o['y']); r.snap(f'tap roadmap {o["id"]} (selected)', 1800, export=True)
     link = r.ev(LINK, [o['id'], [.5, .4, .3, .2, .12, .08, .6], 0])
+    if not link:  # a first tap selects where the camera is; the second opens (the camera travels)
+        p = r.ev(DISC_FREE, o['id'])
+        need(p, f'{o["id"]} has no point of its disc a finger reaches after the tap')
+        r.page.touchscreen.tap(p['x'], p['y']); r.snap(f'tap {o["id"]} again (opened)', 1800, export=True)
+        link = r.ev(LINK, [o['id'], [.5, .4, .3, .2, .12, .08, .6], 0])
     need(link, f'no link of {o["id"]} in reach after the tap')
     r.page.touchscreen.tap(*link['points'][0]); r.snap(f'tap its link {link["source"]} -> {link["target"]} (card)', 600, export=True)
     r.page.touchscreen.tap(*link['points'][0]); r.snap('tap the link again', 600)
@@ -1839,7 +1855,7 @@ def head_gl(r, js, arg=None):
 
 
 def seq_hover_travel(r):
-    """Hover after a travel: a roadmap clicked (reduced motion: the camera travels at once) under the
+    """Hover after a travel: a roadmap clicked twice (reduced motion: the camera travels at once) under the
     resting mouse; 1 and 2 px moves; off and back; a wheel notch under a still mouse; a wheel out over a hovered small
     roadmap until it is dropped; setProgress under the resting mouse."""
     r.off('loaded')
@@ -1847,7 +1863,8 @@ def seq_hover_travel(r):
     need(len(picks) >= 2, 'fewer than two roadmaps whose mark takes the pointer')
     o = picks[0]
     r.move(o['x'], o['y']); r.snap(f'hover {o["id"]}')
-    r.page.mouse.click(o['x'], o['y']); r.snap(f'click {o["id"]}: the camera travels under the resting mouse', 1800)
+    r.page.mouse.click(o['x'], o['y']); r.snap(f'click {o["id"]}: selected where the camera is', 1800)
+    r.page.mouse.click(o['x'], o['y']); r.snap(f'click {o["id"]} again: the camera travels under the resting mouse', 1800)
     r.move(o['x'] + 1, o['y']); r.snap('move 1 px (resting)')
     r.move(o['x'] + 2, o['y']); r.snap('move 2 px')
     bare = r.ev(BARE, [.03, .97]); need(bare, 'no bare point')
@@ -2163,7 +2180,7 @@ def seq_references(r):
     for n, o in enumerate(picks[:4]):
         if n:
             r.key('Escape', 'Escape clears the selection', 1500); r.do("() => TauExplorer.graph.setReferences(false)"); r.snap('references off')
-            p = r.ev(POINT, o['id'])
+            p = r.ev(DISC_FREE, o['id'])
             if not p: continue
             o = {**o, 'x': p['x'], 'y': p['y']}
         r.move(o['x'], o['y']); r.page.mouse.click(o['x'], o['y']); r.snap(f'click roadmap {o["id"]} (selected)', 1800)
@@ -2221,8 +2238,8 @@ def seq_link_card(r):
     need(picks, 'no roadmap whose mark takes the pointer')
     o = picks[0]
     r.move(o['x'], o['y']); r.page.mouse.click(o['x'], o['y']); r.snap(f'click roadmap {o["id"]} (selected)', 1800)
-    me = r.ev(POINT, o['id'])
-    need(me, f'{o["id"]} is not on the chart after its travel')
+    me = r.ev(DISC_FREE, o['id'])
+    need(me, f'{o["id"]} has no point of its disc the pointer reaches after its travel')
     link = r.ev(LINK, [o['id'], [.5, .4, .6, .3, .7, .2, .8, .1, .9, .05, .95], 0])
     need(link, f'{o["id"]} has no link the pointer can reach')
     lid = r.ev("() => TauExplorer.graph.debugState().links.map(l => l.id)")
@@ -2243,7 +2260,7 @@ def seq_link_card(r):
     for i in range(1, 9): r.page.mouse.move(b['x'] + 15 * i, b['y'] + 8 * i); r.settle()
     r.page.mouse.up(); r.snap('a drag starting on the card (pans)', 400)
     card('the card again')
-    me = r.ev(POINT, o['id'])
+    me = r.ev(DISC_FREE, o['id'])
     if me:
         r.move(me['x'], me['y']); r.snap(f'hover {o["id"]}')
         l = r.ev(LINK, [o['id'], [.5, .4, .6, .3, .7, .2, .8, .1, .9, .05, .95], 0])
@@ -2263,7 +2280,7 @@ def seq_link_card(r):
 def seq_link_keys(r):
     """Keyboard over links: a roadmap selected; focus its first link; Enter (selected, its card); Tab on; Shift+Tab
     back; another roadmap hovered and Tab within 90 ms (its links reached); a link of a hovered, unselected roadmap
-    focused (focus falls to the body after the refresh); a link hovered, the active roadmap changed by focusing
+    focused (it keeps the focus while its list is drawn); a link hovered, the active roadmap changed by focusing
     another's stop (its links go with no leave), back: the link drawn hovered on both."""
     r.off('loaded')
     picks = r.ev(PICK, ['constellation', 3, True])
@@ -2288,7 +2305,7 @@ def seq_link_keys(r):
     need(others, 'no roadmap whose mark takes the pointer')
     h = others[0]
     r.move(h['x'], h['y']); r.snap(f'hover {h["id"]} (not selected)')
-    r.do(FOCUS_LINK_OF, h['id']); r.snap('focus one of its links (focus falls to the body after the refresh)', 400)
+    r.do(FOCUS_LINK_OF, h['id']); r.snap('focus one of its links', 400)
     r.move(h['x'], h['y']); r.snap(f'hover {h["id"]} again')
     l = r.ev(LINK, [h['id'], [.5, .4, .6, .3, .7, .2, .8, .1, .9, .05, .95], 0])
     if l:
@@ -2319,7 +2336,7 @@ def seq_live(r):
     for s in stars[:4]:
         r.move(s['x'], s['y']); r.snap(f'hover star {s["id"]} ({s["state"]}): its tooltip', 900, tip=True)
     r.off()
-    p = r.ev(POINT, rid)
+    p = r.ev(DISC_FREE, rid)
     if p:
         r.move(p['x'], p['y']); r.snap(f'hover {rid}')
         r.move(stars[0]['x'], stars[0]['y']); r.snap('from the roadmap onto a star (the hover cleared)')
