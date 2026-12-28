@@ -1630,7 +1630,7 @@ def seq_disk(r):
 
 
 def seq_phone(r):
-    """A phone: a roadmap tapped (selected), its link tapped twice, another roadmap tapped. The link taps are required
+    """A phone: a roadmap tapped (selected; opened where no link is in reach), its link tapped twice, another roadmap tapped. The link taps are required
     (the minimum of 4 steps counts them: without them the sequence takes at most 3). The tap on another roadmap runs
     only where one is left in the finger's reach beside the open panel (on today's pages none is): when it does not
     run, the output says "tap on another roadmap skipped", so that it is seen."""
@@ -1653,6 +1653,20 @@ def seq_phone(r):
     for p in others: r.page.touchscreen.tap(p['x'], p['y']); r.snap(f'tap another roadmap {p["id"]}', 1800)
     if not others:
         r.notes.append('tap on another roadmap skipped: none in reach beside the panel')
+
+
+def seq_phone_low(r):
+    """A phone: a roadmap in the lower part of the chart, which the panel its selection opens takes, tapped. The SVG page
+    slides it above the panel (graph.js, keepInSight), GL does not: a declared difference, whose matcher (svg_slides)
+    computes that slide. Every other sequence of the GL mode runs with the SVG page's slide off (run)."""
+    r.snap('loaded (phone)')
+    height, top = r.ev("() => [TauExplorer.graph.height, TauExplorer.graph.container.getBoundingClientRect().top]")
+    low = sorted((p for p in r.ev(PICK, ['constellation', 10000, False]) if p['y'] - top > height * .65), key=lambda p: (-p['y'], p['id']))
+    need(low, 'no roadmap to tap in the lower part')
+    o = low[0]
+    SLIDE.clear(); SLIDE.update(r.ev("id => { const g = TauExplorer.graph, t = g.transform; return { id, y: g.universe.byId.get(id).y, before: [t.x, t.y, t.k] }; }", o['id']))
+    r.page.touchscreen.tap(o['x'], o['y']); r.snap(f'tap roadmap {o["id"]} low on the chart (selected)', 1800, export=True)
+    r.do("id => TauExplorer.openItem(id)", o['id']); r.snap(f'{o["id"]} opened by the page', 1800)
 
 
 def seq_coarse_focus_selected(r):
@@ -2373,6 +2387,7 @@ SEQUENCES = [
     ('tauceti', '/atlas/tauceti/', DESKTOP, False, False, False, 8, seq_tauceti),
     # Hover, clicks, focus, tooltips.
     ('hover-travel', '/atlas/', DESKTOP, False, True, False, 14, seq_hover_travel),
+    ('phone-low', '/atlas/', PHONE, True, True, False, 3, seq_phone_low),
     ('touch-hits', '/atlas/', PHONE, True, True, False, 30, seq_touch_hits),
     ('pinch', '/atlas/', PHONE, True, True, False, 4, seq_pinch),
     ('click-across', '/atlas/', DESKTOP, False, True, False, 12, seq_click_across),
@@ -2389,8 +2404,39 @@ SEQUENCES = [
 ]
 # The sequences that came with --renderers: run only in that mode (without it the checker runs the sequences above them,
 # as it always has).
-RENDERER_ONLY = {'hover-travel', 'touch-hits', 'pinch', 'click-across', 'focus-press', 'keys', 'tooltips', 'tooltips-phone',
+RENDERER_ONLY = {'hover-travel', 'phone-low', 'touch-hits', 'pinch', 'click-across', 'focus-press', 'keys', 'tooltips', 'tooltips-phone',
                  'references', 'paper-links', 'link-card', 'link-keys', 'live'}
+
+
+SLIDE = {}  # seq_phone_low's tap: the roadmap, its map y, the transform before
+
+
+def svg_slides(a, b):
+    """KNOWN_DIFFERENCES matcher: the object tapped (SLIDE) is past the chart's lower edge now, or within 24 px of it; the
+    SVG page slid it to where graph.js's keepInSight puts it, at the same x and scale, and the GL page's camera stayed.
+    Put back: the transform and what it decides, as in gl_picks_paper; the selection, focus, panel and size are compared."""
+    sa, sb = a['state'], b['state']
+    if not SLIDE or not sa['selectedId'] == sb['selectedId'] == SLIDE['id'] or sa['size'] != sb['size']: return None
+    x, y, k = SLIDE['before']
+    height, at = sa['size'][1], SLIDE['y'] * k + y
+    above = min(height / 2, max(48, height / 4))
+    near = lambda t, to: all(abs(u - v) <= 1e-6 * max(1, abs(v)) for u, v in zip(t, to))
+    if not (at > height - 24 and near(sb['transform'], [x, y, k]) and near(sa['transform'], [x, y + height - above - at, k])): return None
+    b2, put = json.loads(json.dumps(b)), []
+    def back(dst, src, key, where):
+        if dst.get(key) != src.get(key): put.append(f'{where}.{key}: base {clip(src.get(key), 80)} / head {clip(dst.get(key), 80)}')
+        dst[key] = src.get(key)
+    back(b2['state'], sa, 'transform', 'state')
+    for key in FROM_CAMERA: back(b2['query'], a['query'], key, 'debugState()')
+    for key in ('stops', 'joinOrder', 'reach', 'tooltips'): back(b2, a, key, 'record')
+    if a.get('pointer') and b2.get('pointer'):
+        for key in ('pick', 'cursor', 'tooltip', 'shown'):
+            if key in a['pointer']: back(b2['pointer'], a['pointer'], key, 'pointer')
+    return b2, put
+
+
+# debugState()'s fields that the camera decides.
+FROM_CAMERA = ('transform', 'visible', 'labelVisible', 'headingVisible', 'nameVisible', 'resolved', 'labelBoxes')
 
 
 def gl_picks_paper(paper):
@@ -2426,7 +2472,7 @@ def gl_picks_paper(paper):
                 if paper in json.dumps(b['query'].get(k)): back(b2['query'], a['query'], k, 'debugState()')
         if sa['size'] != sb['size'] or (sa['transform'] != sb['transform'] and not transform_noise(sa['transform'], sb['transform'])):
             back(b2['state'], sa, 'transform', 'state')
-            for k in ('transform', 'visible', 'labelVisible', 'headingVisible', 'nameVisible', 'resolved', 'labelBoxes'):
+            for k in FROM_CAMERA:
                 back(b2['query'], a['query'], k, 'debugState()')
             for k in ('stops', 'joinOrder', 'reach', 'tooltips'):
                 back(b2, a, k, 'record')
@@ -2471,6 +2517,8 @@ def flags_back(*keys, carried=False):
 
 # Declared differences met at steps whose names start with a prefix (data-dependent names): (sequence, prefix) -> (why, matcher).
 KNOWN_PREFIXES = {
+    ('phone-low', 'tap roadmap '): (
+        'the SVG page slides a roadmap tapped where the panel opens above it (keepInSight); GL leaves the camera', svg_slides),
     # The release of a pan drag over the open disk. graph.js's render at a drag's release keeps the
     # released wide scene (cullRect: the sliding pan's overscan), and its collectScene writes an area's headingVisible for
     # every area of that scene within its reach and 40 / k of the view and 15% (close), and a roadmap's resolved flag for
@@ -2505,12 +2553,12 @@ KNOWN_DIFFERENCES = {
 # (the counts of svg,svg runs, 2026-12-15 and 12-28).
 # Not run: disk and disk-active-items, phone (its link taps are required).
 PICKING_LEAST = {'overview': 12, 'names': 17, 'stars': 6, 'focus': 11, 'selected': 13, 'tauceti': 5, 'camera': 10, 'coarse-focus-selected': 13, 'same-frame': 7,
-                 'hover-travel': 33, 'touch-hits': 49, 'pinch': 4, 'click-across': 36, 'focus-press': 12, 'keys': 13, 'tooltips': 11, 'tooltips-phone': 2}
+                 'hover-travel': 33, 'phone-low': 3, 'touch-hits': 49, 'pinch': 4, 'click-across': 36, 'focus-press': 12, 'keys': 13, 'tooltips': 11, 'tooltips-phone': 2}
 # --scope links: links on in both pages, their steps back (the full least counts), phone with its link taps, and the
 # links' own sequences. Not run: disk and disk-active-items.
 # The counts of svg,svg --scope links runs (2026-12-15 and 12-28).
 LINKS_LEAST = {'overview': 17, 'coarse-focus-selected': 13, 'same-frame': 7, 'names': 22, 'stars': 11, 'focus': 14, 'selected': 18, 'camera': 10, 'phone': 5,
-               'tauceti': 10, 'hover-travel': 33, 'touch-hits': 49, 'pinch': 4, 'click-across': 36, 'focus-press': 12, 'keys': 13, 'tooltips': 11,
+               'tauceti': 10, 'hover-travel': 33, 'phone-low': 3, 'touch-hits': 49, 'pinch': 4, 'click-across': 36, 'focus-press': 12, 'keys': 13, 'tooltips': 11,
                'tooltips-phone': 2, 'references': 9, 'paper-links': 16, 'link-card': 23, 'link-keys': 17, 'live': 13}
 
 
@@ -2541,6 +2589,9 @@ def run(sides, origins, path, viewport, coarse, still, fn, past=False):
             raise e if isinstance(e, (Precondition, CheckError, TapeMiss)) else CheckError(f'base page did not load: {type(e).__name__}: {str(e)[:600]}')
         if 'error' in boxes[1]:
             return 0, 'at the start', [f'head page did not load: {type(boxes[1]["error"]).__name__}: {str(boxes[1]["error"])[:600]}'], [], r
+        # The SVG page's slide of a tapped object above a phone's panel, which GL does not have, off (app.js skips it for a
+        # renderer without it) but in the sequence that compares it (seq_phone_low).
+        if RENDERERS and r.seq != 'phone-low': r.do("() => { delete Object.getPrototypeOf(TauExplorer.graph).keepInSight; }")
         fn(r)
         return r.count, None, None, r.notes, r
     except Differs as d:
