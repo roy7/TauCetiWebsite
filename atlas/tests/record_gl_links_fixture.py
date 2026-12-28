@@ -19,7 +19,7 @@ REPO = Path(__file__).resolve().parents[1]
 args = [a for a in sys.argv[1:]]
 url = (args[0] if args else (REPO / 'index.html').as_uri()).split('#')[0]
 # The fixture's shape: raised when it changes, and checked first by the Node test that reads it.
-FIXTURE_VERSION = 1
+FIXTURE_VERSION = 2
 out = Path(args[1]) if len(args) > 1 else REPO / 'tests' / 'fixtures' / 'gl' / 'links.json'
 
 
@@ -62,7 +62,7 @@ SETUP = """() => { const g = TauExplorer.graph, u = TauExplorer.getUniverse(), n
       related: count(u.relatedEdges, e => e.source === e.target ? [e.source] : [e.source, e.target]), artefact: count(u.artefactEdges, e => [e.target]) },
     cameras: { overview: { x: o.x, y: o.y, k: o.k, width: W, height: H }, area: frame(c.galaxyId, 44), roadmap: frame(c.id, 36), layer: s ? frame(s.constellationId, 36) : frame(c.id, 36),
       'paper near': at(p.x, p.y, 40), 'paper far': at(p.x, p.y, 4), 'scale 900 mid-link': at(c.x + 30, c.y, 900), 'off-centre': at(c.x - 200, c.y - 120, 2) } }; }"""
-UNIVERSE = """() => { const u = TauExplorer.getUniverse(), node = n => ({ id: n.id, level: n.level, x: n.x, y: n.y, r: n.r, label: n.label, title: n.title });
+UNIVERSE = """() => { const u = TauExplorer.getUniverse(), node = n => ({ id: n.id, level: n.level, x: n.x, y: n.y, r: n.r, spacing: n.spacing, nearest: n.nearest, unmapped: n.unmapped ? true : undefined, label: n.label, title: n.title });
   return { nodes: [...u.constellations, ...u.stars, ...(u.artefacts || [])].map(node), starEdges: u.starEdges || [], constellationEdges: u.constellationEdges || [], relatedEdges: u.relatedEdges || [], artefactEdges: u.artefactEdges || [] }; }"""
 # The links drawn now, the resolved flags of the roadmaps, the card of the first link selected, and the SVG pick at
 # points along, across and beyond the cut of each link (box px).

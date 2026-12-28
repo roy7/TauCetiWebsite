@@ -185,7 +185,7 @@
     // The active object's links for this frame, each part made again only when what it depends on changed: the list
     // (links.js, list) for the universe, the active object, the references (and the scale, while a paper link's end
     // follows it); the pieces and hit polylines for the list, the scale's level and the fit; the cut of every link
-    // (two max/min each, every frame: it follows the scale and the ends' resolved flags); the focus band's pieces at the
+    // (every frame: it follows the scale and the ends' resolved flags); the focus band's pieces at the
     // buffer's tail for the band's link and cut; the link table for the looks; the dashed links clipped to the view when
     // the camera moved. A selected link no longer among the links is let go (graph.js 2261); a hovered one is kept.
     // linksVersion counts changes of the list's ids (for the stops). Returns the instances to draw.
@@ -211,7 +211,7 @@
         st.links = made.links; st.idSet = made.idSet; st.listVersion++;
       }
       const links = st.links;
-      if (this.selectedLinkId && !st.idSet.has(this.selectedLinkId)) this.selectedLinkId = null;
+      if (this.selectedLinkId && !st.idSet.has(this.selectedLinkId)) { this.selectedLinkId = null; this.linkPin = null; }
       // No links: nothing to build, cut or draw (most frames of most views: no key, array or closure made).
       if (!links.length) {
         if (st.built) { st.built = null; st.gList = -1; }
@@ -241,7 +241,7 @@
         st.geomVersion++; st.builds++; st.bandOf = -1; st.clipOf = -1;
         st.buildMs = performance.now() - started; st.buildPieces = st.built.count;
       }
-      // The cut (graph.js 2251-2257) with graph.js's resolved flags (kept by the pass for roadmaps out of the cull),
+      // The cut (graph.js, renderLinks: clearance) with graph.js's resolved flags (kept by the pass for roadmaps out of the cull),
       // into the pass's arrays (no array or closure per frame).
       const cutStart = performance.now();
       if (!st.cuts || st.cuts.length !== 2 * links.length) { st.cuts = new Float64Array(2 * links.length).fill(NaN); st.boxArr = new Float64Array(4 * links.length); st.boxes = links.map((l, i) => st.boxArr.subarray(4 * i, 4 * i + 4)); st.cutsOf = -1; }
@@ -250,7 +250,7 @@
       // testLinks.frozenCut (a control): the cut at the level's scale, not the frame's.
       const cutK = test && test.frozenCut ? lvl / fit : k, one = st.scratch;
       for (let i = 0; i < links.length; i++) {
-        L.cut(links[i], cutK, resolvedOf, one, 0, this.stickyFocus, this.isCoarse);
+        L.cut(links[i], cutK, resolvedOf, this.isCoarse, one, 0);
         if (st.cuts[2 * i] !== one[0] || st.cuts[2 * i + 1] !== one[1]) { st.cuts[2 * i] = one[0]; st.cuts[2 * i + 1] = one[1]; cutChanged = true; }
       }
       if (cutChanged) { st.cutsOf = st.geomVersion; st.cutVersion++; for (let i = 0; i < links.length; i++) L.cutBox(links[i], null, st.cuts[2 * i], st.cuts[2 * i + 1], st.boxes[i]); }
@@ -858,10 +858,9 @@
     scheduleTop() { if (!this.destroyed) this.loop.request('top'); }
     get renderScheduled() { return this.loop.pending; }
     activeId() { return this.isCoarse ? (this.selectedId || this.hoveredId) : (this.hoveredId || this.selectedId); }
-    // The object whose links are drawn: activeId() without sticky focus; with it, the pinned list's while a link is
-    // selected, else the selected object's, else the hovered one's.
+    // The object whose links are drawn (hover.js, linkOwner).
     linkOwnerId() { return TauGLHover.linkOwner(this); }
-    // A link selected (a click, Enter): with sticky focus its list is pinned to the object it was drawn for.
+    // A link selected (a click, Enter) or let go: its list is pinned to the object it was drawn for (graph.js, chooseLink).
     pinLinks() { this.linkPin = this.stickyFocus && this.selectedLinkId && this.linkState ? this.linkState.lkActive : null; }
 
     // The camera of this frame, worked out once in double precision and split for the shaders. The shaders work in
