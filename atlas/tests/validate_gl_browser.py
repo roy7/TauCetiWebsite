@@ -2547,11 +2547,15 @@ def ink_metrics(da, db, boxes, ratio):
         return np.hypot(gx, gy)
     ga, gb = gray(da), gray(db)
     sharp_svg, sharp_gl = float(gradient(ga)[own].mean()) if own.any() else 0., float(gradient(gb)[own].mean()) if own.any() else 0.
+    # The ink's place: of the light the names add. What their halos take from a mark under them (a selected roadmap's ring)
+    # is no ink; it is judged by dark.
+    ink = lambda d: np.clip(d, 0, None).astype(float).mean(axis=2)
+    ia, ib = ink(da), ink(db)
     offsets, missing = [], 0
     for x, y, w, h in boxes:
         x0, y0 = max(0, int((x - 2) * ratio)), max(0, int((y - 2) * ratio))
         x1, y1 = min(W, int(np.ceil((x + w + 2) * ratio))), min(H, int(np.ceil((y + h + 2) * ratio)))
-        pa, pb = ga[y0:y1, x0:x1], gb[y0:y1, x0:x1]
+        pa, pb = ia[y0:y1, x0:x1], ib[y0:y1, x0:x1]
         if pa.sum() < 50:
             continue
         if pb.sum() < 50:
