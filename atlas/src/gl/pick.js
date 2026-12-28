@@ -49,7 +49,8 @@
   //   band, firstWins, order, linkBand (px, 7), roundEnds, untrimmed, liveRadius }), live ({ stars: [{ key, x, y,
   //   r, url }] the open pull requests' stars within reach, box px and the halo's radius, in placement order; keys: a Set
   //   of the keys with a clock; visible(key): whether its look at the pick's time shows anything }).
-  // Returns { id, kind, tier, index } (index: into the tier's arrays; -1 for names and the sun) or null.
+  // Returns { id, kind, tier, index } (index: into the tier's arrays; -1 for names and the sun; with dot: true, a layer or a
+  // roadmap reached at its dot, which on the SVG page is another element than its area) or null.
   function at(input, x, y) {
     const [width, height] = input.box;
     if (!(x >= 0 && y >= 0 && x < width && y < height)) return null;
@@ -123,14 +124,14 @@
         const r = s.r[j], w = s.progress[j] ? 1 : 1.3;
         return Math.hypot(s.x[j] - mx, s.y[j] - my) <= Math.max(starDotR(r, s.nearest[j], k, input.coarse) * g + b, r * g + w / (2 * kf));
       });
-      return i < 0 ? null : { id: input.ids.stars[i], kind: 'star', tier: 'star', index: i };
+      return i < 0 ? null : { id: input.ids.stars[i], kind: 'star', tier: 'star', index: i, dot: true };
     },
     // A roadmap drawn as a point.
     roadmapDot(input, mx, my, x, y, test) {
       const m = input.roadmaps, k = input.camera.k, flags = input.flags, base = input.offsets.roadmaps, g = grow(test), b = band(test);
       const i = scan(input.lists.roadmaps, test, j => !(flags[(base + j) * 2] & RESOLVED)
         && Math.hypot(m.x[j] - mx, m.y[j] - my) <= roadmapPointR(m.r[j], m.spacing[j], !!m.unmapped[j], false, k, input.coarse) * g + b);
-      return i < 0 ? null : { id: input.ids.roadmaps[i], kind: 'constellation', tier: 'roadmap', index: i };
+      return i < 0 ? null : { id: input.ids.roadmaps[i], kind: 'constellation', tier: 'roadmap', index: i, dot: true };
     },
     // A layer's hit beyond its dot.
     star(input, mx, my, x, y, test) {

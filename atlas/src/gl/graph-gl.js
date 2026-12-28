@@ -320,9 +320,16 @@
       document.addEventListener('keydown', this.onTabKey, true);
       window.addEventListener('mousemove', this.onMouseMove, true);
       // What lies over the resting mouse changed (Chrome's hover update after a layout change sends boundary events): the
-      // remembered cover test (covered) is dropped.
+      // remembered cover test (covered) is dropped. A mouse the map takes back with no move of its own (a panel over it
+      // closed) enters what lies under it.
       this.coverMemo = null;
-      this.onMouseOver = () => { this.coverMemo = null; };
+      this.onMouseOver = event => {
+        this.coverMemo = null;
+        if (this.destroyed || event.target !== canvas || this.hover.lastMouse) return;
+        const at = this.eventPick(event);
+        this.hover.lastMouse = [event.clientX, event.clientY]; this.hover.hitAt = at.at;
+        this.applyHover(TauGLHover.frame(this.hover, this.hoverView(), at.hit, this.presentNow));
+      };
       window.addEventListener('mouseover', this.onMouseOver, true);
       window.addEventListener('mouseup', this.onMouseUp, true);
       window.addEventListener('blur', this.onCancel);
@@ -517,7 +524,7 @@
       const x = at[0] - rect.left, y = at[1] - rect.top, [bw, bh] = this.box && this.box[0] > 0 ? this.box : [this.width, this.height];
       if (!(x >= 0 && y >= 0 && x < bw && y < bh)) return;
       const geo = TauGLPick.at(input, x, y);
-      if (TauGLHover.key(geo) === TauGLHover.key(m.under) && TauGLPick.present(input, m.under)) return;
+      if (TauGLHover.element(geo) === TauGLHover.element(m.under) && TauGLPick.present(input, m.under)) return;
       this.applyHover(TauGLHover.frame(m, this.hoverView(), geo ? this.pickAt(x, y, 'resting') : null, this.presentNow));
       this.tooltipUpdate(false);
     }

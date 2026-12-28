@@ -59,7 +59,7 @@ function frame(over = {}) {
 
 test('tiers: a name over a roadmap, a layer over its roadmap, a paper over a layer; the background is null', () => {
   const f = frame();
-  assert.deepEqual({...P.at(f, 100, 100)}, {id: 'c:a', kind: 'constellation', tier: 'roadmap', index: 0});
+  assert.deepEqual({...P.at(f, 100, 100)}, {id: 'c:a', kind: 'constellation', tier: 'roadmap', index: 0, dot: true});
   assert.equal(P.at(f, 110, 67).id, 'g:1', 'the name over the roadmap');
   assert.equal(P.at(f, 110, 87), null, 'a name that takes no pointer');
   assert.equal(P.at(f, 380, 400).id, 's:1', 'a layer over its resolved roadmap');

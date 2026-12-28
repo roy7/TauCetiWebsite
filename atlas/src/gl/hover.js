@@ -13,6 +13,9 @@
   const STOP = new Set(['roadmap', 'star', 'artefact', 'core', 'planet', 'disk', 'link']);
   // A different child of the same group is the same key: no boundary event between them.
   const key = p => p ? p.tier + '|' + p.id : '';
+  // A layer's or a roadmap's dot and its area are two elements (pick.js, dot): crossing from one to the other leaves and
+  // enters, though both are the same object to a click.
+  const element = p => p && p.dot ? key(p) + '|dot' : key(p);
   // The [data-node-id] owner of a pick (keepsHover): node tiers, the sun's group, a card's end; names have none.
   const owner = p => p && (NODE.has(p.tier) || p.tier === 'core' || (p.tier === 'card' && p.id)) ? p.id : null;
 
@@ -63,7 +66,7 @@
   // The boundary events from what is under the mouse to `to`: leave, then enter.
   function transition(m, g, w, to, x, y) {
     const from = m.under;
-    if (key(from) === key(to)) { if (to) m.under = to; return; }
+    if (element(from) === element(to)) { if (to) m.under = to; return; }
     if (from) leave(m, g, w, from, to);
     if (to) enter(m, g, w, to, x, y);
     m.under = to;
@@ -182,5 +185,5 @@
   // the selected one, else 'select' (opened: onSelect). With the option off, or a page without onPick, always 'select'.
   function chooseAction(sticky, id, selectedId, canPick) { return sticky && canPick && id !== selectedId ? 'pick' : 'select'; }
 
-  window.TauGLHover = { pressDragged, heldLost, chooseAction, linkOwner, create, move, out, frame, reset, press, release, cancel, click, boxClick, clickAction, pressFocus, cursorOf, key, owner, keepsHover, NODE, STOP };
+  window.TauGLHover = { pressDragged, heldLost, chooseAction, linkOwner, create, move, out, frame, reset, press, release, cancel, click, boxClick, clickAction, pressFocus, cursorOf, key, element, owner, keepsHover, NODE, STOP };
 })();
