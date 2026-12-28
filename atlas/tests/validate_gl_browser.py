@@ -186,7 +186,7 @@ DUSTY = {'mean': 3., 'share24': .02}
 # px off, as Skia's float device coordinates at 4-6 million px allow), so every pixel along it differs by 15-21 levels
 # (share12 .00057 and .0018; were 1e-6 and 0 with the rules the earlier data put there). share12 per camera, at about
 # 1.2-1.4 times that, each camera's controls judged by its own limits (control's `of`) and still failing
-# (zone: rings hidden .0014, rules hidden share24; cut: 1 px right .0030). Was share12 .0002 for both.
+# (zone: rings hidden .0014, rules hidden share24; cut: 3 px right and down). Was share12 .0002 for both.
 LIMITS = {'Sector zoom highlighted': {'mean': .2, 'share24': .0012}, 'Deep zoom zone': {'mean': .1, 'share24': .0002, 'share12': .0008},
           'Deep zoom across': {'mean': .1, 'share24': .0002, 'share12': .0022}, 'Deep zoom': {'mean': .1, 'share24': .0002, 'share12': .0002},
           'Field star': {'mean': .03, 'share8': .0004}, 'Inside an area': {'mean': .5}, 'Near dust': {'block8': .03, 'share12': .004},
@@ -511,10 +511,10 @@ def screenshots(browser):
             numbers['GL frame at the deep camera (software GL)'] = gl.evaluate("() => TauExplorer.graph.debugState().gl")
         record(within(name), passes(result, name), result)
     # Controls: a layer missing or misplaced must fail the thresholds of its camera.
-    def control(name, camera, highlight, hide, shift=0, of=None):
+    def control(name, camera, highlight, hide, shift=0, of=None, down=0):
         for page in (svg, gl):
             page.evaluate("id => { TauExplorer.graph.select(id); }", highlight)
-        moved = dict(camera); moved['x'] += shift
+        moved = dict(camera); moved['x'] += shift; moved['y'] += down
         camera_to(svg, camera); camera_to(gl, moved)
         style = svg.add_style_tag(content=hide + ' { display: none !important; }') if hide else None
         settle(svg, 500, quiet=True); settle(gl, 500, quiet=True)
@@ -522,7 +522,7 @@ def screenshots(browser):
         # camera and selection), not taken again: an SVG layer hidden changes the SVG page only, a GL shift GL's only.
         own = taken.get(json.dumps([camera, highlight], sort_keys=True))
         a = own['svg'] if own and not hide else shot(svg)
-        b = own['gl'] if own and not shift else shot(gl)
+        b = own['gl'] if own and not (shift or down) else shot(gl)
         result = compare('Control ' + name, a, b, keep=False)
         if style:
             style.evaluate("e => e.remove()")
@@ -532,7 +532,9 @@ def screenshots(browser):
     control('Sector zoom highlighted, the SVG outline hidden', cams['sectorSmall'], cams['smallId'], '.tau-galaxy-ring')
     control('Deep zoom, the SVG rules hidden', cams['deep'], None, '.tau-sector-rule', of=deep)
     control('Deep zoom, the SVG distance rings hidden', cams['deep'], None, '.tau-distance-ring', of=deep)
-    control('Deep zoom across the cut, the GL camera 1 px right', cams['cut'], None, None, 1, of='Deep zoom across the cut')
+    # Down as well as right: the rule nearest the cut lies almost level, so a step right moves only the ring. By 3 px, so
+    # that line and moved line do not overlap: 1 px right failed only where the SVG's own rule was .5 px off (LIMITS).
+    control('Deep zoom across the cut, the GL camera 3 px right and down', cams['cut'], None, None, 3, of='Deep zoom across the cut', down=3)
     control('Field star, the SVG field stars hidden', cams['field'], None, '.tau-field')
     control('Inside an area, the SVG tints hidden', cams['tint'], None, '.tau-galaxy-disc')
     # The near dust alone is a few faint specks among the rules: its light is compared. Each chart is taken with and
