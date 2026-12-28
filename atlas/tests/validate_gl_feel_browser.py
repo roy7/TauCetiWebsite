@@ -293,9 +293,21 @@ AREA = """() => { const g = TauExplorer.graph, t = g.transform, b = g.chartBox()
   return [b.left + at.x, b.top + at.y, best.a.id]; }"""
 
 
+# The drag's step [dx, dy] (80 of them): the one of eight directions whose path crosses the most places, each for at least
+# 6 steps (what lies along one direction changes with the site's data); the first of equals.
+DRAG_WAY = """() => { const g = TauExplorer.graph, t = g.transform; let best = null, most = -1;
+  for (const [dx, dy] of [[-13, -6], [13, 6], [-13, 6], [13, -6], [-13, 0], [13, 0], [0, -6], [0, 6]]) {
+    const runs = [];
+    for (let i = 0; i <= 80; i++) { const f = g.focus.call(Object.create(g, { transform: { value: { x: t.x + dx * i, y: t.y + dy * i, k: t.k } } })), id = f.level + ':' + f.id;
+      if (runs.length && runs[runs.length - 1][0] === id) runs[runs.length - 1][1]++; else runs.push([id, 1]); }
+    const n = runs.filter(r => r[1] >= 6).length;
+    if (n > most) { most = n; best = [dx, dy]; } }
+  return best; }"""
+
+
 def focus_run(page, how):
     """One gesture from the overview: 'wheel' (14 notches 100 ms apart into an area and on into a roadmap) or 'drag' (zoomed
-    in 4 times about the chart's centre, a drag of 900 px across the map in 60 moves 16 ms apart); every frame recorded."""
+    in 4 times about the chart's centre, a drag across the map in 80 moves 16 ms apart, DRAG_WAY); every frame recorded."""
     page.evaluate(FOCUS_PROBE)
     if how == 'wheel':
         x, y, area = page.evaluate(AREA)
@@ -307,11 +319,14 @@ def focus_run(page, how):
         page.evaluate("() => { const g = TauExplorer.graph, t = g.overviewTransform(), cx = g.width / 2, cy = g.height / 2; g.zoomHost.call(g.zoom.transform, d3.zoomIdentity.translate(cx - (cx - t.x) * 3, cy - (cy - t.y) * 3).scale(t.k * 3)); }")
         page.evaluate(IDLE)
         left, top, w, h = page.evaluate(BOX)
-        page.mouse.move(left + w * .9, top + h * .8)
+        dx, dy = page.evaluate(DRAG_WAY)
+        x, y = left + w * (.5 - .4 * (dx > 0) + .4 * (dx < 0)), top + h * (.5 - .3 * (dy > 0) + .3 * (dy < 0))
+        page.mouse.move(x, y)
         page.evaluate(PROBE); page.evaluate(FOCUS_PROBE)
+        page.wait_for_function('window.__fr && window.__fr.length >= 2')  # the place it starts from
         page.mouse.down()
         for i in range(80):
-            page.mouse.move(left + w * .9 - 13 * (i + 1), top + h * .8 - 6 * (i + 1)); page.wait_for_timeout(16)
+            page.mouse.move(x + dx * (i + 1), y + dy * (i + 1)); page.wait_for_timeout(16)
         page.mouse.up()
     page.evaluate(IDLE); page.wait_for_timeout(1200); page.evaluate(IDLE)
     fr = page.evaluate("() => { const out = window.__fr; window.__fr = null; return out; }")
