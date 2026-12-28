@@ -260,6 +260,17 @@ test('resting: exactly 1.5 px away on x or on y is no longer resting; just under
   assert.equal(run([['move', R1, 10, 12]], at).g.hoveredId, 'r1', 'x at the point, y 2 px away');
 });
 
+test('a roadmap\'s disc and its dot: another element to enter, one object to click', () => {
+  // The mouse rests where a travel put it over the disc: no hover. A wheel then shows the roadmap as a dot: entered.
+  const disc = {id: 'r1', kind: 'constellation', tier: 'roadmap', index: 0}, dot = {...disc, dot: true}, m = H.create();
+  const g = {hoveredId: null, hoveredLinkId: null, diskState: 'closed', isCoarse: false, pointerAtTravel: [5, 5], focusHover: false};
+  assert.equal(H.move(m, g, disc, 5, 5, () => true).hoveredId, null);
+  g.pointerAtTravel = null;
+  assert.equal(H.frame(m, g, disc, () => true).hoveredId, null, 'the same element: not entered again');
+  assert.equal(H.frame(m, g, dot, () => true).hoveredId, 'r1');
+  assert.deepEqual(H.clickAction(disc, dot, false), {select: 'r1'});
+});
+
 test('click: two tiers with the same id are two objects (the key, not the id)', () => {
   const NR = pick('name', 'r1');
   assert.equal(H.clickAction(NR, R1, false), null, 'press on r1\'s name, release on r1\'s mark: nothing');

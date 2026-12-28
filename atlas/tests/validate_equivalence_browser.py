@@ -1932,7 +1932,7 @@ def seq_pinch(r):
     # chart's listeners): graph.js and graph-gl.js both set it to that end + 700 ms (pinch_deadlines).
     deadlines = []
 
-    def pinch(x, y, tap=None):
+    def pinch(x, y, tap=None, then=None):
         def go(side):
             side.page.evaluate("() => { if (!window.__touchEnds) { window.__touchEnds = []; window.addEventListener('touchend', e => { if (!e.touches.length) window.__touchEnds.push(Date.now()); }, true); } }")
             cdp = side.page.context.new_cdp_session(side.page)
@@ -1947,6 +1947,10 @@ def seq_pinch(r):
                 pt = side.page.evaluate("id => { const g = TauExplorer.graph, s = g.screenOf(id), b = g.chartBox(); return s ? [b.left + s.x, b.top + s.y] : null; }", tap)
                 if pt: side.page.touchscreen.tap(*pt)
                 return pt
+            if then:
+                # Once the chart's focus timer (90 ms after the camera's last move) has run on this page: the tap closes the
+                # panel, which gives the chart its height back, and the area in focus depends on whether the timer came first.
+                side.page.wait_for_timeout(150); side.page.touchscreen.tap(*then)
         return r.both(go)
     at = pinch(o['x'], o['y'], tap=o['id'])
     pinch_deadlines(deadlines)
@@ -1957,8 +1961,8 @@ def seq_pinch(r):
     p = r.ev(POINT, o['id']) or o
     r.page.touchscreen.tap(p['x'], p['y']); r.snap('the tap after 800 ms: selected', 1800)
     bare = r.ev(BARE, [.03, .97]); need(bare, 'no bare point')
-    deadlines.clear(); pinch(bare[0], bare[1]); pinch_deadlines(deadlines)
-    r.page.touchscreen.tap(*bare); r.snap('a tap on the bare map within 700 ms of a pinch: cleared', 400)
+    deadlines.clear(); pinch(bare[0], bare[1], then=bare); pinch_deadlines(deadlines)
+    r.mouse = list(bare); r.snap('a tap on the bare map within 700 ms of a pinch: cleared', 400)
 
 
 def pinch_deadlines(deadlines):
@@ -2394,8 +2398,8 @@ def gl_picks_paper(paper):
     """KNOWN_DIFFERENCES matcher: the SVG page selects nothing at a tap, the GL page selects `paper`. Returns (the head's
     record with what follows from that selection put back to the base's, [the fields put back that differed]), or None
     where the records do not show it (the step then fails as any other). Put back: the selection and hover, the app's
-    state (the paper open) and with it the chart's size (the paper's panel takes height), and, only where the cameras
-    differ (the SVG tap on the background moved it), what the camera decides: transform, visible counts, the names, tab
+    state (the paper open) and with it the chart's size (the paper's panel takes height), and, only where the cameras or
+    the sizes differ (a tap on a mark leaves the camera where it is, but the panel shows less of the map), what they decide: transform, visible counts, the names, tab
     stops, the grid's picks, the pick, cursor and tooltip at the pointer, tooltipOf. The focus only where GL's is on the
     paper and SVG's on no mark (the selection moves it). Compared as ever: other focus, disk, links, busy, clicks'
     suppression."""
@@ -2421,7 +2425,7 @@ def gl_picks_paper(paper):
             back(b2['state'], sa, 'focus', 'state')
             for k in ('focus', 'lastFocus'):
                 if paper in json.dumps(b['query'].get(k)): back(b2['query'], a['query'], k, 'debugState()')
-        if sa['transform'] != sb['transform'] and not transform_noise(sa['transform'], sb['transform']):
+        if sa['size'] != sb['size'] or (sa['transform'] != sb['transform'] and not transform_noise(sa['transform'], sb['transform'])):
             back(b2['state'], sa, 'transform', 'state')
             for k in ('transform', 'visible', 'labelVisible', 'headingVisible', 'nameVisible', 'resolved', 'labelBoxes'):
                 back(b2['query'], a['query'], k, 'debugState()')
