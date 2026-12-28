@@ -12,11 +12,11 @@ import vm from 'node:vm';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const context = vm.createContext({}); context.window = context;
-vm.runInContext(readFileSync(join(ROOT, 'atlas/src/gl/links.js'), 'utf8'), context);
+for (const file of ['pick.js', 'links.js']) vm.runInContext(readFileSync(join(ROOT, 'atlas/src/gl', file), 'utf8'), context);
 const L = context.TauGLLinks;
 const SRC = readFileSync(join(ROOT, 'atlas/src/graph.js'), 'utf8');
 const FIXTURE = join(ROOT, 'atlas/tests/fixtures/gl/links.json');
-test('the fixture is of the shape this test reads (version 1)', () => assert.equal(JSON.parse(readFileSync(FIXTURE, 'utf8')).version, 1, 'fixture of another version: re-record with atlas/tests/record_gl_links_fixture.py'));
+test('the fixture is of the shape this test reads (version 2)', () => assert.equal(JSON.parse(readFileSync(FIXTURE, 'utf8')).version, 2, 'fixture of another version: re-record with atlas/tests/record_gl_links_fixture.py'));
 
 // A method of graph.js's class, as text (from its line at four spaces to the next line that is just its closing brace).
 function method(name) {
@@ -29,7 +29,9 @@ function method(name) {
 function svgLinks() {
   const body = method('renderLinks'), stop = body.indexOf('      if (this.selectedLinkId && !links.some');
   assert.ok(stop > 0);
-  const code = 'const o = {' + method('indexEdges') + ',\n' + body.slice(0, stop) + '      return links;\n    }\n}; o';
+  // The dots' radii its clearance reads (roadmapPointR, starDotR and what they are made of), cut out by name.
+  const radii = ['roadmapHitR', 'roadmapBeaconR', 'roadmapBeaconWidth', 'roadmapPointR', 'starHitR', 'starDotR'].map(name => { const m = new RegExp('\\n  const ' + name + ' = [^\\n]*').exec(SRC); assert.ok(m, name); return m[0]; }).join('');
+  const code = radii + '\nconst o = {' + method('indexEdges') + ',\n' + body.slice(0, stop) + '      return links;\n    }\n}; o';
   return vm.runInNewContext(code, {Math, Map});
 }
 const SVG = svgLinks();
@@ -38,7 +40,7 @@ function random(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; 
 
 // A made-up universe: roadmaps, layers, papers at random places, edges of each kind among them (some looped).
 function universe(rnd) {
-  const nodes = [], add = (id, level) => { const n = {id, level, x: (rnd() - .5) * 4000, y: (rnd() - .5) * 4000, r: rnd() * 30, label: rnd() < .8 ? 'L ' + id : undefined, title: rnd() < .5 ? 'T ' + id : undefined, resolved: rnd() < .5}; nodes.push(n); return n; };
+  const nodes = [], add = (id, level) => { const n = {id, level, x: (rnd() - .5) * 4000, y: (rnd() - .5) * 4000, r: rnd() * 30, label: rnd() < .8 ? 'L ' + id : undefined, title: rnd() < .5 ? 'T ' + id : undefined, resolved: rnd() < .5, unmapped: rnd() < .3, spacing: rnd() < .2 ? undefined : rnd() * 200, nearest: rnd() < .2 ? undefined : rnd() * 100}; nodes.push(n); return n; };
   const roadmaps = Array.from({length: 12}, (_, i) => add('r' + i, 'constellation')), stars = Array.from({length: 12}, (_, i) => add('s' + i, 'star')), papers = Array.from({length: 4}, (_, i) => add('a' + i, 'artefact'));
   const pickOf = list => list[Math.floor(rnd() * list.length)].id;
   const edges = (n, from, to, extra) => Array.from({length: n}, () => ({source: pickOf(from), target: pickOf(to), ...extra()}));
@@ -64,8 +66,8 @@ test('index equals graph.js indexEdges', () => {
 test('list and cut equal graph.js renderLinks on 400 random cases', () => {
   const rnd = random(20261215);
   for (let n = 0; n < 400; n++) {
-    const {u, nodes} = universe(rnd), active = nodes[Math.floor(rnd() * nodes.length)], k = Math.exp(rnd() * 11 - 4.2), refs = rnd() < .5;
-    const graph = {universe: u, edgeIndex: SVG.indexEdges(u), showReferences: refs, selectedLinkId: null};
+    const {u, nodes} = universe(rnd), active = nodes[Math.floor(rnd() * nodes.length)], k = Math.exp(rnd() * 11 - 4.2), refs = rnd() < .5, coarse = rnd() < .5;
+    const graph = {isCoarse: coarse, universe: u, edgeIndex: SVG.indexEdges(u), showReferences: refs, selectedLinkId: null};
     const svg = SVG.renderLinks.call(graph, active, k), gl = L.list(u, L.index(u), active.id, k, refs);
     assert.equal(gl.length, svg.length, 'count ' + n);
     gl.forEach((l, i) => {
@@ -74,7 +76,7 @@ test('list and cut equal graph.js renderLinks on 400 random cases', () => {
       assert.equal(l.count, s.count, what); assert.equal(l.whole, s.whole, what);
       s.ends.forEach((v, j) => close(l.c[j], v, 1e-12, what + ' c' + j));
       close(l.mid[0], s.mid.x, 1e-12, what + ' mid'); close(l.mid[1], s.mid.y, 1e-12, what + ' mid');
-      const [cs, ct] = L.cut(l, k, id => !!u.byId.get(id).resolved), want = nums(s.hit);
+      const [cs, ct] = L.cut(l, k, id => !!u.byId.get(id).resolved, coarse), want = nums(s.hit);
       const got = [...L.blossom(l, cs, cs), ...L.blossom(l, cs, ct), ...L.blossom(l, ct, ct)];
       // graph.js writes the hit path as decimal text: equal to its shortest round-trip form.
       want.forEach((v, j) => close(got[j], v, 1e-12, what + ' hit' + j));
@@ -202,7 +204,7 @@ test('fixture: list and cut equal the SVG page\'s links', () => {
     const links = L.list(u, index, c.active, c.k, c.showReferences), resolved = new Set(c.resolved);
     assert.deepEqual([...links.map(l => l.id)], c.links.map(l => l.id), c.name);  // spread: an array of the module's realm (vm) is not deep-equal to this one's
     links.forEach((l, i) => {
-      const s = c.links[i], path = nums(s.path), hit = nums(s.hit), [cs, ct] = L.cut(l, c.k, id => resolved.has(id));
+      const s = c.links[i], path = nums(s.path), hit = nums(s.hit), [cs, ct] = L.cut(l, c.k, id => resolved.has(id), c.coarse);
       [...l.c].forEach((v, j) => close(v, path[j], 1e-9, c.name + ' path'));
       [...L.blossom(l, cs, cs), ...L.blossom(l, cs, ct), ...L.blossom(l, ct, ct)].forEach((v, j) => close(v, hit[j], 1e-9, c.name + ' hit'));
       const name = id => { const node = u.byId.get(id); return (node && (node.label || node.title)) || id; };
@@ -504,13 +506,16 @@ test('writeDashed: an instance in view carries its phase; none in view writes a 
 });
 
 test('cut into an array: the same s, t as the returned pair', () => {
-  const link = {...fixedLink(), ends: [{r: 30, roadmap: true}, {r: 20, roadmap: false}]}, out = new Float64Array(4);
+  const link = {...fixedLink(), ends: [{r: 30, roadmap: true, spacing: 400}, {r: 20, star: true, nearest: 400}]}, out = new Float64Array(4);
   for (const k of [.1, 1, 10]) for (const res of [true, false]) {
-    const pair = L.cut(link, k, () => res);
-    assert.equal(L.cut(link, k, () => res, out, 2), out);
+    const pair = L.cut(link, k, () => res, false);
+    assert.equal(L.cut(link, k, () => res, false, out, 2), out);
     assert.deepEqual([out[2], out[3]], P(pair));
   }
-  assert.deepEqual(P(L.cut(link, 1, () => true)), [30 * 1.08 / 1000, 1 - 20 / 1000]);
+  // An opened roadmap's disc does not cut; a point does by its hit, a layer by its dot, a paper not at all.
+  assert.deepEqual(P(L.cut(link, 1, () => true)), [0, 1 - 20 / 1000]);
+  assert.deepEqual(P(L.cut(link, 1, () => false)), [30 / 1000, 1 - 20 / 1000]);
+  assert.deepEqual(P(L.cut({...link, ends: [{r: 30}, {r: 2, star: true, nearest: 400}]}, .5, () => false, true)), [0, 1 - 28 / 1000], 'coarse: 14 px');
   const box = new Float64Array(4);
   assert.equal(L.cutBox(link, null, .2, .8, box), box);
   assert.deepEqual([...box], P(L.cutBox(link, null, .2, .8)));

@@ -15,7 +15,7 @@
   // Idle names: the longest slice of idle time taken at once, ms.
   const IDLE_NAMES_MS = 6;
   const BACKGROUND = [11 / 255, 16 / 255, 22 / 255];
-  const LABEL = 'Interactive mathematics universe. Tab to an object and press Enter to open it.';
+  const LABEL = 'Interactive mathematics universe. Tab to an object and press Enter to select it, and Enter again to open it.';
   const SVG_NS = 'http://www.w3.org/2000/svg';
   // The keyboard stops' elements changed (made, removed, reordered, renamed) in one slice of a refresh at most
   // (sliceStops): where the browser keeps an accessibility tree (a screen reader, or a Windows tool that asks for one),
@@ -69,11 +69,13 @@
       this.isCoarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
       this.showReferences = false; this.lastFocus = null; this.busy = false;
       this.selectedLinkId = null; this.hoveredLinkId = null; this.diskAnimating = false;
-      // Sticky focus (on unless the page set window.TauGLStickyFocus = false before this graph was made; the checks that
-      // compare GL with the SVG renderer do): a selected object keeps its links while the mouse passes over others, its
-      // links take the pointer inside its own mark, a selected link stays until a click elsewhere or Escape (its list
-      // pinned: linkPin), and an open pull request's star rings its roadmap while hovered. Off: as graph.js.
-      this.stickyFocus = window.TauGLStickyFocus !== false; this.linkPin = null; this.liveHoverKey = null;
+      // Three things of this renderer's own on the selection's rules (stickyFocus, below), each on unless the page set its
+      // switch to false before this graph was made (the checks that compare GL with the SVG renderer do):
+      // TauGLLinkRide, a second click on the selected link travels along it (rideLink) instead of letting it go;
+      // TauGLLiveRing, an open pull request's star under the mouse rings its roadmap (liveRing);
+      // TauGLDiskDots, the open disk's items are picked before links, as the other dots are (pick.js, diskDot).
+      this.linkRide = window.TauGLLinkRide !== false; this.liveRinged = window.TauGLLiveRing !== false; this.liveHoverKey = null;
+      this.diskDots = window.TauGLDiskDots !== false;
       // Live names (on unless the page set window.TauGLLiveNames = false before this graph was made; the checks that
       // compare GL with the SVG renderer do): the sectors' fallback names are held by every solve at the scale and size
       // of the one before, at rest as during a drag (solveNames), so a release changes no name; a camera set without a
@@ -109,7 +111,7 @@
       // reduced motion (no opening tween). Off: all at once, as graph.js. nameFadeAt: the fade's start, or null.
       this.diskNameFade = window.TauGLDiskNameFade !== false; this.nameFadeAt = null;
       // Tap reveal (on unless window.TauGLTapReveal = false; the comparing checks switch it off): an object selected
-      // where the camera is by a click or tap (sticky focus's onPick) and then under a panel opened below the map (panelRect:
+      // where the camera is by a click or tap (the page's onPick) and then under a panel opened below the map (panelRect:
       // the page's details panel; a phone's lower sheet) or within 24 px of its edge is brought just above it, the camera panned (no zoom)
       // by travel (camera.js, revealShift; reveal). Keyboard, panel and catalogue selections are not. Off: as before.
       this.tapReveal = window.TauGLTapReveal !== false; this.revealJob = 0; this.revealed = null;
@@ -121,9 +123,6 @@
       // frame drawn before: the place under the pointer lags the map by a move, which is what lit what the pointer passed.
       // A tap's mouse events (from touch) are not held. Off: as before.
       this.dragNoHover = window.TauGLDragNoHover !== false; this.held = null;
-      // focusHover: the hover was set by a keyboard stop's focus (stopFocus), not the mouse: the keyboard's path keeps
-      // graph.js's rule (the focused object's links, so that Tab reaches them) with or without sticky focus.
-      this.focusHover = false;
       this.liveItems = []; this.liveClocks = new Map(); this.landedCounts = new Map(); this.landedOwners = new Map(); this.progressValues = new Map();
       this.frames = 0; this.draws = 0; this.lastFrameMs = 0; this.lost = false; this.failed = null;
       this.loop = new TauGL.FrameLoop(part => this.render(part));
@@ -161,7 +160,7 @@
       // The keyboard stops (stops.js), owned by the canvas's group.
       this.stops = TauGLStops.create(container, { focus: (id, el) => this.stopFocus(id, el), blur: (id, el) => this.stopBlur(id, el), key: (id, event) => this.stopKey(id, event) });
       // The selected link's card (card.js): DOM over the canvas, owned by its group after the stops.
-      this.card = TauGLCard.create(container, id => { this.selectedLinkId = null; const node = this.universe && this.universe.byId.get(id); this.scheduleRender(); if (node && this.options.onSelect) this.options.onSelect(node); });
+      this.card = TauGLCard.create(container, id => { this.selectedLinkId = null; this.linkPin = null; const node = this.universe && this.universe.byId.get(id); this.scheduleRender(); if (node && this.options.onSelect) this.options.onSelect(node); });
       canvas.setAttribute('aria-owns', this.stops.layer.id + ' ' + this.card.svg.id);
       this.stopsStats = { count: 0, refreshes: 0, ms: null }; this.listsVersion = 0;
 
@@ -252,7 +251,7 @@
     // The active object's links for this frame, each part made again only when what it depends on changed: the list
     // (links.js, list) for the universe, the active object, the references (and the scale, while a paper link's end
     // follows it); the pieces and hit polylines for the list, the scale's level and the fit; the cut of every link
-    // (two max/min each, every frame: it follows the scale and the ends' resolved flags); the focus band's pieces at the
+    // (every frame: it follows the scale and the ends' resolved flags); the focus band's pieces at the
     // buffer's tail for the band's link and cut; the link table for the looks; the dashed links clipped to the view when
     // the camera moved. A selected link no longer among the links is let go (graph.js 2261); a hovered one is kept.
     // linksVersion counts changes of the list's ids (for the stops). Returns the instances to draw.
@@ -278,7 +277,7 @@
         st.links = made.links; st.idSet = made.idSet; st.listVersion++;
       }
       const links = st.links;
-      if (this.selectedLinkId && !st.idSet.has(this.selectedLinkId)) this.selectedLinkId = null;
+      if (this.selectedLinkId && !st.idSet.has(this.selectedLinkId)) { this.selectedLinkId = null; this.linkPin = null; }
       // No links: nothing to build, cut or draw (most frames of most views: no key, array or closure made).
       if (!links.length) {
         if (st.built) { st.built = null; st.gList = -1; }
@@ -308,7 +307,7 @@
         st.geomVersion++; st.builds++; st.bandOf = -1; st.clipOf = -1;
         st.buildMs = performance.now() - started; st.buildPieces = st.built.count;
       }
-      // The cut (graph.js 2251-2257) with graph.js's resolved flags (kept by the pass for roadmaps out of the cull),
+      // The cut (graph.js, renderLinks: clearance) with graph.js's resolved flags (kept by the pass for roadmaps out of the cull),
       // into the pass's arrays (no array or closure per frame).
       const cutStart = performance.now();
       if (!st.cuts || st.cuts.length !== 2 * links.length) { st.cuts = new Float64Array(2 * links.length).fill(NaN); st.boxArr = new Float64Array(4 * links.length); st.boxes = links.map((l, i) => st.boxArr.subarray(4 * i, 4 * i + 4)); st.cutsOf = -1; }
@@ -317,7 +316,7 @@
       // testLinks.frozenCut (a control): the cut at the level's scale, not the frame's.
       const cutK = test && test.frozenCut ? lvl / fit : k, one = st.scratch;
       for (let i = 0; i < links.length; i++) {
-        L.cut(links[i], cutK, resolvedOf, one, 0, this.stickyFocus, this.isCoarse);
+        L.cut(links[i], cutK, resolvedOf, this.isCoarse, one, 0);
         if (st.cuts[2 * i] !== one[0] || st.cuts[2 * i + 1] !== one[1]) { st.cuts[2 * i] = one[0]; st.cuts[2 * i + 1] = one[1]; cutChanged = true; }
       }
       if (cutChanged) { st.cutsOf = st.geomVersion; st.cutVersion++; for (let i = 0; i < links.length; i++) L.cutBox(links[i], null, st.cuts[2 * i], st.cuts[2 * i + 1], st.boxes[i]); }
@@ -523,6 +522,10 @@
       // what it returns is applied (applyHover, clicked). Mouse events only: a tap's compatibility events hover and click
       // as in SVG, a finger's drag gives none.
       this.hover = TauGLHover.create(this.testHover);
+      // The selection's rules (graph.js: linkOwnerId, choose): a click selects, the selected object's links stay while the
+      // mouse passes over others; focusHover: the hover is a keyboard stop's focus; linkPin: the object whose list a
+      // selected link was chosen from. window.TauGLStickyFocus = false (before the graph is made) switches them off.
+      this.stickyFocus = window.TauGLStickyFocus !== false; this.focusHover = false; this.linkPin = null;
       // The tooltip (tooltip.js, 6), fed what is under the mouse after each move and frame.
       this.tooltip = TauGLTooltip.create();
       // On the window, in the capture phase, from the constructor: before d3-zoom's own per-gesture listener, which stops
@@ -614,15 +617,22 @@
       // Tab flushes a due refresh of the stops before the browser moves focus, as graph.js's tabKey settles a drag.
       // Any key may open something over the resting mouse (a dialog): the remembered cover test (covered) is dropped.
       this.onTabKey = event => { this.tooltip.hide(); this.coverMemo = null; if (event.key === 'Tab') this.flushStops();
-        // Sticky focus: Escape lets go of a selected link when no object is selected (the page's Escape clears a selected
+        // Escape lets go of a selected link when no object is selected (the page's Escape clears a selected
         // object, and its link with it).
         if (event.key === 'Escape' && this.stickyFocus && this.selectedLinkId && !this.selectedId && !document.querySelector('dialog[open]')) { this.selectedLinkId = null; this.linkPin = null; this.scheduleRender(); } };
       document.addEventListener('keydown', this.onTabKey, true);
       window.addEventListener('mousemove', this.onMouseMove, true);
       // What lies over the resting mouse changed (Chrome's hover update after a layout change sends boundary events): the
-      // remembered cover test (covered) is dropped.
+      // remembered cover test (covered) is dropped. A mouse the map takes back with no move of its own (a panel over it
+      // closed) enters what lies under it.
       this.coverMemo = null;
-      this.onMouseOver = () => { this.coverMemo = null; };
+      this.onMouseOver = event => {
+        this.coverMemo = null;
+        if (this.destroyed || event.target !== canvas || this.hover.lastMouse) return;
+        const at = this.eventPick(event);
+        this.hover.lastMouse = [event.clientX, event.clientY]; this.hover.hitAt = at.at;
+        this.applyHover(TauGLHover.frame(this.hover, this.hoverView(), at.hit, this.presentNow));
+      };
       window.addEventListener('mouseover', this.onMouseOver, true);
       window.addEventListener('mouseup', this.onMouseUp, true);
       window.addEventListener('blur', this.onCancel);
@@ -723,7 +733,7 @@
 
     // ----- hover, clicks, cursor -----------------------------------------------------------------------------
     // The graph's state as the hover rules read it.
-    hoverView() { return { hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId, diskState: this.diskState, isCoarse: this.isCoarse, pointerAtTravel: this.pointerAtTravel, dragging: !!this.dragging, stale: this.frameStale(), overHovered: this.overHoveredFn || (this.overHoveredFn = (x, y) => this.overHovered(x, y)), sticky: !!this.stickyFocus }; }
+    hoverView() { return { hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId, diskState: this.diskState, isCoarse: this.isCoarse, pointerAtTravel: this.pointerAtTravel, dragging: !!this.dragging, stale: this.frameStale(), focusHover: !!this.focusHover }; }
     // A press, release or click picks against the chart as it is, as the SVG page's hit test does at the event: when the
     // last drawn frame lags the camera (a travel's step came after it) the frame is drawn now; when the box was laid out
     // at another size since the last fit (a panel opened beside the chart by a double click's first click, the box's
@@ -742,29 +752,21 @@
     }
     // Whether the last drawn frame (what picking reads) lags the camera: a pan's move came after it.
     frameStale() { const c = this.pickInput && this.pickInput.camera, t = this.transform; return !!c && (c.x !== t.x || c.y !== t.y || c.k !== t.k); }
-    // graph.js, overHovered (2345-2352), copied as it is (no fit term): whether the client point is over the hovered
-    // object, at least ten pixels round its centre; the box's place is the frame's (frameRect).
-    overHovered(clientX, clientY) {
-      const node = this.hoveredId && this.universe ? this.universe.byId.get(this.hoveredId) : null;
-      if (!node || !Number.isFinite(node.x)) return false;
-      const box = this.frameRect || this.container.getBoundingClientRect(), t = this.transform;
-      return Math.hypot(clientX - (box.left + node.x * t.k + t.x), clientY - (box.top + node.y * t.k + t.y)) <= Math.max((node.r || 0) * t.k, 10) + 2;
-    }
     // What the machine returned: the hover set (and a frame), the disk peeked or closed; the cursor follows what is under.
     applyHover(w) {
       if (w && w.changed) {
-        if (w.hoveredId !== this.hoveredId || w.hoveredLinkId !== this.hoveredLinkId) { if (w.hoveredId !== this.hoveredId) this.focusHover = false; this.hoveredId = w.hoveredId; this.hoveredLinkId = w.hoveredLinkId; this.scheduleRender(); }
+        if (w.hoveredId !== this.hoveredId || w.hoveredLinkId !== this.hoveredLinkId || w.focusHover !== !!this.focusHover) { this.focusHover = w.focusHover; this.hoveredId = w.hoveredId; this.hoveredLinkId = w.hoveredLinkId; this.scheduleRender(); }
         if (w.disk) this.setDisk(w.disk);
       }
-      // Sticky focus: an open pull request's star under the mouse rings its roadmap (liveRing).
-      const under = this.hover.under, liveKey = this.stickyFocus && !this.isCoarse && under && under.tier === 'live' ? under.id : null;
+      // An open pull request's star under the mouse rings its roadmap (liveRing).
+      const under = this.hover.under, liveKey = this.liveRinged && !this.isCoarse && under && under.tier === 'live' ? under.id : null;
       if (liveKey !== this.liveHoverKey) { this.liveHoverKey = liveKey; this.scheduleRender(); }
       const cursor = TauGLHover.cursorOf(this.hover.under);
       if (cursor !== this.cursorShown) { this.canvas.style.cursor = cursor; this.cursorShown = cursor; }
     }
-    // An object chosen on the map (a click, a tap, Enter on its stop; not the card's ends, which open theirs at once):
-    // with sticky focus one not yet selected is only selected where the camera is (the page's onPick), the selected one
-    // opened (onSelect: the page travels to it); without, onSelect as graph.js (hover.js, chooseAction).
+    // graph.js, choose: an object chosen on the map (a click, a tap, Enter on its stop; not the card's ends, which open
+    // theirs at once): one not yet selected is only selected where the camera is (the page's onPick), the selected one
+    // opened (onSelect: the page travels to it); hover.js, chooseAction.
     // pointer: chosen by a click or tap (tapReveal).
     choose(node, pointer) {
       if (!node) return;
@@ -809,7 +811,7 @@
       this.revealed = { id: r.id, dy };
       this.travel(d3.zoomIdentity.translate(t.x, t.y + dy / fit.fit).scale(t.k), true);
     }
-    // Sticky focus: a ride along a link (the owner's hop from roadmap to roadmap): the camera eases out a little, moves to
+    // A ride along a link (linkRide: a hop from roadmap to roadmap): the camera eases out a little, moves to
     // the link's far end (links.js, rideEnd) and eases back in to the scale it had (ridePath, as d3-zoom's interpolator
     // for this one travel), centred on it; there the far end is selected where the camera is (the page's onPick) and the
     // link stays selected (it is in the far end's list). A wheel, drag or click (d3-zoom interrupts its own transition)
@@ -853,8 +855,8 @@
       else if (action.zoomTo !== undefined) this.zoomTo(action.zoomTo);
       else if (action.toggleDisk) this.toggleDisk();
       else if (action.toggleLink !== undefined) {
-        // Sticky focus: a second click on the selected link rides it (rideLink) instead of letting it go.
-        if (this.stickyFocus && this.selectedLinkId === action.toggleLink && this.rideLink(action.toggleLink)) return;
+        // A second click on the selected link rides it (rideLink) instead of letting it go.
+        if (this.linkRide && this.selectedLinkId === action.toggleLink && this.rideLink(action.toggleLink)) return;
         this.selectedLinkId = this.selectedLinkId === action.toggleLink ? null : action.toggleLink; this.pinLinks(); this.scheduleRender();
       }
       else if (action.open !== undefined) { if (action.open) window.open(action.open, '_blank', 'noopener'); }
@@ -909,7 +911,7 @@
       const x = at[0] - rect.left, y = at[1] - rect.top, [bw, bh] = this.box && this.box[0] > 0 ? this.box : [this.width, this.height];
       if (!(x >= 0 && y >= 0 && x < bw && y < bh)) return;
       const geo = this.cardAt(x, y) || TauGLPick.at(input, x, y);
-      if (TauGLHover.key(geo) === TauGLHover.key(m.under) && TauGLPick.present(input, m.under)) return;
+      if (TauGLHover.element(geo) === TauGLHover.element(m.under) && TauGLPick.present(input, m.under)) return;
       this.applyHover(TauGLHover.frame(m, this.hoverView(), geo ? this.pickAt(x, y, 'resting') : null, this.presentNow));
       this.tooltipUpdate(false);
     }
@@ -1037,10 +1039,9 @@
     scheduleTop() { if (!this.destroyed) this.loop.request('top'); }
     get renderScheduled() { return this.loop.pending; }
     activeId() { return this.isCoarse ? (this.selectedId || this.hoveredId) : (this.hoveredId || this.selectedId); }
-    // The object whose links are drawn: activeId() without sticky focus; with it, the pinned list's while a link is
-    // selected, else the selected object's, else the hovered one's.
+    // The object whose links are drawn (hover.js, linkOwner).
     linkOwnerId() { return TauGLHover.linkOwner(this); }
-    // A link selected (a click, Enter): with sticky focus its list is pinned to the object it was drawn for.
+    // A link selected (a click, Enter) or let go: its list is pinned to the object it was drawn for (graph.js, chooseLink).
     pinLinks() { this.linkPin = this.stickyFocus && this.selectedLinkId && this.linkState ? this.linkState.lkActive : null; }
 
     // The camera of this frame, worked out once in double precision and split for the shaders. The shaders work in
@@ -1501,10 +1502,9 @@
       this.showReferences = !!settings.showReferences;
       this.progressVersion = (this.progressVersion || 0) + 1;
       if (universe.disk) this.diskState = this.diskState || 'closed';
-      // Landed counts given before the universe came are placed on it now (graph.js, setUniverse: drawLanded). With no
-      // counts graph.js's drawLanded returns before it writes landedOwners: the last owners stay (the open pull requests'
-      // stars are placed round them; the live stars' picking checks found it), so here too.
-      if (this.landedCounts.size) this.landedOwners = this.landedOwnerCounts();
+      // Landed counts given before the universe came are placed on it now (graph.js, setUniverse: drawLanded); with
+      // none, no owners are left from the last universe (the open pull requests' stars are placed round them).
+      this.landedOwners = this.landedOwnerCounts();
       this.scene = null; this.nameMemory = null; this.solveKey = null;
       // The sector rules start where this universe's guides and the disk's state put them, without a tween.
       const guides = universe.guides;
@@ -1513,7 +1513,7 @@
       this.diskDrawn = universe.disk ? TauGLDisk.look(this.diskState || 'closed') : null;
       this.ruleInner = guides ? (this.diskState === 'open' && universe.disk ? Math.max(guides.inner, universe.disk.outer) : guides.inner) : undefined;
       this.scene = TauGLScene.pack(universe, node => this.progressOf(node));
-      this.scene.landed = TauGLScene.packLanded(universe, this.landedCounts.size ? this.landedOwnerCounts() : new Map());
+      this.scene.landed = TauGLScene.packLanded(universe, this.landedOwners);
       this.marksVersion = this.progressVersion; this.visibleMarks = null; this.keptLists = null;
       this.scene.markData = TauGLScene.packMarks(this.scene.marks, node => this.progressOf(node), node => this.unlockedOf(node));
       // The names' inputs (scene.js, packNames), their lines interned in the renderer's Measure, and their state (names.js).
@@ -1546,9 +1546,9 @@
     // Open pull requests on a cloud's outskirts move at the next setLive or setUniverse, as in graph.js.
     setLanded(counts) {
       this.landedCounts = counts instanceof Map ? counts : new Map(Object.entries(counts || {}));
-      // As graph.js's drawLanded: no counts, no clouds, and the owners (where stars are placed) left as they were.
-      if (this.landedCounts.size) this.landedOwners = this.landedOwnerCounts();
-      if (this.scene) { this.scene.landed = TauGLScene.packLanded(this.universe, this.landedCounts.size ? this.landedOwners : new Map()); if (!this.lost) this.programs.landed.upload(this.scene); }
+      // As graph.js's drawLanded: no counts, no clouds and no owners (where stars are placed).
+      this.landedOwners = this.landedOwnerCounts();
+      if (this.scene) { this.scene.landed = TauGLScene.packLanded(this.universe, this.landedOwners); if (!this.lost) this.programs.landed.upload(this.scene); }
       this.scheduleRender();
       return this;
     }
@@ -1624,6 +1624,8 @@
       const drawn = this.diskDrawn || TauGLDisk.look(this.diskState || 'closed');
       this.diskState = state;
       this.diskTween = TauGLDisk.tween(drawn, state, now, still);
+      // Set at once: its scale is the new one for the queries before the next frame too, as the SVG group's transform is.
+      if (still) this.diskDrawn = TauGLDisk.look(state);
       this.diskAnimating = !still;
       const guides = this.universe.guides;
       if (guides) {
@@ -1757,7 +1759,7 @@
       for (let p = 0; p < n; p++) {
         const i = this.diskItems[p], id = disk.ids[i], c = disk.width[i] * grow * (id === active ? 1.25 : 1);
         out[p] = { id, label: labels[i] || (labels[i] = TauGLPick.diskLabel(disk.items[i], TauGLNameStyles.normalizeText)),
-          box: { x: fit.x + (disk.x[i] * s * k + t.x) * fit.fit, y: fit.y + (disk.y[i] * s * k + t.y) * fit.fit, r: c / 2 * fit.fit } };
+          box: { x: fit.x + (disk.x[i] * s * k + t.x) * fit.fit, y: fit.y + (disk.y[i] * s * k + t.y) * fit.fit, r: c / 2 } };
       }
       return out;
     }
@@ -1892,7 +1894,7 @@
       else { radius = 11 * fit; width = 1.5 * fit; }
       return { tier: where[0], index: where[1], ring: { x: node.x, y: node.y, radius, width: width * w, rgba: ACCENT_RGBA, opacity } };
     }
-    // Sticky focus: the hover ring (markHighlight's, a roadmap's) of the roadmap whose cloud holds the open pull request's
+    // The hover ring (markHighlight's, a roadmap's) of the roadmap whose cloud holds the open pull request's
     // star under the mouse; null when none, or when that roadmap is the active one (its ring is drawn already).
     liveRing(frame) {
       const key = this.liveHoverKey;
@@ -1914,7 +1916,7 @@
         camera: { x: t.x, y: t.y, k: t.k }, fit: this.boxFit(), box: bw > 0 && bh > 0 ? [bw, bh] : [this.width, this.height], coarse: this.isCoarse,
         lists: this.visibleMarks, flags: this.state.bytes, offsets: pass.offsets, roadmaps: pass.roadmaps,
         stars: { x: pass.stars.x, y: pass.stars.y, r: pass.stars.r, nearest: pass.stars.nearest, progress: base.starProgress }, artefacts: pass.artefacts,
-        ids: base.ids, sun: scene.sun, disk: !!this.universe.disk, names: this.nameHits, diskItems: this.diskPick(), links: this.linkPicks(), card: !!(this.card && this.card.shown), live: this.livePicks(), test: this.testPick || null, sticky: !!this.stickyFocus
+        ids: base.ids, sun: scene.sun, disk: !!this.universe.disk, names: this.nameHits, diskItems: this.diskPick(), links: this.linkPicks(), card: !!(this.card && this.card.shown), live: this.livePicks(), test: this.testPick || null, sticky: !!this.diskDots
       };
       this.pickVersion = (this.pickVersion || 0) + 1;
       // The first pointer move on a page took 4.6 ms (software, hovercost; 3.4 of it the pick), the others well under 1:
@@ -2007,13 +2009,14 @@
         const LS = TauGLLiveStars, grow = LS.grow(k), place = at(star.x, star.y, LS.LIVE_HALO * grow), [width, height] = this.box || [0, 0], reach = LS.LIVE_HALO * grow * 2.3 * fit.fit + 2;
         return place.x + reach < 0 || place.y + reach < 0 || place.x - reach > width || place.y - reach > height ? null : place;
       }
-      // A disk item (graph.js 2668-2670): at the disk's scale as drawn, its core's half width, while the last frame drew it.
+      // A disk item (graph.js, screenOf): at the disk's scale as drawn, its core's half width, while the last frame drew it.
       const disk = scene.disk;
       if (disk && disk.index.has(id)) {
         const i = disk.index.get(id), n = this.diskCount || 0;
         if (!n || (this.diskState === 'closed' && !this.diskAnimating) || !this.diskWhere || !this.diskWhere[i]) return null;
         const look = this.diskDrawn || TauGLDisk.look(this.diskState), active = this.activeId();
-        return at(disk.x[i] * look.s, disk.y[i] * look.s, disk.width[i] * TauGLDisk.grow(k, this.diskScale()) * (id === active ? 1.25 : 1) / 2);
+        // The dot keeps its width on screen at any fit (graph.js: a non-scaling stroke); only its place is fitted.
+        return { ...at(disk.x[i] * look.s, disk.y[i] * look.s, 0), r: disk.width[i] * TauGLDisk.grow(k, this.diskScale()) * (id === active ? 1.25 : 1) / 2 };
       }
       const drawn = this.drawnMark(id);
       if (!drawn) return null;
@@ -2174,16 +2177,15 @@
       else { this.hoveredId = null; this.focusHover = false; }
       this.scheduleRender();
     }
-    // Enter or Space: the object selected (onSelect), the sun's disk opened or closed.
+    // Enter or Space: the object selected, the selected one opened (choose); the sun's disk opened or closed.
     stopKey(id, event) {
       if (event.key !== 'Enter' && event.key !== ' ') return;
       // A link's (graph.js 2281): selected, not toggled, the event not stopped.
       const el = this.stops.elements.get(id);
       if (el && el.__stop.kind === 'link') {
         event.preventDefault();
-        // Sticky focus: Enter on the selected link rides it, as a second click does (a held Enter's repeats select it, as
-        // graph.js's do).
-        if (this.stickyFocus && this.selectedLinkId === id && !event.repeat && this.rideLink(id)) return;
+        // Enter on the selected link rides it, as a second click does (a held Enter's repeats select it, as graph.js's do).
+        if (this.linkRide && this.selectedLinkId === id && !event.repeat && this.rideLink(id)) return;
         this.selectedLinkId = id; this.pinLinks(); this.scheduleRender(); return;
       }
       event.preventDefault(); event.stopPropagation();
@@ -2228,7 +2230,7 @@
     captureState() {
       const now = this.now(), stars = {};
       this.liveClocks.forEach((clock, key) => { stars[key] = { state: clock.state, age: now - clock.since, born: now - clock.born }; });
-      return JSON.parse(JSON.stringify({ camera: this.captureCamera(), selectedId: this.selectedId, selectedLinkId: this.selectedLinkId, hoveredId: this.hoveredId,
+      return JSON.parse(JSON.stringify({ camera: this.captureCamera(), selectedId: this.selectedId, selectedLinkId: this.selectedLinkId, hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId,
         showReferences: !!this.showReferences, diskState: this.diskState || null, landed: Object.fromEntries(this.landedCounts), live: this.liveItems, stars }));
     }
     restoreState(state) {
@@ -2238,9 +2240,9 @@
       if (state.diskState) this.setDisk(state.diskState, false);
       this.selectedId = this.universe.byId.has(state.selectedId) ? state.selectedId : null;
       const lists = { star: u => u.starEdges, roadmap: u => u.constellationEdges, related: u => u.relatedEdges, paper: u => u.artefactEdges };
-      const link = /^(\w+):(\d+)$/.exec(state.selectedLinkId || ''), edges = link && lists[link[1]] && lists[link[1]](this.universe);
-      this.hoveredId = this.universe.byId.has(state.hoveredId) ? state.hoveredId : null; this.hoveredLinkId = null; this.linkPin = null;
-      this.selectedLinkId = edges && +link[2] < edges.length ? state.selectedLinkId : null;
+      const linkOf = id => { const link = /^(\w+):(\d+)$/.exec(id || ''), edges = link && lists[link[1]] && lists[link[1]](this.universe); return edges && +link[2] < edges.length ? id : null; };
+      this.hoveredId = this.universe.byId.has(state.hoveredId) ? state.hoveredId : null; this.hoveredLinkId = linkOf(state.hoveredLinkId); this.linkPin = null;
+      this.selectedLinkId = linkOf(state.selectedLinkId);
       this.setLive(state.live || []);
       const now = this.now(), saved = state.stars || {};
       this.liveClocks.forEach((clock, key) => {
@@ -2388,8 +2390,8 @@
     }
     // The disk as drawn: null without one; else its state, whether it moves, its scale, opacity and
     // whether it shows, the sector rules' inner end now (map units; null without guides), its rules ({ angle (radians, in
-    // (-π, π] as atan2 gives it), major } in drawn order) and its items drawn ({ id, tier, x, y (box px), r (half the core's width, times the box's
-    // fit), ring (its ring's radius in box px, or 0) } in drawn order). A frame still to come is drawn first.
+    // (-π, π] as atan2 gives it), major } in drawn order) and its items drawn ({ id, tier, x, y (box px), r (half the core's width, which
+    // the box's fit does not scale), ring (its ring's radius in box px, or 0) } in drawn order). A frame still to come is drawn first.
     diskQuery() {
       const disk = this.scene && this.scene.disk;
       if (!disk) return null;
@@ -2399,7 +2401,7 @@
       const si = this.selectedId != null && disk.index.has(this.selectedId) ? disk.index.get(this.selectedId) : -1, items = [], n = this.diskCount || 0;
       for (let p = 0; p < n; p++) {
         const i = this.diskItems[p], c = disk.width[i] * grow * (i === ai ? 1.25 : 1);
-        items.push({ id: disk.ids[i], tier: disk.tier[i], x: fit.x + (disk.x[i] * look.s * k + t.x) * fit.fit, y: fit.y + (disk.y[i] * look.s * k + t.y) * fit.fit, r: c / 2 * fit.fit,
+        items.push({ id: disk.ids[i], tier: disk.tier[i], x: fit.x + (disk.x[i] * look.s * k + t.x) * fit.fit, y: fit.y + (disk.y[i] * look.s * k + t.y) * fit.fit, r: c / 2,
           ring: i === ai || i === si ? (c * 1.6 + 3) * look.s * fit.fit : 0 });
       }
       return { state: this.diskState || 'closed', animating: !!this.diskAnimating, scale: look.s, opacity: look.o, shown: this.diskState !== 'closed' || !!this.diskTween,

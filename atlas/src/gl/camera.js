@@ -214,7 +214,7 @@
       this.settleWheel(); this.travelStopped = false;
       this.zoomHost.interrupt();
       this.pointerAtTravel = this.pointer ? this.pointer.slice() : null;
-      if (!this.isCoarse) this.hoveredId = null;
+      if (!this.isCoarse) { this.hoveredId = null; this.focusHover = false; }
       if (!animate || (matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) { this.travelMs = 0; this.zoomHost.call(this.zoom.transform, transform); return this; }
       this.busy = true;
       // Timed travel: its time from the path's length (travelTime); any wheel, press, touch or key stops it where it is

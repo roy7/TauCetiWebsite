@@ -18,14 +18,26 @@
   const BAND = .5;
   // A link's quadratic (c: a, m, b) at u, each coordinate (no array).
   const qx = (c, u) => { const v = 1 - u; return v * v * c[0] + 2 * v * u * c[2] + u * u * c[4]; }, qy = (c, u) => { const v = 1 - u; return v * v * c[1] + 2 * v * u * c[3] + u * u * c[5]; };
-  const TIERS = ['card', 'name', 'live', 'artefact', 'planet', 'star', 'link', 'roadmap', 'core', 'disk'];
+  // graph.js's order: what is drawn as a dot (a paper; a layer within its dot radius, starDotR; a roadmap drawn as a point,
+  // roadmapPointR) is picked before the links, what is drawn as an area (a layer's hit beyond its dot, an opened roadmap's
+  // disc) after them; the open pull requests' stars come between the dots and the links.
+  const TIERS = ['card', 'name', 'artefact', 'planet', 'starDot', 'roadmapDot', 'live', 'link', 'star', 'roadmap', 'core', 'disk'];
+  // With graph-gl.js's diskDots (input.sticky) the Mathlib disk's items are dots too: diskDot, after the
+  // open pull requests' stars and before the links only. Stars' and roadmaps' hits stay above them, as the SVG's layers
+  // are (diskDot gives way where one of them is hit: their tiers come after the links), never inside the sun's hit (so
+  // the sun lies over the disk in peek); the last 'disk' tier is then the same test and is left out.
+  const TIERS_STICKY = TIERS.flatMap(name => name === 'link' ? ['diskDot', 'link'] : name === 'disk' ? [] : [name]);
   const KIND = { roadmap: 'constellation', star: 'star', artefact: 'artefact', core: 'core' };
 
-  // graph.js's formulas (roadmapHitR, roadmapBeaconR, renderStars' hitR), on numbers: k the camera's scale (not the box's
+  // graph.js's formulas (roadmapHitR, roadmapBeaconR, roadmapPointR, starHitR, starDotR), on numbers: k the camera's scale (not the box's
   // fit: under 160 px the viewBox scales map units and these alike).
   const roadmapHitR = (r, spacing, resolved, k, coarse) => Math.min(resolved ? r * 1.08 : Math.max(r, (coarse ? 14 : 11) / k), Math.max(r * .6, (spacing || r * 4) * .48));
   const roadmapBeaconR = (r, unmapped, resolved, k) => resolved ? 0 : unmapped ? Math.max(2.4 / k, Math.min(r, 3 / k)) : Math.max(2.4 / k, Math.min(r * .9, (2.4 + Math.min(2.4, r * k * .1)) / k));
   const starHitR = (r, nearest, k, coarse) => Math.min(Math.max(r * 1.8, (coarse ? 14 : 10) / k), Math.max(r * 1.2, (nearest || r * 6) * .48));
+  // The dots' radii: a roadmap's point its hit, or its beacon's edge where that reaches farther; a layer's dot its disc,
+  // at least 10 px, 14 on a touch screen, never past its hit.
+  const roadmapPointR = (r, spacing, unmapped, resolved, k, coarse) => resolved ? 0 : Math.max(roadmapHitR(r, spacing, false, k, coarse), roadmapBeaconR(r, unmapped, false, k) + (unmapped ? 1 : 1.1) / k / 2);
+  const starDotR = (r, nearest, k, coarse) => Math.min(Math.max(r, (coarse ? 14 : 10) / k), starHitR(r, nearest, k, coarse));
 
   // input (graph-gl.js, pickInput, one per drawn frame):
   //   camera { x, y, k }, fit { fit, x, y }, box [width, height] (CSS px), coarse, lists { roadmaps, stars, artefacts }
@@ -37,7 +49,8 @@
   //   band, firstWins, order, linkBand (px, 7), roundEnds, untrimmed, liveRadius }), live ({ stars: [{ key, x, y,
   //   r, url }] the open pull requests' stars within reach, box px and the halo's radius, in placement order; keys: a Set
   //   of the keys with a clock; visible(key): whether its look at the pick's time shows anything }).
-  // Returns { id, kind, tier, index } (index: into the tier's arrays; -1 for names and the sun) or null.
+  // Returns { id, kind, tier, index } (index: into the tier's arrays; -1 for names and the sun; with dot: true, a layer or a
+  // roadmap reached at its dot, which on the SVG page is another element than its area) or null.
   function at(input, x, y) {
     const [width, height] = input.box;
     if (!(x >= 0 && y >= 0 && x < width && y < height)) return null;
@@ -53,21 +66,6 @@
     }
     return null;
   }
-  // Sticky focus (graph-gl.js, stickyFocus; input.sticky): what is drawn as a dot is picked before the links, what is
-  // drawn as an area after them. Dots: a layer within its dot radius (starDotR: its disc, at least DOT px, within its
-  // hit), a roadmap drawn as a point (not resolved: its whole hit, at least 11 px as before), papers and names (above
-  // links already); then open pull requests' stars. Areas: a resolved roadmap's disc, and a layer's hit beyond its dot.
-  // Open pull requests' stars come after the dots (a dot under the pointer wins over a star twinkling beside it) and
-  // before links and areas.
-  // The Mathlib disk's items are dots too: diskDot after the open pull requests' stars and
-  // before the links only; stars' and roadmaps' hits stay above them, as the SVG's layers are (diskDot gives way where
-  // one of them is hit: their tiers come after the links here), never inside the sun's hit (so the sun lies over the
-  // disk in peek); the last 'disk' tier is then the same test and is left out.
-  const TIERS_STICKY = ['card', 'name', 'artefact', 'planet', 'starDot', 'roadmapDot', 'live', 'diskDot', 'link', 'star', 'roadmap', 'core'];
-  // A dot's least hit radius for sticky focus, CSS px (fine, coarse pointer).
-  const DOT = 10, DOT_COARSE = 14;
-  const starDotR = (r, nearest, k, coarse) => Math.min(Math.max(r, (coarse ? DOT_COARSE : DOT) / k), starHitR(r, nearest, k, coarse));
-
   // Scans a list from its end (drawn last wins), or from its start (test.firstWins, a control).
   function scan(list, test, fn) {
     if (test.firstWins) { for (let j = 0; j < list.length; j++) if (fn(list[j])) return list[j]; return -1; }
@@ -119,36 +117,33 @@
       const i = scan(input.lists.artefacts, test, j => Math.hypot(a.x[j] - mx, a.y[j] - my) * t.k * f <= limit);
       return i < 0 ? null : { id: input.ids.artefacts[i], kind: 'artefact', tier: 'artefact', index: i };
     },
-    star(input, mx, my, x, y, test) {
+    // A layer's dot: its own circle (starDotR), or its drawn rim where that reaches farther.
+    starDot(input, mx, my, x, y, test) {
       const s = input.stars, k = input.camera.k, kf = k * input.fit.fit, g = grow(test), b = band(test);
       const i = scan(input.lists.stars, test, j => {
         const r = s.r[j], w = s.progress[j] ? 1 : 1.3;
-        return Math.hypot(s.x[j] - mx, s.y[j] - my) <= Math.max(starHitR(r, s.nearest[j], k, input.coarse) * g + b, r * g + w / (2 * kf));
+        return Math.hypot(s.x[j] - mx, s.y[j] - my) <= Math.max(starDotR(r, s.nearest[j], k, input.coarse) * g + b, r * g + w / (2 * kf));
       });
-      return i < 0 ? null : { id: input.ids.stars[i], kind: 'star', tier: 'star', index: i };
+      return i < 0 ? null : { id: input.ids.stars[i], kind: 'star', tier: 'star', index: i, dot: true };
     },
-    roadmap(input, mx, my, x, y, test) {
-      const m = input.roadmaps, k = input.camera.k, flags = input.flags, base = input.offsets.roadmaps, g = grow(test), b = band(test);
-      const i = scan(input.lists.roadmaps, test, j => {
-        const resolved = !!(flags[(base + j) * 2] & RESOLVED), r = m.r[j], unmapped = !!m.unmapped[j];
-        const beacon = resolved ? 0 : roadmapBeaconR(r, unmapped, false, k) * g + (unmapped ? 1 : 1.1) / k / 2;
-        return Math.hypot(m.x[j] - mx, m.y[j] - my) <= Math.max(roadmapHitR(r, m.spacing[j], resolved, k, input.coarse) * g + b, beacon);
-      });
-      return i < 0 ? null : { id: input.ids.roadmaps[i], kind: 'constellation', tier: 'roadmap', index: i };
-    },
-    // Sticky focus: a layer's dot (starDotR) and a roadmap drawn as a point (unresolved), before the links.
-    starDot(input, mx, my, x, y, test) {
-      const s = input.stars, k = input.camera.k, g = grow(test);
-      const i = scan(input.lists.stars, test, j => Math.hypot(s.x[j] - mx, s.y[j] - my) <= starDotR(s.r[j], s.nearest[j], k, input.coarse) * g);
-      return i < 0 ? null : { id: input.ids.stars[i], kind: 'star', tier: 'star', index: i };
-    },
+    // A roadmap drawn as a point.
     roadmapDot(input, mx, my, x, y, test) {
       const m = input.roadmaps, k = input.camera.k, flags = input.flags, base = input.offsets.roadmaps, g = grow(test), b = band(test);
-      const i = scan(input.lists.roadmaps, test, j => {
-        if (flags[(base + j) * 2] & RESOLVED) return false;
-        const r = m.r[j], unmapped = !!m.unmapped[j], beacon = roadmapBeaconR(r, unmapped, false, k) * g + (unmapped ? 1 : 1.1) / k / 2;
-        return Math.hypot(m.x[j] - mx, m.y[j] - my) <= Math.max(roadmapHitR(r, m.spacing[j], false, k, input.coarse) * g + b, beacon);
-      });
+      const i = scan(input.lists.roadmaps, test, j => !(flags[(base + j) * 2] & RESOLVED)
+        && Math.hypot(m.x[j] - mx, m.y[j] - my) <= roadmapPointR(m.r[j], m.spacing[j], !!m.unmapped[j], false, k, input.coarse) * g + b);
+      return i < 0 ? null : { id: input.ids.roadmaps[i], kind: 'constellation', tier: 'roadmap', index: i, dot: true };
+    },
+    // A layer's hit beyond its dot.
+    star(input, mx, my, x, y, test) {
+      const s = input.stars, k = input.camera.k, g = grow(test), b = band(test);
+      const i = scan(input.lists.stars, test, j => Math.hypot(s.x[j] - mx, s.y[j] - my) <= starHitR(s.r[j], s.nearest[j], k, input.coarse) * g + b);
+      return i < 0 ? null : { id: input.ids.stars[i], kind: 'star', tier: 'star', index: i };
+    },
+    // An opened roadmap's disc.
+    roadmap(input, mx, my, x, y, test) {
+      const m = input.roadmaps, k = input.camera.k, flags = input.flags, base = input.offsets.roadmaps, g = grow(test), b = band(test);
+      const i = scan(input.lists.roadmaps, test, j => !!(flags[(base + j) * 2] & RESOLVED)
+        && Math.hypot(m.x[j] - mx, m.y[j] - my) <= roadmapHitR(m.r[j], m.spacing[j], true, k, input.coarse) * g + b);
       return i < 0 ? null : { id: input.ids.roadmaps[i], kind: 'constellation', tier: 'roadmap', index: i };
     },
     // An open pull request's star: within its halo's nominal radius (5.5 grow fit px; the nova's
@@ -205,9 +200,9 @@
       return null;
     },
     disk(input, mx, my, x, y, test) { return diskHit(input, x, y, test, false); },
-    // Sticky focus's disk tier: ahead of the links only. Where a layer's or a roadmap's hit lies
+    // The disk's dots' tier (input.sticky): ahead of the links only. Where a layer's or a roadmap's hit lies
     // over the item (near the disk's rim), the item gives way: those lie above the disk's layer in the SVG's order, and
-    // their tiers come after the links in sticky focus.
+    // their tiers come after the links.
     diskDot(input, mx, my, x, y, test) {
       const hit = diskHit(input, x, y, test, true);
       return hit && (TESTS.star(input, mx, my, x, y, test) || TESTS.roadmap(input, mx, my, x, y, test)) ? null : hit;
@@ -252,21 +247,28 @@
       if (score < bestScore) { bestScore = score; bestTier = tier; bestIndex = index; bestX = dx === 0 && dy === 0 ? x : Math.round((il + ir) / 2); bestY = dx === 0 && dy === 0 ? y : Math.round((it + ib) / 2); }
     };
     const circle = (tier, index, mx, my, rad) => { const cx = sx(mx), cy = sy(my); consider(tier, index, cx - rad, cy - rad, cx + rad, cy + rad, true); };
-    // The open pull requests' stars (topmost of the marks; box px, nominal radius, only while visible) and the links
-    // (under the stars and papers, over the roadmaps; a link's hit path's box: the cut curve's, grown by test.touchLinkPad).
+    // From the top, in the order of TIERS (the first of equal scores wins): papers, layers' dots, roadmaps drawn as points,
+    // the open pull requests' stars (box px, nominal radius, only while visible), links (a link's hit path's box: the cut
+    // curve's, grown by test.touchLinkPad), layers' hits where they reach beyond their dots, opened roadmaps' discs.
+    const a = input.artefacts, la = input.lists.artefacts, ar = (input.coarse ? 14 : 10) * f;
+    for (let j = la.length - 1; j >= 0; j--) { const i = la[j]; circle('artefact', i, a.x[i], a.y[i], ar); }
+    const s = input.stars, ls = input.lists.stars, m = input.roadmaps, lr = input.lists.roadmaps, flags = input.flags, base = input.offsets.roadmaps;
+    const starDot = i => starDotR(s.r[i], s.nearest[i], k, input.coarse), starHit = i => starHitR(s.r[i], s.nearest[i], k, input.coarse);
+    for (let j = ls.length - 1; j >= 0; j--) { const i = ls[j]; circle('star', i, s.x[i], s.y[i], starDot(i) * k * f); }
+    const roadmaps = resolved => {
+      for (let j = lr.length - 1; j >= 0; j--) {
+        const i = lr[j];
+        if (!!(flags[(base + i) * 2] & RESOLVED) !== resolved) continue;
+        circle('roadmap', i, m.x[i], m.y[i], (resolved ? roadmapHitR(m.r[i], m.spacing[i], true, k, input.coarse) : roadmapPointR(m.r[i], m.spacing[i], !!m.unmapped[i], false, k, input.coarse)) * k * f);
+      }
+    };
+    roadmaps(false);
     const live = input.live;
     if (live && !test.touchNoLive) for (let j = live.stars.length - 1; j >= 0; j--) { const st = live.stars[j]; if (live.visible(st.key)) consider('live', j, st.x - st.r, st.y - st.r, st.x + st.r, st.y + st.r, true); }
     const links = test.touchNoLinks ? null : input.links, pad = test.touchLinkPad === undefined ? LINK_TOUCH_PAD : test.touchLinkPad;
-    const a = input.artefacts, la = input.lists.artefacts, ar = (input.coarse ? 14 : 10) * f;
-    for (let j = la.length - 1; j >= 0; j--) { const i = la[j]; circle('artefact', i, a.x[i], a.y[i], ar); }
-    const s = input.stars, ls = input.lists.stars;
-    for (let j = ls.length - 1; j >= 0; j--) { const i = ls[j]; circle('star', i, s.x[i], s.y[i], starHitR(s.r[i], s.nearest[i], k, input.coarse) * k * f); }
     if (links) for (let n = links.length - 1; n >= 0; n--) { const bx = links[n].box; consider('link', n, sx(bx[0]) - pad, sy(bx[1]) - pad, sx(bx[2]) + pad, sy(bx[3]) + pad, false); }
-    const m = input.roadmaps, lr = input.lists.roadmaps, flags = input.flags, base = input.offsets.roadmaps;
-    for (let j = lr.length - 1; j >= 0; j--) {
-      const i = lr[j], resolved = !!(flags[(base + i) * 2] & RESOLVED), r = m.r[i];
-      circle('roadmap', i, m.x[i], m.y[i], Math.max(roadmapHitR(r, m.spacing[i], resolved, k, input.coarse), resolved ? 0 : roadmapBeaconR(r, !!m.unmapped[i], false, k)) * k * f);
-    }
+    for (let j = ls.length - 1; j >= 0; j--) { const i = ls[j]; if (starHit(i) > starDot(i)) circle('star', i, s.x[i], s.y[i], starHit(i) * k * f); }
+    roadmaps(true);
     const sun = input.sun;
     if (sun && input.disk) circle('core', -1, sun.x, sun.y, sun.r * 2.1 * k * f);
     // The disk's items, under the sun (the lowest layer), each item's paths from the top: its core, glow, halo and
@@ -362,5 +364,5 @@
   // A disk item's name to assistive technology (graph.js 1003): its title and what it is.
   const diskLabel = (d, normalize) => normalize(d.title) + (d.theorem ? '. Mathlib theorem' : '. Mathlib definition');
 
-  window.TauGLPick = { tap, diskLabel, DISK_HIT, starDotR, DOT, DOT_COARSE, TIERS_STICKY, at, adjust, TOUCH, present, TIERS, KIND, BAND, roadmapHitR, roadmapBeaconR, starHitR, progressDescription, labelOf, titleOf, SUN_TITLE, sunLabel };
+  window.TauGLPick = { tap, diskLabel, DISK_HIT, starDotR, roadmapPointR, TIERS_STICKY, at, adjust, TOUCH, present, TIERS, KIND, BAND, roadmapHitR, roadmapBeaconR, starHitR, progressDescription, labelOf, titleOf, SUN_TITLE, sunLabel };
 })();

@@ -126,7 +126,7 @@ function permitted(r){if(!inCollection(r))return false;if(state.activity==='all'
 function visibleOpportunities(){return state.unmapped&&state.origin==='all'&&['all','unmapped'].includes(state.activity)?[...opportunities.values()]:[];}
 function summarize(rs){return progress.aggregate(rs.flatMap(r=>progress.roadmapLeaves(r.id)));}
 function revealRoadmap(id){const r=maps.get(id);navigate({view:'roadmap',id,layer:null,selected:id,tab:'overview',activity:'all',origin:inCollection(r)?state.origin:'all'});}
-function togglePin(id){if(pins.has(id))pins.delete(id);else pins.add(id);try{localStorage.setItem(PIN_KEY,JSON.stringify([...pins]));}catch{toast('Pins are kept for this session; browser storage is unavailable');}renderPins();renderInspector();if(state.activity==='pinned'){buildUniverse(true);graph.zoomToView(viewTarget(),false);}}
+function togglePin(id){if(pins.has(id))pins.delete(id);else pins.add(id);try{localStorage.setItem(PIN_KEY,JSON.stringify([...pins]));}catch{toast('Pins are kept for this session; browser storage is unavailable');}renderPins();renderInspector();if(state.activity==='pinned'){buildUniverse(true);graph.zoomToView(viewTarget(),false);renderCatalogue();}}
 function renderPins(){const box=clear($('pinned-list'));if(!pins.size)return;box.append(el('div','pinned-heading','Pinned'));for(const id of pins){const r=maps.get(id);const b=btn('☆ '+shortTitle(r.title),()=>revealRoadmap(id),'pin-item');b.title=r.title;box.append(b);}}
 const statusMetrics=[['complete','Complete','Recorded or locally marked'],['active','In progress','Work under way'],['planned','Planned','Explicitly not started'],['unknown','No status data','No recorded layer status']];
 function collectionName(){return state.origin==='tauceti'?'Tau Ceti repository':state.origin==='proposed'?'Open pull requests':state.origin==='campaign'?'Number theory campaign':'Combined collections';}
@@ -251,6 +251,12 @@ function buildUniverse(force){
 }
 let addressHeld=false,addressTimer=0;
 function writeAddress(){addressHeld=false;clearTimeout(addressTimer);try{history.replaceState(null,'',routeHash(state));}catch{}}
+// A selection made or cleared where the reader is (a click on the map, Escape, the panel's close button) keeps the camera
+// still: the panel opening or closing beside the chart changes its shape, and the fit to the view that follows
+// (onAspectChange) is left out for the next second, unless the camera is sent somewhere meanwhile (syncGraph: a second
+// click right after the first, as in a double click, then fits its target to the chart's new shape, as before).
+let keepCameraUntil=0;
+function keepCamera(){keepCameraUntil=performance.now()+1000;}
 const graphOptions={
  onSelect:node=>{if(!node)return;const id=node.id;
   if(node.level==='mathlib'){select(id);return;}
@@ -260,14 +266,17 @@ const graphOptions={
   if(node.level==='artefact'){select(id);return;}
   if(landmarks.has(id))openLandmark(id);else openStage(id);
  },
- // GL sticky focus (graph-gl.js, stickyFocus): a click on the map selects an object where the camera is (onPick); a click on
- // the one already selected opens it (onSelect: the camera travels), as do the search, the breadcrumbs, the panel's links
- // and the link card's ends.
- onPick:node=>{if(!node)return;keepCamera();select(node.id);},
+ // A click on the map selects an object where the camera is (onPick); a click on the one already selected opens it
+ // (onSelect: the camera travels), as do the search, the breadcrumbs, the panel's links and the link card's ends.
+ // On a phone the panel this opens takes the lower part of the chart: a mark that was there is brought back into sight.
+ // (The SVG renderer's: GL has no keepInSight.)
+ onPick:node=>{if(!node)return;const height=graph.height;keepCamera();select(node.id);if(graph.keepInSight&&$('graph').getBoundingClientRect().height<height-1){graph.resize();graph.keepInSight(node,height);}},
+ // (With the Mathlib disk open the reader's place is kept anyway, and the sun's click that closes it travels on purpose.)
  onClear:()=>{if(state.selected){if(graph.diskState!=='open')keepCamera();state.selected=null;try{history.replaceState(null,'',routeHash(state));}catch{}renderInspector();renderCatalogue();}},
  onFocus:focus=>{
   // The camera moved by hand: keep the address bar, breadcrumbs and context
-  // in step with what is in front of the reader, without travelling.
+  // in step with what is in front of the reader, without travelling. The
+  // catalogue only marks the area (markCatalogueArea).
   // GL's quick focus (graph-gl.js, quickFocus) tells a change while the camera still moves (focus.moving): the address
   // waits until it rests (browsers limit how often it may be written), at most a second.
   if(suppressFocus)return;
@@ -280,7 +289,7 @@ const graphOptions={
   // A hand-moved camera that is not at the full view has no target yet, so
   // returning to the whole atlas still travels there.
   state=next;lastCameraTarget=focus.level==='all'&&!graph.atOverview()?'free':JSON.stringify(viewTarget());if(focus.moving){if(!addressHeld){addressHeld=true;addressTimer=setTimeout(writeAddress,1000);}}else writeAddress();
-  document.body.classList.toggle('is-system-view',!!state.layer);renderBreadcrumbs();renderContext();renderCatalogue();renderStats();
+  document.body.classList.toggle('is-system-view',!!state.layer);renderBreadcrumbs();renderContext();markCatalogueArea();if($('stats-dialog').open)renderStats();
  },
  // Only the areas layout is laid out for the chart's shape (universe.js); the others are the same at any size and are not rebuilt.
  // Inside the open Mathlib disk the reader keeps their place when a panel opens beside the chart.
@@ -288,15 +297,6 @@ const graphOptions={
  // The GL renderer cannot go on (its context lost for good, or forced colours turned on): the SVG renderer takes over.
  onFail:reason=>fallBack(reason)
 };
-// GL sticky focus: a selection made or cleared where the reader is (a map click, Escape, the panel's close) keeps the camera
-// still: the panel opening or closing beside the chart changes its shape, and the fit to the view that follows
-// (onAspectChange) is left out for the next second, unless the camera is sent somewhere meanwhile (syncGraph: a second
-// click right after the first, as in a double click, then fits the target to the chart's new shape, as before). The SVG
-// renderer and GL without the option have no stickyFocus.
-let keepCameraUntil=0;
-// onClear keeps no camera while the disk is open: closing it with a Mathlib item selected clears that item (toggleDisk)
-// and must still travel to the overview (validate_disk_browser.py).
-function keepCamera(){if(graph&&graph.stickyFocus)keepCameraUntil=performance.now()+1000;}
 // The renderer the page draws with, and why it is not the one asked for (TauExplorer.renderer).
 let rendererNote=null;
 function makeGraph(){
@@ -380,6 +380,11 @@ function renderBreadcrumbs(){
  }else if(state.view==='all')crumbs.push(el('span','','›'),el('span','current','All roadmaps'));
  box.replaceChildren(...crumbs);
 }
+// The catalogue changes with what the reader does (a click, a search, a filter, a selection, an address), not with
+// a camera moved by hand: opening a group of a few hundred roadmaps at each rest of a zoom took tens of milliseconds,
+// much more with some browser extensions. A hand-moved camera only marks the group of its area (aria-current).
+let catalogueSummaries=new Map(),markedSummary=null;
+function markCatalogueArea(){const s=catalogueSummaries.get(state.view==='group'?state.id:maps.get(state.id)?.group)||null;if(s===markedSummary)return;markedSummary?.removeAttribute('aria-current');s?.setAttribute('aria-current','location');markedSummary=s;}
 // Rank takes precedence over every tie-breaker. Only buckets that reach the visible list need weights.
 // Native sort is stable, so equal weights (and equal roadmap title lengths) retain catalogue order.
 function topHits(hits,limit,rank,weight,tieBreak){
@@ -397,6 +402,7 @@ function topHits(hits,limit,rank,weight,tieBreak){
  return top;
 }
 function renderCatalogue(){
+ catalogueSummaries=new Map();markedSummary=null;
  const box=clear($('catalogue')),query=fold($('search').value);
  if(query){
   const words=query.split(' '),matches=text=>words.every(w=>text.includes(w));
@@ -422,7 +428,7 @@ function renderCatalogue(){
  }
  previousSearch=null;
  const rs=DATA.roadmaps.filter(permitted);
- const gaps=visibleOpportunities();if(gaps.length){const d=el('details','unmapped-index'),head=el('summary','','Unmapped areas · '+gaps.length);d.append(head);for(const area of gaps)d.append(btn(area.title,()=>navigate({view:'group',id:area.group,selected:area.id}),'catalogue-item'));box.append(d);}box.append(el('div','catalogue-heading','Browse the collection'));const listed=[...(DATA.fields||[]).flatMap(f=>f.groupIds.map(id=>groups.get(id)).filter(Boolean)),...allGroups.filter(g=>!fieldOf.has(g.id))];let lastField=null;for(const g of listed){const members=rs.filter(r=>r.group===g.id);if(!members.length)continue;const field=fieldOf.get(g.id);if(field&&field!==lastField&&field.groupIds.filter(gid=>rs.some(r=>r.group===gid)).length>1){const head=el('div','catalogue-field',field.code?field.short:field.label);if(field.code)head.append(' ',el('span','catalogue-code',field.code));box.append(head);}lastField=field;const d=document.createElement('details');d.open=state.view==='group'&&state.id===g.id||!!state.selected&&maps.has(state.selected)&&maps.get(state.selected).group===g.id;const summary=document.createElement('summary'),dot=el('span','dot');dot.style.background=g.color;summary.append(dot,el('span','label',g.label),el('small','',members.length));d.append(summary);for(const r of members){const b=btn(shortTitle(r.title),()=>openItem(r.id),'catalogue-item'+(state.selected===r.id?' active':''));b.title=r.title;d.append(b);}box.append(d);}}
+ const gaps=visibleOpportunities();if(gaps.length){const d=el('details','unmapped-index'),head=el('summary','','Unmapped areas · '+gaps.length);d.append(head);for(const area of gaps)d.append(btn(area.title,()=>navigate({view:'group',id:area.group,selected:area.id}),'catalogue-item'));box.append(d);}box.append(el('div','catalogue-heading','Browse the collection'));const listed=[...(DATA.fields||[]).flatMap(f=>f.groupIds.map(id=>groups.get(id)).filter(Boolean)),...allGroups.filter(g=>!fieldOf.has(g.id))];let lastField=null;for(const g of listed){const members=rs.filter(r=>r.group===g.id);if(!members.length)continue;const field=fieldOf.get(g.id);if(field&&field!==lastField&&field.groupIds.filter(gid=>rs.some(r=>r.group===gid)).length>1){const head=el('div','catalogue-field',field.code?field.short:field.label);if(field.code)head.append(' ',el('span','catalogue-code',field.code));box.append(head);}lastField=field;const d=document.createElement('details');d.open=state.view==='group'&&state.id===g.id||!!state.selected&&maps.has(state.selected)&&maps.get(state.selected).group===g.id;const summary=document.createElement('summary'),dot=el('span','dot');dot.style.background=g.color;catalogueSummaries.set(g.id,summary);summary.append(dot,el('span','label',g.label),el('small','',members.length));d.append(summary);for(const r of members){const b=btn(shortTitle(r.title),()=>openItem(r.id),'catalogue-item'+(state.selected===r.id?' active':''));b.title=r.title;d.append(b);}box.append(d);}markCatalogueArea();}
 function detailHeader(box,title,subtitle,accent){const strip=el('div','detail-color');strip.style.background=accent;box.append(strip,el('h2','detail-title',shortTitle(title)));if(subtitle)box.append(el('p','detail-subtitle',subtitle));}
 function stats(box,items){const row=el('div','detail-stats');for(const [value,label]of items){const cell=el('div');cell.append(el('strong','',String(value)),el('span','',label));row.append(cell);}box.append(row);}
 function section(box,title){box.append(el('h3','section-label',title));}
