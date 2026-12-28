@@ -2426,7 +2426,7 @@ def svg_slides(a, b):
     SVG page slid it to where graph.js's keepInSight puts it, at the same x and scale, and the GL page's camera stayed.
     Put back: the transform and what it decides, as in gl_picks_paper, and the hover and the element focused where the SVG
     page's are still the object and GL's are gone (it is under the panel; phone-under shows both pages the same without the
-    slide). The selection, panel and size are compared."""
+    slide). The selection, the rest of the page's state and the size are compared."""
     sa, sb = a['state'], b['state']
     if not SLIDE or not sa['selectedId'] == sb['selectedId'] == SLIDE['id'] or sa['size'] != sb['size']: return None
     x, y, k = SLIDE['before']
@@ -2442,6 +2442,8 @@ def svg_slides(a, b):
     if sa['hoveredId'] == SLIDE['id'] and sb['hoveredId'] is None:
         back(b2['state'], sa, 'hoveredId', 'state'); back(b2['query'], a['query'], 'hoveredId', 'debugState()')
     if sa['focus'].get('id') == SLIDE['id'] and sb['focus'].get('id') is None: back(b2['state'], sa, 'focus', 'state')
+    # The page's breadcrumbs follow the object at the chart's middle.
+    for key in ('view', 'id', 'layer'): back(b2['state']['app'], sa['app'], key, 'state.app')
     for key in FROM_CAMERA: back(b2['query'], a['query'], key, 'debugState()')
     for key in ('stops', 'joinOrder', 'reach', 'tooltips'): back(b2, a, key, 'record')
     if a.get('pointer') and b2.get('pointer'):
