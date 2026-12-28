@@ -1902,7 +1902,9 @@ def seq_touch_hits(r):
                 r.notes.append(f'{oid}: no boundary along ray {k}'); continue
             for label, pt in (('inside', pts[0]), ('outside', pts[1])):
                 r.page.touchscreen.tap(*pt); r.snap(f'tap {oid} ray {k}, {label} its edge', 1200)
-                r.do("([c, v]) => { const now = TauExplorer.getState(); if (JSON.stringify(now) !== JSON.stringify(v)) { const change = { ...v }; for (const k in now) if (!(k in v)) change[k] = undefined; TauExplorer.navigate(change); } const g = TauExplorer.graph; g.select(null); g.restoreCamera(c); document.activeElement && document.activeElement.blur(); }", [camera, view]); r.snap('camera put back', 400)
+                r.do("v => { const now = TauExplorer.getState(); if (JSON.stringify(now) !== JSON.stringify(v)) { const change = { ...v }; for (const k in now) if (!(k in v)) change[k] = undefined; TauExplorer.navigate(change); } TauExplorer.graph.select(null); document.activeElement && document.activeElement.blur(); }", view)
+                # The camera after the chart has its size back (a panel that the tap opened closed first).
+                r.settle(100); r.do("c => { TauExplorer.graph.restoreCamera(c); }", camera); r.snap('camera put back', 400)
 
 
 def seq_pinch(r):
