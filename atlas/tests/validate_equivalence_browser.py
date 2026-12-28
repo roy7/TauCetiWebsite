@@ -680,8 +680,7 @@ NEUTRAL = """async ([grid, mouse, tip, scope]) => { const g = TauExplorer.graph,
   const diskDisc = D ? [fit.x + t.x * fit.fit, fit.y + t.y * fit.fit, D.outer * t.k * fit.fit] : null;
   // The links drawn, the card, the open pull requests' stars drawn (null where a page's graph
   // has no such query: an older build).
-  const linkCardLive = d.links === undefined ? null : { links: d.links, card: d.card, live: d.live,
-    nova: (d.live || []).filter(s => s.state === 'merged' && s.scale > 1).map(s => [box.left + s.x, box.top + s.y, s.r, s.scale]) };
+  const linkCardLive = d.links === undefined ? null : { links: d.links, card: d.card, live: d.live };
   return { state, query, stops, joinOrder, reach, pointer, tooltips, drawn, linkCardLive, renderer: (TauExplorer.renderer || { drawing: 'svg' }).drawing, box: [box.left, box.top], fit: fit.fit, diskDisc,
     now: Date.now(), suppress: g.suppressClicksUntil === Infinity ? 'held' : (g.suppressClicksUntil || 0) }; }"""
 # Scope picking, at a step that differs: the SVG page's widthCache given the GL page's widths for its frame's name lines
@@ -738,7 +737,6 @@ def near(a, b, tol):
     return abs(a - b) <= tol
 
 
-NOVA_SKIPPED = [0]
 
 
 def link_card_live_diff(a, b):
@@ -962,16 +960,6 @@ def neutral_diff(a, b, tip=False, focus_head=None, notes=None, drag=False):
         if strip:
             excused.append(f'{len(strip)} grid point(s) on the link card\'s edge strip left out, first base {ra[strip[0]]} / head {rb[strip[0]]}')
             ra, rb = [x for i, x in enumerate(ra) if i not in strip], [x for i, x in enumerate(rb) if i not in strip]
-    # A merged star's hit grows with its nova's scale on the SVG page only (declared): grid points within
-    # the scaled radius and outside the nominal one are left out (counted in NOVA_SKIPPED).
-    nova = ((a.get('linkCardLive') or {}).get('nova') or []) + ((b.get('linkCardLive') or {}).get('nova') or [])
-    if nova:
-        def in_ring(key):
-            x, y = map(float, key.split(','))
-            return any(r <= math.hypot(x - cx, y - cy) <= r * k + 1 for cx, cy, r, k in nova)
-        keep = [i for i in range(min(len(ra), len(rb))) if not in_ring(ra[i][0])]
-        NOVA_SKIPPED[0] += min(len(ra), len(rb)) - len(keep)
-        ra, rb = [ra[i] for i in keep], [rb[i] for i in keep]
     if ra != rb:
         diffs = [(x, y) for x, y in zip(ra, rb) if x != y]
         out.append(f'pick() on the grid: {len(diffs) or "length"} points differ; first: base {clip(diffs[0][0]) if diffs else len(ra)} / head {clip(diffs[0][1]) if diffs else len(rb)}')
@@ -2790,8 +2778,6 @@ def main():
             args.report.write_text(json.dumps({'status': status(error, failed, structural), 'error': error, 'past_structure': args.past_structure, 'sequences': report}, indent=1))
     said = (f'{failed} where behaviour differs, {structural} where only the structure differs' if args.past_structure else f'{failed} with differences')
     print(f'{len(report)} sequences, {sum(e.get("steps", 0) for e in report)} steps, {said}{", stopped by an error" if error else ""} ({time.time() - t0:.0f} s)')
-    if SCOPE in ('links', 'disk') and NOVA_SKIPPED[0]:
-        print(f'grid points in a merged star\'s nova ring left out (declared): {NOVA_SKIPPED[0]}')
     return status(error, failed, structural)
 
 

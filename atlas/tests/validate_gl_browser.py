@@ -4002,9 +4002,9 @@ def live_timing(browser):
 
 
 # ----- part picking-live (picking extended to the open pull requests' stars) -----------------------------------------------
-# Both pages with the fixture's stars at frozen clocks: the 24 px grid; each non-merged star's edge at R -+ .3 px in 8
+# Both pages with the fixture's stars at frozen clocks: the 24 px grid; each star's edge at R -+ .3 px in 8
 # directions; the tooltip text, screenOf; a faded star's centre picks what lies below on both; a click opens its URL.
-LIVE_EDGES = """() => { const g = TauExplorer.graph, out = []; g.debugState().live.forEach(s => { if (s.state === 'merged') return;
+LIVE_EDGES = """() => { const g = TauExplorer.graph, out = []; g.debugState().live.forEach(s => {
   for (let d = 0; d < 8; d++) { const a = d * Math.PI / 4 + .1; [-.3, .3].forEach(o => out.push([s.x + Math.cos(a) * (s.r + o), s.y + Math.sin(a) * (s.r + o), s.key, o])); } }); return out; }"""
 
 
@@ -4020,20 +4020,13 @@ def picking_live(browser):
     for cname, camera in (('roadmap framed', framed), ('overview', svg.evaluate("() => TauExplorer.graph.captureCamera()"))):
         live_at(svg, gl, items, [1000, 3100, 500, 2000], camera)
         problems = []
-        # A merged star's hit grows with its nova's scale on the SVG page only (declared):
-        # points within its scaled radius and outside the nominal one are left out (counted), as the checker does.
-        nova = gl.evaluate("() => TauExplorer.graph.debugState().live.filter(s => s.state === 'merged' && s.scale > 1).map(s => [s.x, s.y, s.r, s.scale])")
-        ring = lambda x, y: any(r <= math.hypot(x - cx, y - cy) <= r * k + 1 for cx, cy, r, k in nova)
         a, b = svg.evaluate(PICK_GRID, 24), gl.evaluate(PICK_GRID, 24)
-        skipped = sum(1 for (x, y, p), (_, _, q) in zip(a, b) if ring(x, y))
-        problems += [['grid', x, y, p, q] for (x, y, p), (_, _, q) in zip(a, b) if p != q and not ring(x, y)]
+        problems += [['grid', x, y, p, q] for (x, y, p), (_, _, q) in zip(a, b) if p != q]
         edges = gl.evaluate(LIVE_EDGES)
         pts = [[e[0], e[1]] for e in edges]
         if pts:
             ps, pg = svg.evaluate(PICKS, pts), gl.evaluate(PICKS, pts)
-            skipped += sum(1 for e in edges if ring(e[0], e[1]))
-            problems += [['edge', *e, p, q] for e, p, q in zip(edges, ps, pg) if p != q and not ring(e[0], e[1])]
-        numbers['picking live %s nova points left out' % cname] = skipped
+            problems += [['edge', *e, p, q] for e, p, q in zip(edges, ps, pg) if p != q]
         record('Picking live %s: GL pick equals SVG pick on the grid and at the stars\' edges (%d edge points)' % (cname, len(edges)), not problems and len(edges) > 0, problems[:10])
         tips = [page.evaluate("keys => keys.map(k => [TauExplorer.graph.tooltipOf(k), TauExplorer.graph.screenOf(k)])", [i['key'] for i in items]) for page in (svg, gl)]
         same = all(x[0] == y[0] and ((x[1] is None) == (y[1] is None)) and (x[1] is None or all(abs(x[1][k] - y[1][k]) <= .01 for k in 'xyr')) for x, y in zip(*tips))
@@ -4064,6 +4057,11 @@ def picking_live(browser):
             page.evaluate("() => { TauExplorer.graph.suppressClicksUntil = Date.now() + 700; }")
             page.mouse.click(s[0], s[1]); settle(page, 200)
         opened.append(page.evaluate("() => window.__opened"))
+    # The landed counts shape the clouds the stars stand by; taken away again, they leave nothing behind (#66).
+    spots = [page.evaluate("""([items, id]) => { const g = TauExplorer.graph, at = () => { (g.__ownSetLive || g.setLive).call(g, items); return items.map(i => g.screenOf(i.key)).map(s => s && [Math.round(s.x * 100) / 100, Math.round(s.y * 100) / 100]); };
+      g.setLanded({}); const none = at(); g.setLanded({ [id]: 400 }); const some = at(); g.setLanded({}); return { none, some, again: at() }; }""", [items, roadmap]) for page in (svg, gl)]
+    record('Picking live: the stars stand at the same places on both with landed counts and after the counts are taken away again',
+           spots[0] == spots[1] and spots[1]['again'] == spots[1]['none'] and spots[1]['some'] != spots[1]['none'], spots)
     record('Picking live: a click opens the star\'s page on both (and on GL within 700 ms of a pinch)', opened[0] and opened[0][0][0] == items[0]['url'] and opened[1][:1] == opened[0][:1] and len(opened[1]) == 2, opened)
     ctx_svg.close(); ctx_gl.close()
 
