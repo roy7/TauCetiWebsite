@@ -13,6 +13,9 @@
   const STOP = new Set(['roadmap', 'star', 'artefact', 'core', 'planet', 'disk', 'link']);
   // A different child of the same group is the same key: no boundary event between them.
   const key = p => p ? p.tier + '|' + p.id : '';
+  // A layer's or a roadmap's dot and its area are two elements (pick.js, dot): crossing from one to the other leaves and
+  // enters, though both are the same object to a click.
+  const element = p => p && p.dot ? key(p) + '|dot' : key(p);
   // The [data-node-id] owner of a pick (keepsHover): node tiers, the sun's group, a card's end; names have none.
   const owner = p => p && (NODE.has(p.tier) || p.tier === 'core' || (p.tier === 'card' && p.id)) ? p.id : null;
 
@@ -25,10 +28,12 @@
   function create(test) { return { under: null, lastMouse: null, down: undefined, up: undefined, test: test || {} }; }
 
   // g: the graph's state as the handlers read it: { hoveredId, hoveredLinkId, diskState, isCoarse, pointerAtTravel,
-  // dragging, stale (the drawn frame's camera is not the camera now), overHovered(x, y) (links), sticky (sticky focus) }. A working copy is changed by the rules and returned:
-  // { hoveredId, hoveredLinkId, disk: the state setDisk is asked for, or null, changed }.
-  function begin(g) { return { hoveredId: g.hoveredId, hoveredLinkId: g.hoveredLinkId === undefined ? null : g.hoveredLinkId, diskState: g.diskState, disk: null, changed: false }; }
-  function finish(g, w) { w.changed = w.hoveredId !== g.hoveredId || w.hoveredLinkId !== (g.hoveredLinkId === undefined ? null : g.hoveredLinkId) || w.disk !== null; return w; }
+  // dragging, stale (the drawn frame's camera is not the camera now), focusHover (the hover is a keyboard stop's focus) }. A working copy is changed by the rules and returned:
+  // { hoveredId, hoveredLinkId, disk: the state setDisk is asked for, or null, focusHover, changed }.
+  function begin(g) { return { hoveredId: g.hoveredId, hoveredLinkId: g.hoveredLinkId === undefined ? null : g.hoveredLinkId, diskState: g.diskState, disk: null, focusHover: !!g.focusHover, changed: false }; }
+  function finish(g, w) { w.changed = w.hoveredId !== g.hoveredId || w.hoveredLinkId !== (g.hoveredLinkId === undefined ? null : g.hoveredLinkId) || w.disk !== null || w.focusHover !== !!g.focusHover; return w; }
+  // The mouse sets the hover: it is then no keyboard stop's focus, even on the object the focus had hovered.
+  const hover = (w, id) => { w.hoveredId = id; w.focusHover = false; };
   const setDisk = (w, state) => { w.diskState = state; w.disk = state; };
 
   // graph.js, pointerResting: the mouse within 1.5 px of where it rested when the camera last travelled.
@@ -48,20 +53,20 @@
   // The mouseleave of from's element, the mouse going to `to` (its relatedTarget; null: outside the chart).
   function leave(m, g, w, from, to) {
     const coarse = g.isCoarse;
-    if (NODE.has(from.tier)) { if (!coarse && !keepsHover(w, to)) w.hoveredId = null; }
-    else if (from.tier === 'name') { if ((!coarse || m.test.namesIgnoreCoarse) && !(m.test.keepOnNames && keepsHover(w, to))) w.hoveredId = null; }
+    if (NODE.has(from.tier)) { if (!coarse && !keepsHover(w, to)) hover(w, null); }
+    else if (from.tier === 'name') { if ((!coarse || m.test.namesIgnoreCoarse) && !(m.test.keepOnNames && keepsHover(w, to))) hover(w, null); }
     else if (from.tier === 'core') { if (w.diskState === 'peek' && !m.test.noPeekClose) setDisk(w, 'closed'); }
-    else if (from.tier === 'link') { if (!coarse) { w.hoveredLinkId = null; if (m.test.linkLeaveNoKeep || !keepsHover(w, to)) w.hoveredId = null; } }
+    else if (from.tier === 'link') { if (!coarse) { w.hoveredLinkId = null; if (m.test.linkLeaveNoKeep || !keepsHover(w, to)) hover(w, null); } }
   }
   // The mouseenter of to's element at (x, y).
   function enter(m, g, w, to, x, y) {
-    if (NODE.has(to.tier) || to.tier === 'name') { if (!g.isCoarse && !resting(m, g, x, y)) w.hoveredId = to.id; }
+    if (NODE.has(to.tier) || to.tier === 'name') { if (!g.isCoarse && !resting(m, g, x, y)) hover(w, to.id); }
     else if (to.tier === 'core') { if (!g.isCoarse && w.diskState === 'closed') setDisk(w, 'peek'); }
   }
   // The boundary events from what is under the mouse to `to`: leave, then enter.
   function transition(m, g, w, to, x, y) {
     const from = m.under;
-    if (key(from) === key(to)) { if (to) m.under = to; return; }
+    if (element(from) === element(to)) { if (to) m.under = to; return; }
     if (from) leave(m, g, w, from, to);
     if (to) enter(m, g, w, to, x, y);
     m.under = to;
@@ -87,9 +92,7 @@
     // the mouse's place). A frame in step with the camera is what the SVG page's DOM shows at the move: picked as usual
     // (so a press that does not pan, as on a name, moves on as before).
     if (!(g.dragging && g.stale) || m.test.dragRepick) transition(m, g, w, pick, x, y);
-    // Sticky focus (g.sticky): a link under the pointer is picked out wherever it is; the dots it passes are picked
-    // before it (pick.js), so no rule round the hovered object's centre (overHovered) is needed.
-    if (pick && pick.tier === 'link' && !g.dragging && !g.isCoarse && !resting(m, g, x, y)) w.hoveredLinkId = !g.sticky && g.overHovered && g.overHovered(x, y) ? null : pick.id;
+    if (pick && pick.tier === 'link' && !g.dragging && !g.isCoarse && !resting(m, g, x, y)) w.hoveredLinkId = pick.id;
     return finish(g, w);
   }
   // The mouse left the chart (the box, or onto something over it): what was under it is left. outside: it left the
@@ -167,20 +170,20 @@
   // press, a release outside the window): the move's buttons known (a number) and the main button not among them.
   function heldLost(buttons) { return typeof buttons === 'number' && !(buttons & 1); }
 
-  // ----- sticky focus (graph-gl.js, stickyFocus) -----
-  // s (the graph itself): { stickyFocus, focusHover, isCoarse, hoveredId, selectedId, selectedLinkId, linkPin }. The
-  // object whose links are drawn: without sticky focus, or while the hover is a keyboard stop's focus (focusHover: the
-  // keyboard's path as graph.js has it), graph.js's active object; with it the pinned list's owner while a link is
-  // selected, else the selected object, else the hovered one (so the mouse passing over other objects never swaps a
-  // selected object's links).
+  // ----- the selection's rules (graph-gl.js, stickyFocus) -----
+  // graph.js, linkOwnerId. s (the graph itself): { stickyFocus, focusHover, isCoarse, hoveredId, selectedId,
+  // selectedLinkId, linkPin }. The object whose links are drawn: a stop's while it has the focus (focusHover), so that Tab
+  // reaches them; else that of the list a selected link was chosen from (linkPin); else the selected object; else the
+  // hovered one. So the mouse passing over other objects never swaps a selected object's links. With the option off, the
+  // active object.
   function linkOwner(s) {
     if (!s.stickyFocus || s.focusHover) return s.isCoarse ? (s.selectedId || s.hoveredId) : (s.hoveredId || s.selectedId);
     if (s.selectedLinkId && s.linkPin != null) return s.linkPin;
     return s.selectedId || s.hoveredId;
   }
-  // An object chosen on the map (graph-gl.js, choose): 'pick' (select it where the camera is: sticky focus, the page
-  // offering onPick, and not the object already selected) or 'select' (open it: graph.js's onSelect).
+  // graph.js, choose: an object chosen on the map: 'pick' (selected where the camera is, the page's onPick) if it is not
+  // the selected one, else 'select' (opened: onSelect). With the option off, or a page without onPick, always 'select'.
   function chooseAction(sticky, id, selectedId, canPick) { return sticky && canPick && id !== selectedId ? 'pick' : 'select'; }
 
-  window.TauGLHover = { pressDragged, heldLost, chooseAction, linkOwner, create, move, out, frame, reset, press, release, cancel, click, boxClick, clickAction, pressFocus, cursorOf, key, owner, keepsHover, NODE, STOP };
+  window.TauGLHover = { pressDragged, heldLost, chooseAction, linkOwner, create, move, out, frame, reset, press, release, cancel, click, boxClick, clickAction, pressFocus, cursorOf, key, element, owner, keepsHover, NODE, STOP };
 })();

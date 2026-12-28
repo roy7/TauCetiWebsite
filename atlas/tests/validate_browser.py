@@ -185,7 +185,8 @@ def open_planet(page, planet_id, tap=False):
  map), else by its entry under "Definitions and results" in the open layer's panel: the published pages stop at the
  stars (since 2026-10-23)."""
  target=page.locator(('[data-node-id="%s"] .tau-hit' if PLANETS else '#inspector-content [data-item-id="%s"]')%planet_id).first
- target.tap() if tap else target.click()
+ # On the map a first click (tap) selects a planet where the camera is, and a second opens it.
+ for _ in range(2 if PLANETS else 1):target.tap() if tap else target.click()
 
 
 def first_planet(page, star):
@@ -394,7 +395,7 @@ def center_on(page,node_id):
 # each time, while another mark is what lies at its point's centre, for as long as no roadmap resolves into its layers.
 # True when the point is on top there, and still a point.
 POINT_IN_REACH="""async id => { const g=TauExplorer.graph,n=TauExplorer.getUniverse().byId.get(id),settle=()=>new Promise(done=>setTimeout(done,400));
- const on_top=()=>{const hit=document.querySelector('.tau-constellation[data-node-id="'+CSS.escape(id)+'"] .tau-hit');if(!hit)return false;
+ const on_top=()=>{const hit=document.querySelector('[data-node-id="'+CSS.escape(id)+'"] .tau-hit');if(!hit)return false;
   const b=hit.getBoundingClientRect(),top=document.elementFromPoint(b.left+b.width/2,b.top+b.height/2);return !!top&&top.closest('[data-node-id]')?.getAttribute('data-node-id')===id;};
  for(let k=g.overviewTransform().k,i=0;i<8;i++,k*=1.5){
   g.svg.interrupt();g.svg.call(g.zoom.transform,d3.zoomIdentity.translate(g.width/2-n.x*k,g.height/2-n.y*k).scale(k));await settle();
@@ -549,7 +550,8 @@ def check_overview(page,scope,touch=False):
    if spot is not None:
     page.mouse.move(5,5);page.wait_for_timeout(100);page.mouse.move(spot['x'],spot['y']);page.wait_for_timeout(300)
     hovered=page.evaluate("TauExplorer.graph.hoveredId")==spot['id']
-    page.mouse.click(spot['x'],spot['y'])
+    # A first click selects the roadmap where the camera is; a second opens it.
+    page.mouse.click(spot['x'],spot['y']);page.wait_for_timeout(300);page.mouse.click(spot['x'],spot['y'])
     try:page.wait_for_function("id => TauExplorer.getState().view==='roadmap' && TauExplorer.getState().id===id",arg=spot['id'],timeout=10000);opened=True
     except Exception:opened=False
     page.mouse.move(5,5)
@@ -712,6 +714,11 @@ def check_hover_links(page):
  own=page.evaluate("() => { const id=document.querySelector('.tau-label-galaxy:not(.is-fallback)').getAttribute('data-label-for'); const routes=Array.from(document.querySelectorAll('.tau-route')); const mine=routes.filter(r=>r.dataset.sourceArea===id||r.dataset.targetArea===id); return mine.length>0&&mine.every(r=>Number(r.getAttribute('opacity'))>=.5)&&routes.filter(r=>!mine.includes(r)).every(r=>Number(r.getAttribute('opacity'))===0); }")
  page.mouse.move(5,5);page.wait_for_timeout(200)
  record('Hovering an area heading reveals only that area\'s routes',own and page.evaluate("Array.from(document.querySelectorAll('.tau-route')).every(e=>Number(e.getAttribute('opacity'))===0)"))
+# The catalogue's open groups, and the group marked as the area the camera is in: a camera moved by hand marks the
+# area's group and opens or closes none.
+def catalogue_open_and_mark(page):
+ return page.evaluate("""(() => ({open:[...document.querySelectorAll('#catalogue details[open]>summary .label')].map(e=>e.textContent),
+  marked:[...document.querySelectorAll('#catalogue summary[aria-current] .label')].map(e=>e.textContent)}))()""")
 def check_zoom_journey(page,scope):
  # A continuous wheel zoom carries the reader from the universe into one
  # galaxy, one constellation and one star system, and the address follows.
@@ -723,21 +730,58 @@ def check_zoom_journey(page,scope):
  sectors=page.evaluate("TauExplorer.getUniverse().layout")=='sectors'
  aim=('[data-node-id=%s] .tau-hit'%json.dumps(ROADMAP)) if sectors else ('.tau-galaxy[data-node-id="%s"] .tau-galaxy-disc'%home)
  center_on(page,ROADMAP if sectors else home)
+ label=page.evaluate("TauExplorer.data.groups.find(g=>g.id===%s).label"%json.dumps(home))
+ # The reader opens another area's group by a click: the camera's journey neither closes it nor opens its own.
+ opened=page.locator('#catalogue details:not(.unmapped-index)').filter(has_not=page.locator('summary .label',has_text=label)).first
+ opened.locator('summary').click();page.wait_for_timeout(200)
+ before=catalogue_open_and_mark(page)['open']
+ record(scope+' a click opens a catalogue group before the journey',len(before)==1 and label not in before)
  # One notch at a time: a three-notch jump can reach a large neighbouring area's zoom before this one's, and then
  # this one's constellations, without the camera ever being in this area alone (2026-10-21, the atlas's Curves area).
  record(scope+' wheel zoom enters a galaxy',wheel_until(page,aim,-100,"TauExplorer.getState().view==='group' && TauExplorer.getState().id==='%s'"%home,attempts=24))
  page.wait_for_timeout(400)
+ record(scope+' the catalogue marks the area the camera entered and opens no group',catalogue_open_and_mark(page)=={'open':before,'marked':[label]})
  record(scope+' inside a galaxy its constellations resolve into stars',wheel_until(page,aim,-200,"(() => { const d=TauExplorer.graph.debugState(); return d.visible.resolved>0 && d.visible.stars>0; })()",attempts=6))
  # One real wheel notch at a time (deltaY 100): a three-notch jump can carry the
  # camera past the roadmap straight into a star, which is allowed.
  record(scope+' wheel zoom enters a roadmap constellation',wheel_until(page,'[data-node-id='+json.dumps(ROADMAP)+'] .tau-hit',-100,"TauExplorer.getState().view==='roadmap' && TauExplorer.getState().id==="+json.dumps(ROADMAP)+" && !TauExplorer.getState().layer",attempts=24))
  record(scope+' constellation names and star names are legible and disjoint',labels_are_clean(page) and names_are_unique(page))
+ record(scope+' in a constellation the catalogue marks its area and opens no group',catalogue_open_and_mark(page)=={'open':before,'marked':[label]})
+ # The status dialog, not drawn while closed, shows the place the camera reached when it opens.
+ page.locator('#stats-button').click();page.wait_for_timeout(200)
+ record(scope+' the status dialog opened after a camera move shows the roadmap in view',page.evaluate("document.getElementById('stats-dialog').open") and ' · 1 roadmaps · ' in page.locator('#stats-scope').inner_text())
+ page.locator('#close-stats').click();page.wait_for_timeout(200)
  record(scope+' wheel zoom enters a star system',wheel_until(page,'[data-node-id='+json.dumps(STAR)+'] .tau-hit',-300,"TauExplorer.getState().layer==="+json.dumps(STAR)+"",attempts=14))
  if PLANETS:record(scope+' a star system shows its planets',page.locator('.tau-planet').count()>0 and page.locator('.tau-orbit').count()>0)
  else:record(scope+' a layer opened up draws its star and no planets',page.locator('.tau-planet').count()==0 and page.locator('[data-node-id='+json.dumps(STAR)+']').count()>0)
+ record(scope+' in a star system the catalogue marks its area and opens no group',catalogue_open_and_mark(page)=={'open':before,'marked':[label]})
  page.screenshot(path=str(ROOT/('preview-'+scope.lower().replace(' ','-')+'-star-system.png')),animations='disabled')
  record(scope+' wheel zoom out returns to the roadmap',wheel_until(page,'#graph',300,"TauExplorer.getState().view==='roadmap' && !TauExplorer.getState().layer",attempts=14))
  record(scope+' wheel zoom out returns to the universe',wheel_until(page,'#graph',300,"TauExplorer.getState().view==='all'",attempts=20))
+ record(scope+' the catalogue marks no area at the universe and opens no group',catalogue_open_and_mark(page)=={'open':before,'marked':[]})
+ page.locator('#stats-button').click();page.wait_for_timeout(200)
+ record(scope+' the status dialog opened back at the universe shows every roadmap in the collection',page.evaluate("document.getElementById('stats-dialog').open") and page.locator('#stats-scope').inner_text().endswith(format(BUILD['terminalTargets'],',')+' tracked leaf layers'))
+ page.locator('#close-stats').click();page.wait_for_timeout(200)
+ # A search lists hits, with no mark; clearing it brings back the groups, with at most one mark.
+ page.fill('#search','prime');page.wait_for_timeout(300)
+ record(scope+' a search result list carries no area mark',page.evaluate("document.querySelectorAll('#catalogue [aria-current]').length")==0)
+ page.fill('#search','');page.wait_for_timeout(300)
+ record(scope+' the catalogue after a search marks at most one area',page.evaluate("document.querySelectorAll('#catalogue [aria-current]').length")<=1)
+ # The search rebuilt the list as main does: the group opened by the click is closed again.
+ if opened.evaluate('(e)=>e.open'):opened.locator('summary').click()
+def check_pinned_catalogue(page):
+ # With only pinned roadmaps shown, a roadmap unpinned leaves the catalogue at once, wherever the camera is.
+ title=page.evaluate("TauExplorer.data.roadmaps.find(r=>r.id==="+json.dumps(ROADMAP)+").title")
+ item='#catalogue .catalogue-item[title='+json.dumps(title)+']'
+ page.evaluate("TauExplorer.navigate({view:'roadmap',id:"+json.dumps(ROADMAP)+",layer:null,selected:"+json.dumps(ROADMAP)+",tab:'overview'})");page.wait_for_timeout(600)
+ if page.locator('.pin-button').get_attribute('aria-pressed')!='true':page.locator('.pin-button').click();page.wait_for_timeout(300)
+ page.locator('#activity-filter').select_option('pinned');page.wait_for_timeout(600)
+ page.evaluate("TauExplorer.navigate({view:'roadmap',id:"+json.dumps(ROADMAP)+",layer:null,selected:"+json.dumps(ROADMAP)+",tab:'overview'})");page.wait_for_timeout(600)
+ listed=page.locator(item).count()==1
+ page.locator('.pin-button').click();page.wait_for_timeout(800)
+ record('Unpinning a roadmap with only pinned roadmaps shown takes it out of the catalogue',listed and page.locator(item).count()==0)
+ page.locator('#activity-filter').select_option('all');page.wait_for_timeout(400)
+ page.evaluate("TauExplorer.navigate({view:'all',id:null,layer:null,selected:null})");page.wait_for_timeout(500)
 def check_paper_artefacts(page,scope):
  # Papers are artefacts on the rim of the roadmap they build on most: none at the
  # overview, all of a roadmap's papers once it is open, and each says whether it
@@ -773,6 +817,9 @@ def check_click_journey(page,scope):
  # can lie over it (2026-12). A reader brings it closer first: the camera centres on it at the scale the overview
  # opens at, closer still while something else is on top of its point, as long as it stays a point.
  record(scope+' a roadmap point can be picked out on the chart',page.evaluate(POINT_IN_REACH,ROADMAP))
+ # A first click selects the roadmap where the camera is, and a second travels into it.
+ page.locator('[data-node-id='+json.dumps(ROADMAP)+'] .tau-hit').click()
+ page.wait_for_function("TauExplorer.getState().selected==="+json.dumps(ROADMAP)+"");page.wait_for_timeout(300)
  page.locator('[data-node-id='+json.dumps(ROADMAP)+'] .tau-hit').click()
  page.wait_for_function("TauExplorer.getState().view==='roadmap' && TauExplorer.getState().id==="+json.dumps(ROADMAP)+"")
  # Wait for the zoom to arrive rather than a fixed half second: a GitHub runner draws a frame of the full atlas in
@@ -788,7 +835,11 @@ def check_click_journey(page,scope):
  # to another sector, its middle off the chart: the reader picks it out wherever it is in view.
  spot=page.evaluate("""() => { for (const h of document.querySelectorAll('.tau-link-hit')) for (const share of [.5,.4,.6,.3,.7,.2,.8,.1,.9]) { const p=h.getPointAtLength(h.getTotalLength()*share), m=h.getScreenCTM(), x=m.a*p.x+m.c*p.y+m.e, y=m.b*p.x+m.d*p.y+m.f; if (document.elementFromPoint(x,y)===h) return {x, y, source:h.dataset.source, target:h.dataset.target}; } return null; }""")
  record(scope+' a link can be picked out on the chart',spot is not None)
- page.mouse.click(spot['x'],spot['y']);page.wait_for_timeout(300)
+ # The camera's travel into the roadmap now follows a second click, so its last frames can still be due: the card is
+ # waited for rather than a fixed 300 ms.
+ page.mouse.click(spot['x'],spot['y'])
+ try:page.wait_for_function("() => document.querySelectorAll('.tau-link-card [data-end]').length===2",timeout=5000)
+ except PlaywrightTimeoutError:pass
  ends=page.evaluate("Array.from(document.querySelectorAll('.tau-link-card [data-end]')).map(e=>e.dataset.nodeId)")
  record(scope+' selecting a link names both of its ends',ends==[spot['source'],spot['target']] and page.locator('.tau-link.is-selected').count()==1)
  page.screenshot(path=str(ROOT/('preview-'+scope.lower().replace(' ','-')+'-link.png')),animations='disabled')
@@ -799,6 +850,8 @@ def check_click_journey(page,scope):
  page.evaluate("TauExplorer.navigate({view:'roadmap',id:"+json.dumps(ROADMAP)+",layer:null,selected:"+json.dumps(ROADMAP)+"})");page.wait_for_function("TauExplorer.getState().id==="+json.dumps(ROADMAP)+"");page.wait_for_timeout(500)
  page.mouse.move(5,5);page.wait_for_timeout(200)
  page.screenshot(path=str(ROOT/('preview-'+scope.lower().replace(' ','-')+'-constellation.png')),animations='disabled')
+ page.locator('[data-node-id='+json.dumps(STAR)+'] .tau-hit').click()
+ page.wait_for_function("TauExplorer.getState().selected==="+json.dumps(STAR)+"");page.wait_for_timeout(300)
  page.locator('[data-node-id='+json.dumps(STAR)+'] .tau-hit').click()
  page.wait_for_function("TauExplorer.getState().layer==="+json.dumps(STAR)+"");page.wait_for_timeout(500)
  record(scope+' clicking a star travels to its system and opens the layer',page.locator('#selection-kind').inner_text()=='Layer' and (page.locator('.tau-planet').count()>0)==PLANETS)
@@ -845,7 +898,7 @@ def check_refinements(page):
  # slashes too, so matching any slash also counts the links a promoted link map adds.
  record('Reviewed source refinements orbit their layer as planets',expected>0 and page.locator('.tau-planet[data-node-id^='+json.dumps(layer+'/')+']').count()==expected)
  record('Refinements are excluded from progress denominators',page.evaluate("([r,x]) => { const st=new Map(TauExplorer.data.stages.map(s=>[s.id,s])); return TauExplorer.progress.roadmapLeaves(r).every(id=>!(st.get(id)||{}).expansion) && TauExplorer.progress.stage(x).status==='unknown'; }",[roadmap,refinement]))
- page.locator('.tau-planet[data-node-id='+json.dumps(refinement)+'] .tau-hit').click();page.wait_for_timeout(400)
+ for _ in range(2):page.locator('.tau-planet[data-node-id='+json.dumps(refinement)+'] .tau-hit').click();page.wait_for_timeout(400)
  kind=pick['kind'][:1].upper()+pick['kind'][1:]+' · source refinement'
  record('A refinement planet explains its statement, sources and unchecked status',page.locator('#selection-kind').inner_text()==kind and ' '.join(page.locator('#inspector-content .detail-summary').first.inner_text().split()).startswith(' '.join(pick['statement'].split())[:40]) and page.locator('#inspector-content .reference-works a').count()>0 and 'unchecked' in page.locator('#inspector-content').inner_text())
  record('A layer lists its source decomposition beside its extracted targets',page.evaluate("l => { TauExplorer.openStage(l); return true; }",layer) and (page.wait_for_timeout(400) or True) and 'Source decomposition' in page.locator('#inspector-content').inner_text() and page.locator('#inspector-content .item-link[data-item-id^='+json.dumps(layer+'/')+']').count()==expected)
@@ -867,6 +920,7 @@ def check_catalogue_selection(page,scope,touch=False):
  if touch:item.scroll_into_view_if_needed();item.tap()
  else:item.click()
  page.wait_for_function("TauExplorer.getState().selected==="+json.dumps(ROADMAP)+"&&TauExplorer.getState().view==='roadmap'");page.wait_for_timeout(600)
+ record(scope+' a catalogue selection marks at most one area',page.evaluate("document.querySelectorAll('#catalogue [aria-current]').length")<=1)
  record(scope+' catalogue selection travels to the roadmap and names it once',page.locator('.tau-label[data-label-for='+json.dumps(ROADMAP)+']').count()==1 and names_are_unique(page) and page.evaluate("TauExplorer.graph.debugState().focus.id==="+json.dumps(ROADMAP)+""))
  page.screenshot(path=str(ROOT/('preview-'+scope.lower().replace(' ','-')+'-catalogue-selection.png')),animations='disabled')
  page.evaluate("TauExplorer.navigate({view:'all',id:null,layer:null,selected:null})");page.wait_for_timeout(500)
@@ -1011,7 +1065,7 @@ with sync_playwright() as p:
  record('A roadmap without status data has a blank progress indicator',page.evaluate("() => {const r=TauExplorer.data.roadmaps.find(r=>{const s=TauExplorer.progress.roadmap(r.id);return s.total>0&&s.unknown===s.total;});if(!r)return false;const node=TauExplorer.getGraph().nodes.find(n=>n.id===r.id);return node.progress===null && node.progressLabel===''}"))
  check_zoom_journey(page,'Desktop');check_click_journey(page,'Desktop')
  if PAPERS:check_paper_artefacts(page,'Desktop')
- check_catalogue_selection(page,'Desktop')
+ check_catalogue_selection(page,'Desktop');check_pinned_catalogue(page)
  if REFINED:check_refinements(page)
  if PROPOSALS:check_proposals(page)
  page.evaluate("TauExplorer.navigate({view:'all',id:null,layer:null,selected:null})");page.wait_for_timeout(500)
@@ -1036,7 +1090,7 @@ with sync_playwright() as p:
  record('ReductiveGroups has its Layer 9',bool(pinned_group))
  page.evaluate("TauExplorer.openItem('tauceti:TauCetiRoadmap/ReductiveGroups')");page.wait_for_timeout(600)
  record('Mathematical pinned group schemes remain visible',page.evaluate("id => TauExplorer.isMathematicalStage(id) && TauExplorer.getUniverse().byId.has(id) && TauExplorer.getUniverse().byId.get(id).label===TauExplorer.stageTitle(id)",pinned_group))
- page.locator('[data-node-id="'+pinned_group+'"] .tau-hit').click()
+ for _ in range(2):page.locator('[data-node-id="'+pinned_group+'"] .tau-hit').click();page.wait_for_timeout(300)
  page.wait_for_function("id => TauExplorer.getState().layer===id",arg=pinned_group);page.wait_for_timeout(400)
  record('Pinned group schemes show mathematics before progress controls',page.locator('.stage-description').is_visible() and page.evaluate("id => {const description=document.querySelector('.stage-description'),controls=document.querySelector('.progress-controls');return TauExplorer.stageSummary(id).length>60 && description && controls && description.compareDocumentPosition(controls)&Node.DOCUMENT_POSITION_FOLLOWING}",pinned_group))
  # Against TauLandmarks.build rather than TauExplorer.landmarks: the latter is what the atlas
@@ -1077,7 +1131,7 @@ with sync_playwright() as p:
  record('A stage without status data shows no badge and keeps its raw status',page.evaluate("TauExplorer.progress.stage(window.__blankStage).status==='unknown' && TauExplorer.graph.debugState().stars.find(n=>n.id===window.__blankStage).progress===null") and page.locator('#inspector .status-chip').count()==0)
  page.get_by_label('Layer status',exact=True).select_option('complete');page.get_by_label('Progress note',exact=True).fill('Browser test evidence')
  page.get_by_role('button',name='Save status',exact=True).click();page.wait_for_timeout(400)
- record('Local update persists and makes the star green',page.evaluate("TauExplorer.progress.stage(window.__blankStage).manual && TauExplorer.progress.stage(window.__blankStage).status==='complete'") and page.locator('#inspector .status-chip').inner_text().endswith('Complete') and page.locator('[data-node-id="'+S+'"]').get_attribute('data-progress')=='100')
+ record('Local update persists and makes the star green',page.evaluate("TauExplorer.progress.stage(window.__blankStage).manual && TauExplorer.progress.stage(window.__blankStage).status==='complete'") and page.locator('#inspector .status-chip').inner_text().endswith('Complete') and page.locator('.tau-star[data-node-id="'+S+'"]').get_attribute('data-progress')=='100')
  page.reload(wait_until='load');page.wait_for_function('!!window.TauExplorer');page.evaluate('() => TauExplorer.lazy.all()');page.wait_for_timeout(500)
  page.evaluate("id => { window.__blankStage=id; }",S)
  record('Progress survives reload',page.evaluate("TauExplorer.progress.stage(window.__blankStage).status==='complete'"))
@@ -1109,7 +1163,7 @@ with sync_playwright() as p:
  record('All roadmaps and all roadmap edges available',page.evaluate('TauExplorer.getGraph().nodes.length===%d && TauExplorer.getGraph().edges.length===%d'%(BUILD['roadmaps'],BUILD.get('roadmapEdges',1011))))
  record('All positions finite',page.evaluate("() => { const u=TauExplorer.getUniverse(); return [...u.galaxies,...u.constellations,...u.stars,...u.planets].every(n=>Number.isFinite(n.x)&&Number.isFinite(n.y)); }"))
  page.screenshot(path=str(ROOT/'preview-all.png'),animations='disabled')
- page.locator('.tau-label-galaxy').first.click();page.wait_for_timeout(500)
+ for _ in range(2):page.locator('.tau-label-galaxy').first.click();page.wait_for_timeout(500)
  record('Area heading opens its subject',page.evaluate("TauExplorer.getState().view==='group'") and page.locator('#selection-kind').inner_text()=='Subject')
  page.evaluate("TauExplorer.navigate({view:'all',id:null,layer:null,selected:null,origin:'all',unmapped:false})");page.wait_for_timeout(400)
  record('Universe has one galaxy per area with roadmaps',page.evaluate("TauExplorer.graph.debugState().counts.galaxies===%d"%BUILD['areasWithRoadmaps']))
@@ -1163,10 +1217,13 @@ with sync_playwright() as p:
   touch_swipe(mp,touch,(box['x']+20,box['y']+25),(box['x']+65,box['y']+65))
   record('One-finger pan does not open anything',mp.evaluate('TauExplorer.getState().view')==before=='all' and mp.evaluate('TauExplorer.getState().selected===null'))
   fit_all(mp,touch=True);center_on(mp,ROADMAP)
+  # A first tap selects the roadmap where the camera is, its panel taking the lower part of the screen; centred again in
+  # the chart left, a second tap travels into it.
+  mp.locator('[data-node-id='+json.dumps(ROADMAP)+'] .tau-hit').tap();mp.wait_for_timeout(300);center_on(mp,ROADMAP)
   mp.locator('[data-node-id='+json.dumps(ROADMAP)+'] .tau-hit').tap()
   mp.wait_for_function("TauExplorer.getState().view==='roadmap' && TauExplorer.getState().id==="+json.dumps(ROADMAP)+"");mp.wait_for_timeout(600)
   record('Phone tap enters a roadmap constellation',mp.evaluate("TauExplorer.graph.debugState().visible.stars>=10"))
-  mp.locator('[data-node-id='+json.dumps(STAR)+'] .tau-hit').tap()
+  for _ in range(2):mp.locator('[data-node-id='+json.dumps(STAR)+'] .tau-hit').tap();mp.wait_for_timeout(300)
   mp.wait_for_function("TauExplorer.getState().layer==="+json.dumps(STAR)+"");mp.wait_for_timeout(600)
   record('Phone tap enters a star system',(mp.locator('.tau-planet').count()>0)==PLANETS and mp.locator('#selection-kind').inner_text()=='Layer')
   planet=first_planet(mp,STAR)
@@ -1208,8 +1265,11 @@ with sync_playwright() as p:
   check_overview(mp,'Landscape phone',touch=True)
   mp.screenshot(path=str(ROOT/'preview-phone-landscape-overview.png'),animations='disabled')
   center_on(mp,ROADMAP)
-  mp.locator('[data-node-id='+json.dumps(ROADMAP)+'] .tau-hit').tap();mp.wait_for_function("TauExplorer.getState().view==='roadmap'");mp.wait_for_timeout(500)
-  mp.locator('[data-node-id='+json.dumps(STAR)+'] .tau-hit').tap();mp.wait_for_function("TauExplorer.getState().layer==="+json.dumps(STAR)+"");mp.wait_for_timeout(500)
+  mp.locator('[data-node-id='+json.dumps(ROADMAP)+'] .tau-hit').tap();mp.wait_for_timeout(300);center_on(mp,ROADMAP)
+  mp.locator('[data-node-id='+json.dumps(ROADMAP)+'] .tau-hit').tap()
+  mp.wait_for_function("TauExplorer.getState().view==='roadmap'");mp.wait_for_timeout(500)
+  for _ in range(2):mp.locator('[data-node-id='+json.dumps(STAR)+'] .tau-hit').tap();mp.wait_for_timeout(300)
+  mp.wait_for_function("TauExplorer.getState().layer==="+json.dumps(STAR)+"");mp.wait_for_timeout(500)
   open_planet(mp,first_planet(mp,STAR),tap=True)
   try:
    mp.locator(PLANET_MATH).first.wait_for(state='visible',timeout=10000);opened=True
@@ -1246,8 +1306,11 @@ with sync_playwright() as p:
    sp=sc.new_page();sp.on('pageerror',lambda e:errors.append('webkit: '+str(e)))
    sp.goto(url,wait_until='load');sp.wait_for_function('!!window.TauExplorer');sp.evaluate('() => TauExplorer.lazy.all()');sp.wait_for_timeout(600)
    center_on(sp,ROADMAP)
-   sp.locator('[data-node-id='+json.dumps(ROADMAP)+'] .tau-hit').tap();sp.wait_for_function("TauExplorer.getState().view==='roadmap'");sp.wait_for_timeout(600)
-   sp.locator('[data-node-id='+json.dumps(STAR)+'] .tau-hit').tap();sp.wait_for_function("TauExplorer.getState().layer==="+json.dumps(STAR)+"");sp.wait_for_timeout(600)
+   sp.locator('[data-node-id='+json.dumps(ROADMAP)+'] .tau-hit').tap();sp.wait_for_timeout(300);center_on(sp,ROADMAP)
+   sp.locator('[data-node-id='+json.dumps(ROADMAP)+'] .tau-hit').tap()
+   sp.wait_for_function("TauExplorer.getState().view==='roadmap'");sp.wait_for_timeout(600)
+   for _ in range(2):sp.locator('[data-node-id='+json.dumps(STAR)+'] .tau-hit').tap();sp.wait_for_timeout(300)
+   sp.wait_for_function("TauExplorer.getState().layer==="+json.dumps(STAR)+"");sp.wait_for_timeout(600)
    open_planet(sp,first_planet(sp,STAR),tap=True)
    try:
     sp.locator(PLANET_MATH).first.wait_for(state='visible',timeout=10000);opened=True

@@ -14,13 +14,12 @@ const load = files => { const context = vm.createContext({}); context.window = c
 const G = load(['atlas/src/gl/pass.js', 'atlas/src/gl/pick.js', 'atlas/src/gl/name-styles.js', 'atlas/src/gl/names.js', 'atlas/src/gl/links.js']);
 const P = G.TauGLPick;
 
-// graph.js's roadmapHitR and roadmapBeaconR (top level), and renderStars' hitR (a closure over k and coarse), as text.
+// graph.js's own radii (its top-level formulas), as text.
 function svgFormulas() {
   const src = readFileSync(join(ROOT, 'atlas/src/graph.js'), 'utf8');
+  const names = ['roadmapHitR', 'roadmapBeaconR', 'roadmapBeaconWidth', 'roadmapPointR', 'starHitR', 'starDotR'];
   const line = start => { const a = src.indexOf(start); assert.ok(a >= 0, start); return src.slice(a, src.indexOf('\n', a)); };
-  const code = line('  const roadmapHitR =') + '\n' + line('  const roadmapBeaconR =') + '\n'
-    + 'const starHitR = (d, k, coarse) => { ' + line('      const hitR = d =>').trim() + ' return hitR(d); };\n;({ roadmapHitR, roadmapBeaconR, starHitR })';
-  return vm.runInNewContext(code, {});
+  return vm.runInNewContext(names.map(name => line(`  const ${name} =`)).join('\n') + `\n;({ ${names.join(', ')} })`, {});
 }
 
 // A seeded random source (mulberry32), so that a failure can be replayed.
@@ -35,6 +34,8 @@ test('hit radii: pick.js equals graph.js on 10,000 random inputs', () => {
     assert.equal(P.roadmapHitR(r, spacing, resolved, k, coarse), svg.roadmapHitR(d, k, coarse), JSON.stringify({d, k, coarse}));
     assert.equal(P.roadmapBeaconR(r, unmapped, resolved, k), svg.roadmapBeaconR(d, k), JSON.stringify({d, k}));
     assert.equal(P.starHitR(r, nearest, k, coarse), svg.starHitR(d, k, coarse), JSON.stringify({d, k, coarse}));
+    assert.equal(P.starDotR(r, nearest, k, coarse), svg.starDotR(d, k, coarse), JSON.stringify({d, k, coarse}));
+    assert.equal(P.roadmapPointR(r, spacing, unmapped, resolved, k, coarse), svg.roadmapPointR(d, k, coarse), JSON.stringify({d, k, coarse}));
   }
 });
 
@@ -58,7 +59,7 @@ function frame(over = {}) {
 
 test('tiers: a name over a roadmap, a layer over its roadmap, a paper over a layer; the background is null', () => {
   const f = frame();
-  assert.deepEqual({...P.at(f, 100, 100)}, {id: 'c:a', kind: 'constellation', tier: 'roadmap', index: 0});
+  assert.deepEqual({...P.at(f, 100, 100)}, {id: 'c:a', kind: 'constellation', tier: 'roadmap', index: 0, dot: true});
   assert.equal(P.at(f, 110, 67).id, 'g:1', 'the name over the roadmap');
   assert.equal(P.at(f, 110, 87), null, 'a name that takes no pointer');
   assert.equal(P.at(f, 380, 400).id, 's:1', 'a layer over its resolved roadmap');
@@ -140,9 +141,10 @@ test('edges and order, exactly: the box\'s width, each disc tier at its radius, 
   // The sun: 2.1 r + .5, exactly (r 10: 21.5).
   const sun = frame({sun: {id: 'core', x: 800, y: 800, r: 10}});
   assert.equal(P.at(sun, 800, 821.5).id, 'core'); assert.equal(P.at(sun, 800, 821.6), null);
-  // An unmapped roadmap's dashed beacon: max(2.4, min(r, 3)) + 1/2 at k 1 (not 1.1/2): r 3, spacing 1 (hit 1.8 + .5).
+  // An unmapped roadmap's point: its dashed beacon's edge, max(2.4, min(r, 3)) + 1/2 at k 1 (not 1.1/2), which reaches past
+  // its hit (1.8), plus the band: r 3, spacing 1.
   const beacon = frame({lists: {roadmaps: [0], stars: [], artefacts: []}, roadmaps: {x: [300, 0], y: [300, 0], r: [3, 1], unmapped: [1, 0], spacing: [1, 1]}, disk: false, names: []});
-  assert.equal(P.at(beacon, 303.48, 300).id, 'c:a'); assert.equal(P.at(beacon, 303.52, 300), null);
+  assert.equal(P.at(beacon, 303.98, 300).id, 'c:a'); assert.equal(P.at(beacon, 304.02, 300), null);
   // A name over a paper; the right edge of a name's band is in (<=); of two names over each other the last wins.
   const names = [{x: 395, y: 460, w: 20, h: 14, fit: 1, id: 'g:1', kind: 'galaxy', takesPointer: true}, {x: 405, y: 462, w: 20, h: 14, fit: 1, id: 'g:2', kind: 'galaxy', takesPointer: true}];
   assert.equal(P.at(frame({names}), 400, 470).id, 'g:1', 'the name over the paper');
@@ -302,13 +304,13 @@ const TOUCH_FIXTURE = join(ROOT, 'atlas/tests/fixtures/gl/touch.json');
 const touch = JSON.parse(readFileSync(TOUCH_FIXTURE, 'utf8'));
 test('the touch fixture is of the shape this test reads (version 1)', () => assert.equal(touch.version, 1, 'fixture of another version: re-record with atlas/tests/record_gl_touch_fixture.py'));
 // The taps where GL and the SVG page differ (declared differences): knife-edge choices
-// between near boxes in the overview's dense middle (1 px snap offsets), a tap Blink moved off one mark onto another, a
-// tap it moved onto a field's name (names are not targets here); at the roadmap, taps inside a resolved roadmap's
-// drawn disc that Blink scores by the group's DOM box (disc and select ring) and re-hit-tests at the tap (nothing),
-// and one by the paper (touch-hits step 44).
+// between near boxes in the overview's dense middle (1 px snap offsets), a tap Blink moved off one mark onto another or
+// onto nothing, a tap it moved onto a field's name (names are not targets here); at the roadmap, taps inside a resolved
+// roadmap's drawn disc that Blink scores by the group's DOM box (disc and select ring) and re-hit-tests at the tap
+// (nothing), and one between two papers.
 const TOUCH_KNOWN = {
-  overview: ['281,393', '177,457', '105,497', '265,521', '257,529', '121,545', '241,545', '249,545', '153,553', '161,553', '169,553', '193,553', '233,553', '249,553', '153,561', '161,561', '169,561', '177,561', '265,561'],
-  roadmap: ['217,352', '109,580', '205,604', '205,616', '205,628']
+  overview: ['177,457', '105,497', '121,521', '129,529', '121,545', '193,553', '233,553', '265,553', '161,561', '257,561'],
+  roadmap: ['217,388', '289,424', '85,448', '289,520', '205,604', '193,616', '205,616', '205,628']
 };
 function touchReplay(c, test) {
   const input = {...inputOf(c), ...(test ? {test} : {})}, rows = new Map(c.cover);
@@ -334,7 +336,7 @@ test('touch fixture: the SVG phone page\'s taps, as GL adjusts them, land where 
     counts[c.name] = [compared - differ.length, compared];
     assert.deepEqual(differ, TOUCH_KNOWN[c.name], `${c.name}: the taps that differ`);
   }
-  assert.deepEqual(counts, {overview: [494, 513], roadmap: [740, 745]});
+  assert.deepEqual(counts, {overview: [503, 513], roadmap: [737, 745]});
 });
 
 test('touch fixture controls: an 18 or 22 px square, the distance alone, each change some tap', () => {
@@ -454,12 +456,13 @@ test('fixture: the link tier equals the SVG page\'s picks at the recorded points
 });
 
 // ----- the live tier -----
-test('live tier: the halo\'s nominal radius, visible at the pick\'s time, over papers; the last placed wins; present by clock', () => {
-  const shown = new Set(['k1', 'k2']);
-  const live = {stars: [{key: 'k1', x: 405, y: 470, r: 5.5, url: 'u1'}, {key: 'k2', x: 408, y: 470, r: 5.5, url: 'u2'}, {key: 'k3', x: 600, y: 600, r: 11, url: 'u3'}], keys: new Set(['k1', 'k2', 'k3']), visible: k => shown.has(k)};
+test('live tier: the halo\'s nominal radius, visible at the pick\'s time, under papers; the last placed wins; present by clock', () => {
+  const shown = new Set(['k0', 'k1', 'k2']);
+  const live = {stars: [{key: 'k0', x: 405, y: 470, r: 5.5, url: 'u0'}, {key: 'k1', x: 705, y: 670, r: 5.5, url: 'u1'}, {key: 'k2', x: 708, y: 670, r: 5.5, url: 'u2'}, {key: 'k3', x: 600, y: 600, r: 11, url: 'u3'}], keys: new Set(['k0', 'k1', 'k2', 'k3']), visible: k => shown.has(k)};
   const f = frame({live});
-  assert.deepEqual({...P.at(f, 405, 470)}, {id: 'k2', kind: 'live', tier: 'live', index: 1, url: 'u2'}, 'over the paper; the later star wins');
-  assert.equal(P.at(f, 405 - 5.4, 470).id, 'k1');
+  assert.equal(P.at(f, 405, 470).tier, 'artefact', 'the paper lies over the star (#66)');
+  assert.deepEqual({...P.at(f, 705, 670)}, {id: 'k2', kind: 'live', tier: 'live', index: 2, url: 'u2'}, 'the later star wins');
+  assert.equal(P.at(f, 705 - 5.4, 670).id, 'k1');
   assert.equal(P.at(f, 600 + 10.9, 600), null, 'a faded star is passed over');
   shown.add('k3');
   assert.equal(P.at(f, 600 + 10.9, 600).id, 'k3');
