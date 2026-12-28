@@ -128,7 +128,8 @@ test('the map copy: the blit when a check asks for it; a refused blit reported, 
 function stateful() {
   const c = vm.createContext({performance: {now: () => 1000}}), diskAt = [];
   c.window = c;
-  for (const file of ['context', 'camera', 'scene', 'disk', 'graph-gl']) vm.runInContext(readFileSync(join(ROOT, `atlas/src/gl/${file}.js`), 'utf8'), c);
+  // The renderer's files in the page's order (build.py).
+  for (const [, file] of readFileSync(join(ROOT, 'atlas/scripts/build.py'), 'utf8').matchAll(/"GL_[A-Z]+": "(src\/gl\/[^"]+)"/g)) vm.runInContext(readFileSync(join(ROOT, 'atlas', file), 'utf8'), c);
   const g = Object.create(c.TauGraphGL.prototype);
   Object.assign(g, {
     universe: {byId: new Map([['a', {}]]), starEdges: [{}, {}], constellationEdges: [{}], disk: {outer: 50}, guides: {inner: 20}},
@@ -160,7 +161,8 @@ test('a closed disk restored while it opens is closed at once and stays closed, 
 
 test('no landed counts leave no owners and no clouds, whether given again, restored or with a new universe', () => {
   const {g, c} = stateful(), packed = [], universe = {byId: new Map([['a', {id: 'a', x: 1, y: 2, starIds: ['s']}]]), constellations: [], starEdges: [], constellationEdges: []};
-  c.TauGLScene.pack = () => ({}); c.TauGLScene.packLanded = (u, owners) => { packed.push(JSON.stringify([...owners])); return {}; };
+  for (const name of Object.keys(c.TauGLScene)) if (name.startsWith('pack')) c.TauGLScene[name] = () => ({});
+  c.TauGLScene.packLanded = (u, owners) => { packed.push(JSON.stringify([...owners])); return {}; };
   Object.assign(g, {universe, scene: {}, lost: true, landedOwners: new Map()});
   const none = JSON.parse(JSON.stringify(g.captureState())), counted = () => { g.setLanded({a: 3}); assert.equal(g.landedOwners.get('a'), 3); assert.equal(packed.at(-1), '[["a",3]]'); };
   const empty = how => { assert.equal(g.landedOwners.size, 0, how); assert.equal(packed.at(-1), '[]', how); };
