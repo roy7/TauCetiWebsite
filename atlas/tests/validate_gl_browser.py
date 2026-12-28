@@ -3835,6 +3835,19 @@ def live_part(browser):
                       for (let dy = -R; dy <= R; dy += 5) for (let dx = -R; dx <= R; dx += 5) if (dx * dx + dy * dy <= R * R) out.push([s.x + dx, s.y + dy]); }); return out; }""")
                 main = {}
                 result = mark_compare(name, svg, gl, kind=LIVE_KIND, own=True, focus=focus, pics=main)
+                # Under reduced motion no star flares: at the overview under 200 pixels are compared, and their mean goes
+                # with where the stars' places (the data) fall within a pixel (blue 2.0-3.9 at the same drawing). So the
+                # mean of four such placements is judged: the camera moved by parts of a pixel, each picture weighed by its
+                # compared pixels.
+                if focus is not None and label == 'reduced motion':
+                    results = [result]
+                    for dx, dy in ((.25, .5), (.5, .75), (.75, .25)):
+                        live_at(svg, gl, items, ages, {**camera, 'x': camera['x'] + dx, 'y': camera['y'] + dy})
+                        results.append(mark_compare('%s, moved %s, %s px' % (name, dx, dy), svg, gl, kind=LIVE_KIND, own=True, focus=[[x + dx, y + dy] for x, y in focus]))
+                    sizes = [q['size'][1] for q in results]
+                    result = {'mean': [round(sum(q['mean'][i] * n for q, n in zip(results, sizes)) / sum(sizes), 4) for i in range(3)], 'size': [4, sum(sizes)],
+                              **{k: round(sum(q[k] for q in results), 1) for k in ('light svg', 'light gl')}, 'each': [q['mean'] for q in results]}
+                    live_at(svg, gl, items, ages, camera)
                 print('VALUES', name, json.dumps(result), flush=True)
                 kind = 'Small live' if cname == 'overview' else 'Live'
                 record('Screenshot %s within the %s thresholds (%s)' % (name, kind, ', '.join('%s <= %s' % item for item in limits(kind).items())), passes(result, kind), result)
