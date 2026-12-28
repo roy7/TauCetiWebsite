@@ -1025,6 +1025,61 @@ def mark_compare(name, svg, gl, svg_hide=None, keep=True, kind=ALL_MARKS, focus=
     return result
 
 
+# The routes of an area, their widths and colour, for route_lines.
+AREA_ROUTES = """area => { const c = d3.color('#6f8496'); return { colour: [c.r, c.g, c.b], routes: TauExplorer.getUniverse().routes.filter(r => r.source === area || r.target === area)
+  .map(r => ({ path: String(r.path).match(/-?\\d*\\.?\\d+(?:e[-+]?\\d+)?/gi).map(Number), width: .7 + Math.min(1, Math.log1p(r.dependencies) * .18) })) }; }"""
+
+
+def route_lines(gl, area, camera):
+    """GL's routes against their exact curves, without the SVG page: for each route in view, away from the others (7 px)
+    and the chart's edge, its light per px of length over width x opacity (.6) x its colour's difference from what lies
+    under it, and how far the light's middle lies across from the curve (px). [(light, offset, px measured)]"""
+    settle(gl, 300, quiet=True)
+    a = shot(gl); gl.evaluate(MARKS_GL, [False, ['strokes']]); settle(gl, 300, quiet=True)
+    base = shot(gl); gl.evaluate(MARKS_GL, [True, ['strokes']]); settle(gl, 300, quiet=True)
+    data = gl.evaluate(AREA_ROUTES, area)
+    own, (h, w) = (a - base).mean(axis=2), a.shape[:2]
+    full = .6 * (np.mean(data['colour']) - np.median(base.mean(axis=2)))
+    def curve(p, t):
+        t = t[:, None]; u = 1 - t
+        return (u ** 3 * p[0] + 3 * u * u * t * p[1] + 3 * u * t * t * p[2] + t ** 3 * p[3]) * camera['k'] + [camera['x'], camera['y']]
+    inside = lambda q, m: (q[:, 0] > m) & (q[:, 0] < w - m) & (q[:, 1] > m) & (q[:, 1] < h - m)
+    lines = []
+    for r in data['routes']:
+        p, t = np.array(r['path']).reshape(4, 2), np.linspace(0, 1, 40001)
+        near = np.nonzero(inside(curve(p, t), -300))[0]
+        if len(near):
+            q = curve(p, np.linspace(t[max(0, near[0] - 1)], t[min(len(t) - 1, near[-1] + 1)], 8001)); q = q[inside(q, 8)]
+            if len(q) > 1:
+                lines.append((r['width'], q))
+    def at(x, y):  # bilinear, x and y in px of the picture (a pixel's middle at .5)
+        x, y = x - .5, y - .5; i, j = np.floor(x).astype(int), np.floor(y).astype(int); f, g = x - i, y - j
+        return own[j, i] * (1 - f) * (1 - g) + own[j, i + 1] * f * (1 - g) + own[j + 1, i] * (1 - f) * g + own[j + 1, i + 1] * f * g
+    across, out = np.arange(-4, 4.01, .1), []
+    for n, (width, q) in enumerate(lines):
+        s = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(q, axis=0).T))]); steps = np.arange(0, s[-1], 1.)
+        if len(steps) < 100:
+            continue
+        x, y = np.interp(steps, s, q[:, 0]), np.interp(steps, s, q[:, 1])
+        tx, ty = np.gradient(x), np.gradient(y); size = np.hypot(tx, ty); nx, ny = -ty / size, tx / size
+        alone = np.ones(len(steps), bool)
+        for m, (_, other) in enumerate(lines):
+            if m != n:
+                o = other[::max(1, len(other) // 600)]
+                alone &= np.hypot(o[:, :1] - x, o[:, 1:] - y).min(axis=0) > 7
+        if alone.sum() < 100:
+            continue
+        profile = np.array([at(x[alone] + nx[alone] * v, y[alone] + ny[alone] * v).mean() for v in across])
+        out.append((round(float(profile.sum() * .1 / (width * full)), 3), round(float((profile * across).sum() / (profile.sum() or 1e-9)), 3), int(alone.sum())))
+    return out
+
+
+# A route's light within a tenth of what it should be (measured 1.02 to 1.05, the same on the GPU and in software; 20% wider
+# about 1.25), its middle within .3 px of the curve (a piece may lie .25 px off, scene.js ROUTE_SAG).
+def lines_hold(lines):
+    return len(lines) > 0 and all(abs(light - 1) <= .1 and abs(offset) <= .3 for light, offset, _ in lines)
+
+
 def marks_page(browser, viewport, ratio=1):
     pages = []
     for renderer in ('svg', 'gl'):
@@ -1061,6 +1116,10 @@ def marks(browser, group=None):
         record('Marks: the GL page draws with GL', drawing(gl) == 'gl', gl.evaluate("() => TauExplorer.renderer"))
 
     def pair(name, camera, highlight=None, controls=(), kind=ALL_MARKS, focus=None, looks=(), switches=(), own=False, per_route=False):
+        # In software the SVG page is no reference for the deep routes: Skia's rasteriser there draws stretches of some of
+        # these lines, millions of px long, up to 2.7 times as bright as their width and colour give (2026-12-28; on a GPU
+        # 1.03 to 1.05, as GL in both). The pictures' figures are kept, not judged; route_lines judges GL in both.
+        judge = record if gpu or not per_route else (lambda check, ok, result=None: numbers.__setitem__('not judged in software: ' + check, [bool(ok), result]))
         for page in (svg, gl):
             page.evaluate("id => { TauExplorer.graph.select(id); }", highlight)
             camera_to(page, camera)
@@ -1082,7 +1141,7 @@ def marks(browser, group=None):
             route_pixels = int((np.abs(pics['a'] - shot(svg)).max(axis=2) > 2).sum())
             style.evaluate("e => e.remove()"); settle(svg, 300, quiet=True)
             per_route_pixel(result, route_pixels)
-        record(within(name), passes(result, name), result)
+        judge(within(name), passes(result, name), result)
         # The controls change one page only: the other page's pictures are the camera's own (the same arrays as taking
         # them again; fewer pictures).
         svg_pair, gl_pair = (pics['a'], pics['base_svg']), (pics['b'], pics['base_gl'])
@@ -1090,7 +1149,7 @@ def marks(browser, group=None):
             control = mark_compare('Control %s, %s' % (name, label), svg, gl, hide, keep=False, kind=kind, focus=points, own=own, own_mask=pics.get('own_mask'), keep_gl=gl_pair)
             if per_route:
                 per_route_pixel(control, route_pixels)
-            record('Control %s, %s fails the thresholds of its camera' % (name, label), not passes(control, name), control)
+            judge('Control %s, %s fails the thresholds of its camera' % (name, label), not passes(control, name), control)
         # GL's own look changed a little (graph-gl.js, testLooks: beacon radius, stroke width, stroke opacity): caught.
         # (A third element False: measured only, for a change too faint for the camera's thresholds.)
         for label, factors, *checked in looks:
@@ -1102,13 +1161,22 @@ def marks(browser, group=None):
             if checked and not checked[0]:
                 numbers['%s: %s (measured only; as drawn: %s)' % (name, label, json.dumps(result))] = control
             else:
-                record('Control %s, %s fails the thresholds of its camera' % (name, label), not passes(control, name), control)
+                judge('Control %s, %s fails the thresholds of its camera' % (name, label), not passes(control, name), control)
         # A switch of the GL renderer's own for the checks (graph-gl.js: testPointsOnly, the old path): caught.
         for label, prop in switches:
             gl.evaluate("p => { const g = TauExplorer.graph; g[p] = true; g.render(); }", prop)
             control = mark_compare('Control %s, %s' % (name, label), svg, gl, None, keep=False, kind=kind, focus=points, own=own, keep_svg=svg_pair)
             gl.evaluate("p => { const g = TauExplorer.graph; g[p] = false; g.render(); }", prop)
-            record('Control %s, %s fails the thresholds of its camera' % (name, label), not passes(control, name), control)
+            judge('Control %s, %s fails the thresholds of its camera' % (name, label), not passes(control, name), control)
+        if per_route:
+            lines = route_lines(gl, highlight, camera)
+            record(name + ': each of GL\'s routes in view has its light within 10%% and its middle within .3 px of its curve (%d routes)' % len(lines), lines_hold(lines), lines)
+            gl.evaluate("() => { const g = TauExplorer.graph; g.testLooks = [1, 1.2, 1]; g.render(); }")
+            wider = route_lines(gl, highlight, camera)
+            gl.evaluate("() => { const g = TauExplorer.graph; g.testLooks = null; g.render(); }")
+            record(name + ': control, GL strokes 20% wider fail that', not lines_hold(wider), wider)
+            moved = route_lines(gl, highlight, {**camera, 'x': camera['x'] + 1, 'y': camera['y'] + 1})
+            record(name + ': control, curves 1 px right and down fail that', not lines_hold(moved), moved)
         return result
     # The route that bends most, at scale 900 where it bends most: its pieces follow the curve (scene.js, ROUTE_SAG).
     route = cams['route']
