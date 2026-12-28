@@ -1597,8 +1597,18 @@ def names_controls(browser):
     ctx_svg.close(); ctx_gl.close()
 
 
-# Every candidate line's GL width against getComputedTextLength in a scratch group at scale(1), in the SVG page.
-GL_WIDTHS = """() => TauExplorer.graph.nameWidths()"""
+# Every candidate line's GL width against getComputedTextLength of that line in the SVG page, each name written in a
+# scratch group as graph.js writes it (renderLabels). Not graph.js's widthCache: that has one width per size and text
+# whatever the style, so where an area and a roadmap share a line ("cohomology", 2026-12-28) the width of the one measured
+# first (an area's letters are .2 px apart) stands for both.
+GL_WIDTHS = """() => { const g = TauExplorer.graph; g.render(); const st = g.nameState, m = g.measure, out = [];
+  for (let i = 0; i < st.count; i++) { const r = st.records[i]; out.push({ kind: r.kind, font: r.font, field: !!r.field, landmark: !!r.landmark, lines: r.lines.map(l => m.texts[l]), widths: r.lines.map(l => m.width(r.face, l)) }); }
+  return out; }"""
+SVG_WIDTHS = """names => { const g = TauExplorer.graph, scratch = g.layers.label.append('g').attr('visibility', 'hidden');
+  const spans = names.map(n => { const text = scratch.append('g').attr('class', 'tau-label tau-label-' + n.kind).classed('is-field', n.field).classed('is-landmark', n.landmark)
+    .attr('transform', `scale(${1 / g.transform.k})`).append('text').attr('font-size', n.font);
+    return n.lines.map(line => text.append('tspan').attr('x', 0).text(line).node()); });
+  const out = spans.map(list => list.map(span => span.getComputedTextLength())); scratch.remove(); return out; }"""
 # Each cell's advance in the raster (device px) over the atlas's scale, against the CSS width measured for its line.
 GL_RASTER = """() => { const g = TauExplorer.graph, a = g.textAtlas, m = g.measure, L = TauGLTextAtlas.LINE_BITS, out = [];
   a.alloc.cells.forEach((c, key) => { if (c.raster && c.page >= 0) out.push(Math.abs(c.raster.advance / a.scale - m.rawWidth(m.faceOf(c.raster.row, c.raster.size), key % L))); });
@@ -1610,18 +1620,21 @@ GL_RASTER = """() => { const g = TauExplorer.graph, a = g.textAtlas, m = g.measu
 NAME_WIDTH_LIMIT = .35
 
 
+def line_widths(svg, gl):
+    """(kind, size and line; GL's width; the SVG's) of every line of the names considered at the cameras the pages are at."""
+    names = gl.evaluate(GL_WIDTHS)
+    theirs = svg.evaluate(SVG_WIDTHS, names)
+    return [('%s %g|%s' % (n['kind'], n['font'], line), w, s) for n, own in zip(names, theirs) for line, w, s in zip(n['lines'], n['widths'], own)]
+
+
 def names_widths(svg, gl, setup, ratio):
     """At four cameras and ratios 1, 1.25, 1.5 and 2 (the ratio here: the page's), GL's widths against the SVG's
-    getComputedTextLength (graph.js's own, read from its widthCache after a full measure)."""
+    getComputedTextLength of the same line in the same style (SVG_WIDTHS)."""
     worst, over, lines = 0., [], 0
     for label in ('overview', 'largest sector', 'area', 'roadmap'):
         camera = setup['cameras'][label]
         names_at(svg, camera); names_at(gl, camera)
-        widths = gl.evaluate(GL_WIDTHS)
-        theirs = svg.evaluate("keys => { const c = TauExplorer.graph.widthCache; return keys.map(k => c.has(k) ? c.get(k) : null); }", [k for k, w in widths])
-        for (key, w), s in zip(widths, theirs):
-            if s is None:
-                continue
+        for key, w, s in line_widths(svg, gl):
             lines += 1
             d = abs(w - s)
             worst = max(worst, d)
@@ -1636,10 +1649,8 @@ def names_widths(svg, gl, setup, ratio):
         return
     gl.evaluate("() => { TauExplorer.graph.testNameLooks = { widths: 1.03 }; TauExplorer.graph.render(); }")
     names_at(gl, setup['cameras']['roadmap'])
-    widths = gl.evaluate("() => { const g = TauExplorer.graph, m = g.measure, st = g.nameState, out = []; for (let i = 0; i < st.count; i++) { const r = st.records[i]; r.lines.forEach((l, j) => out.push([r.font + (r.kind === 'card' && j === 0 ? 'u' : 'n') + '|' + m.texts[l], m.width(r.face, l)])); } return out; }")
+    control = max([abs(w - s) for key, w, s in line_widths(svg, gl)] or [0])
     gl.evaluate("() => { TauExplorer.graph.testNameLooks = null; TauExplorer.graph.render(); }")
-    theirs = svg.evaluate("keys => { const c = TauExplorer.graph.widthCache; return keys.map(k => c.has(k) ? c.get(k) : null); }", [k for k, w in widths])
-    control = max([abs(w - s) for (k, w), s in zip(widths, theirs) if s is not None] or [0])
     record('Names: control, widths 3% wider fail the width check', control > NAME_WIDTH_LIMIT, round(control, 3))
 
 
