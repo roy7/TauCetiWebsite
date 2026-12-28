@@ -30,7 +30,7 @@ HOOK = """(() => { window.__clicks = []; const keep = e => { e.stopPropagation()
     window.addEventListener(t, keep, true);
   const idOf = r => { if (!r) return null; if (r.matches && r.matches('g.tau-label')) return 'name:' + r.getAttribute('data-label-for'); const d = r.__data__;
     if (d && d.id) return d.id; const c = r.getAttribute('class') || ''; return /tau-core/.test(c) ? 'core' : null; };
-  window.addEventListener('click', e => { const r = e.target.closest && e.target.closest('[tabindex], g.tau-label');
+  window.addEventListener('click', e => { const r = e.target.closest && e.target.closest('[tabindex], .tau-proxy, g.tau-label');
     window.__clicks.push({ x: e.clientX, y: e.clientY, id: idOf(r) }); keep(e); e.preventDefault(); }, true); })();"""
 
 # Where the page's controls lie over the box: per row of box px (y), the runs [x0, x1) whose middle point's topmost

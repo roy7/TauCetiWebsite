@@ -8,7 +8,7 @@
   'use strict';
   const { DISK_PEEK, DISK_TIMES } = window.TauGLCamera;
   const BACKGROUND = [11 / 255, 16 / 255, 22 / 255];
-  const LABEL = 'Interactive mathematics universe. Tab to an object and press Enter to open it.';
+  const LABEL = 'Interactive mathematics universe. Tab to an object and press Enter to select it, and Enter again to open it.';
   const SVG_NS = 'http://www.w3.org/2000/svg';
   // A context lost for longer than this is given up for the SVG renderer.
   const LOSS_GRACE_MS = 2000;
@@ -210,6 +210,10 @@
       // what it returns is applied (applyHover, clicked). Mouse events only: a tap's compatibility events hover and click
       // as in SVG, a finger's drag gives none.
       this.hover = TauGLHover.create(this.testHover);
+      // The selection's rules (graph.js: linkOwnerId, choose): a click selects, the selected object's links stay while the
+      // mouse passes over others; focusHover: the hover is a keyboard stop's focus; linkPin: the object whose list a
+      // selected link was chosen from. window.TauGLStickyFocus = false (before the graph is made) switches them off.
+      this.stickyFocus = window.TauGLStickyFocus !== false; this.focusHover = false; this.linkPin = null;
       // The tooltip (tooltip.js, 6), fed what is under the mouse after each move and frame.
       this.tooltip = TauGLTooltip.create();
       // On the window, in the capture phase, from the constructor: before d3-zoom's own per-gesture listener, which stops
@@ -360,7 +364,7 @@
 
     // ----- hover, clicks, cursor -----------------------------------------------------------------------------
     // The graph's state as the hover rules read it.
-    hoverView() { return { hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId, diskState: this.diskState, isCoarse: this.isCoarse, pointerAtTravel: this.pointerAtTravel, dragging: !!this.dragging, stale: this.frameStale(), overHovered: this.overHoveredFn || (this.overHoveredFn = (x, y) => this.overHovered(x, y)), sticky: !!this.stickyFocus }; }
+    hoverView() { return { hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId, diskState: this.diskState, isCoarse: this.isCoarse, pointerAtTravel: this.pointerAtTravel, dragging: !!this.dragging, stale: this.frameStale(), focusHover: !!this.focusHover }; }
     // A press, release or click picks against the chart as it is, as the SVG page's hit test does at the event: when the
     // last drawn frame lags the camera (a travel's step came after it) the frame is drawn now; when the box was laid out
     // at another size since the last fit (a panel opened beside the chart by a double click's first click, the box's
@@ -379,27 +383,19 @@
     }
     // Whether the last drawn frame (what picking reads) lags the camera: a pan's move came after it.
     frameStale() { const c = this.pickInput && this.pickInput.camera, t = this.transform; return !!c && (c.x !== t.x || c.y !== t.y || c.k !== t.k); }
-    // graph.js, overHovered (2345-2352), copied as it is (no fit term): whether the client point is over the hovered
-    // object, at least ten pixels round its centre; the box's place is the frame's (frameRect).
-    overHovered(clientX, clientY) {
-      const node = this.hoveredId && this.universe ? this.universe.byId.get(this.hoveredId) : null;
-      if (!node || !Number.isFinite(node.x)) return false;
-      const box = this.frameRect || this.container.getBoundingClientRect(), t = this.transform;
-      return Math.hypot(clientX - (box.left + node.x * t.k + t.x), clientY - (box.top + node.y * t.k + t.y)) <= Math.max((node.r || 0) * t.k, 10) + 2;
-    }
     // What the machine returned: the hover set (and a frame), the disk peeked or closed; the cursor follows what is under.
     applyHover(w) {
       if (w && w.changed) {
-        if (w.hoveredId !== this.hoveredId || w.hoveredLinkId !== this.hoveredLinkId) { if (w.hoveredId !== this.hoveredId) this.focusHover = false; this.hoveredId = w.hoveredId; this.hoveredLinkId = w.hoveredLinkId; this.scheduleRender(); }
+        if (w.hoveredId !== this.hoveredId || w.hoveredLinkId !== this.hoveredLinkId || w.focusHover !== !!this.focusHover) { this.focusHover = w.focusHover; this.hoveredId = w.hoveredId; this.hoveredLinkId = w.hoveredLinkId; this.scheduleRender(); }
         if (w.disk) this.setDisk(w.disk);
       }
       const cursor = TauGLHover.cursorOf(this.hover.under);
       if (cursor !== this.cursorShown) { this.canvas.style.cursor = cursor; this.cursorShown = cursor; }
     }
-    // An object chosen on the map (a click, a tap, Enter on its stop; not the card's ends, which open theirs at once):
-    // with sticky focus one not yet selected is only selected where the camera is (the page's onPick), the selected one
-    // opened (onSelect: the page travels to it); without, onSelect as graph.js (hover.js, chooseAction).
-    choose(node, pointer) {
+    // graph.js, choose: an object chosen on the map (a click, a tap, Enter on its stop; not the card's ends, which open
+    // theirs at once): one not yet selected is only selected where the camera is (the page's onPick), the selected one
+    // opened (onSelect: the page travels to it); hover.js, chooseAction.
+    choose(node) {
       if (!node) return;
       const how = TauGLHover.chooseAction(this.stickyFocus, node.id, this.selectedId, !!this.options.onPick);
       if (how === 'pick') {
@@ -409,7 +405,7 @@
     // A click's action (hover.js, clickAction), as graph.js's handlers act.
     clicked(action) {
       if (!action || !this.universe) return;
-      if (action.select !== undefined) this.choose(this.universe.byId.get(action.select), true);
+      if (action.select !== undefined) this.choose(this.universe.byId.get(action.select));
       else if (action.zoomTo !== undefined) this.zoomTo(action.zoomTo);
       else if (action.toggleDisk) this.toggleDisk();
       else if (action.open !== undefined) { if (action.open) window.open(action.open, '_blank', 'noopener'); }

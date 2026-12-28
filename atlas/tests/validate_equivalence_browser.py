@@ -1066,10 +1066,10 @@ class Side:
         # files are not routed through Python.
         ctx.route(re.compile(r'^(?!' + re.escape(origin) + r'/)'), lambda route: route.abort())
         ctx.add_init_script(INFLIGHT)
-        # GL mode: GL's sticky focus and live names off (graph-gl.js, stickyFocus, liveNames): GL must follow the SVG renderer's
+        # GL mode: GL's live names and feel options off (graph-gl.js, liveNames): GL must follow the SVG renderer's
         # rules here. The SVG page reads nothing of it. Not set without --renderers, which runs as it always has.
         if RENDERERS:
-            ctx.add_init_script('window.TauGLStickyFocus = false; window.TauGLLiveNames = false; ' + FEEL_OFF)
+            ctx.add_init_script('window.TauGLLiveNames = false; ' + FEEL_OFF)
         if SCOPE == 'picking':
             ctx.add_init_script(NO_LINKS if self.renderer == 'svg' else NO_LINKS_GL)
         page = ctx.new_page()
@@ -1643,6 +1643,11 @@ def seq_phone(r):
     o = picks[0]
     r.page.touchscreen.tap(o['x'], o['y']); r.snap(f'tap roadmap {o["id"]} (selected)', 1800, export=True)
     link = r.ev(LINK, [o['id'], [.5, .4, .3, .2, .12, .08, .6], 0])
+    if not link:  # a first tap selects where the camera is; the second opens (the camera travels)
+        p = r.ev(DISC_FREE, o['id'])
+        need(p, f'{o["id"]} has no point of its disc a finger reaches after the tap')
+        r.page.touchscreen.tap(p['x'], p['y']); r.snap(f'tap {o["id"]} again (opened)', 1800, export=True)
+        link = r.ev(LINK, [o['id'], [.5, .4, .3, .2, .12, .08, .6], 0])
     need(link, f'no link of {o["id"]} in reach after the tap')
     r.page.touchscreen.tap(*link['points'][0]); r.snap(f'tap its link {link["source"]} -> {link["target"]} (card)', 600, export=True)
     r.page.touchscreen.tap(*link['points'][0]); r.snap('tap the link again', 600)
@@ -1850,7 +1855,7 @@ def head_gl(r, js, arg=None):
 
 
 def seq_hover_travel(r):
-    """Hover after a travel: a roadmap clicked (reduced motion: the camera travels at once) under the
+    """Hover after a travel: a roadmap clicked twice (reduced motion: the camera travels at once) under the
     resting mouse; 1 and 2 px moves; off and back; a wheel notch under a still mouse; a wheel out over a hovered small
     roadmap until it is dropped; setProgress under the resting mouse."""
     r.off('loaded')
@@ -1858,7 +1863,8 @@ def seq_hover_travel(r):
     need(len(picks) >= 2, 'fewer than two roadmaps whose mark takes the pointer')
     o = picks[0]
     r.move(o['x'], o['y']); r.snap(f'hover {o["id"]}')
-    r.page.mouse.click(o['x'], o['y']); r.snap(f'click {o["id"]}: the camera travels under the resting mouse', 1800)
+    r.page.mouse.click(o['x'], o['y']); r.snap(f'click {o["id"]}: selected where the camera is', 1800)
+    r.page.mouse.click(o['x'], o['y']); r.snap(f'click {o["id"]} again: the camera travels under the resting mouse', 1800)
     r.move(o['x'] + 1, o['y']); r.snap('move 1 px (resting)')
     r.move(o['x'] + 2, o['y']); r.snap('move 2 px')
     bare = r.ev(BARE, [.03, .97]); need(bare, 'no bare point')
@@ -2274,7 +2280,7 @@ def seq_link_card(r):
 def seq_link_keys(r):
     """Keyboard over links: a roadmap selected; focus its first link; Enter (selected, its card); Tab on; Shift+Tab
     back; another roadmap hovered and Tab within 90 ms (its links reached); a link of a hovered, unselected roadmap
-    focused (focus falls to the body after the refresh); a link hovered, the active roadmap changed by focusing
+    focused (it keeps the focus while its list is drawn); a link hovered, the active roadmap changed by focusing
     another's stop (its links go with no leave), back: the link drawn hovered on both."""
     r.off('loaded')
     picks = r.ev(PICK, ['constellation', 3, True])
@@ -2299,7 +2305,7 @@ def seq_link_keys(r):
     need(others, 'no roadmap whose mark takes the pointer')
     h = others[0]
     r.move(h['x'], h['y']); r.snap(f'hover {h["id"]} (not selected)')
-    r.do(FOCUS_LINK_OF, h['id']); r.snap('focus one of its links (focus falls to the body after the refresh)', 400)
+    r.do(FOCUS_LINK_OF, h['id']); r.snap('focus one of its links', 400)
     r.move(h['x'], h['y']); r.snap(f'hover {h["id"]} again')
     l = r.ev(LINK, [h['id'], [.5, .4, .6, .3, .7, .2, .8, .1, .9, .05, .95], 0])
     if l:

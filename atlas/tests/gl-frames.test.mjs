@@ -162,7 +162,7 @@ test('a closed disk restored while it opens is closed at once and stays closed, 
 test('no landed counts leave no owners and no clouds, whether given again, restored or with a new universe', () => {
   const {g, c} = stateful(), packed = [], universe = {byId: new Map([['a', {id: 'a', x: 1, y: 2, starIds: ['s']}]]), constellations: [], starEdges: [], constellationEdges: []};
   for (const name of Object.keys(c.TauGLScene)) if (name.startsWith('pack')) c.TauGLScene[name] = () => ({});
-  c.TauGLNames.state = () => ({});
+  c.TauGLNames.state = () => ({}); c.TauGLHover = {reset() {}};
   c.TauGLScene.packLanded = (u, owners) => { packed.push(JSON.stringify([...owners])); return {}; };
   Object.assign(g, {universe, scene: {}, lost: true, landedOwners: new Map()});
   const none = JSON.parse(JSON.stringify(g.captureState())), counted = () => { g.setLanded({a: 3}); assert.equal(g.landedOwners.get('a'), 3); assert.equal(packed.at(-1), '[["a",3]]'); };

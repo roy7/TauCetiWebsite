@@ -316,10 +316,10 @@ def settle(page, ms=400, quiet=False):
     page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
 
 
-# The page's GL graph made with sticky focus, live names and the feel options off (graph-gl.js reads window.TauGLStickyFocus,
-# window.TauGLLiveNames and FEEL_OFF's switches in its constructor): GL follows the SVG renderer's rules.
+# The page's GL graph made with live names and the feel options off (graph-gl.js reads window.TauGLLiveNames and
+# FEEL_OFF's switches in its constructor): GL follows the SVG renderer's rules.
 FEEL_OFF = 'window.TauGLEasedWheel = false; window.TauGLTimedTravel = false; window.TauGLQuickFocus = false; window.TauGLSpeckSpread = false; window.TauGLIdleNames = false; window.TauGLDiskNameFade = false; window.TauGLTapReveal = false; window.TauGLDragNoHover = false;'
-NO_STICKY = 'window.TauGLStickyFocus = false; window.TauGLLiveNames = false; ' + FEEL_OFF
+OPTIONS_OFF = 'window.TauGLLiveNames = false; ' + FEEL_OFF
 
 
 @timed('load')
@@ -334,10 +334,8 @@ def open_page(browser, renderer, record_errors=True, init=None, **context):
 
 def _open_page(browser, renderer, record_errors, init, on_error, on_request, **context):
     ctx = browser.new_context(**context)
-    # GL's sticky focus off (graph-gl.js, stickyFocus): these parts compare GL with the SVG renderer's rules. A part that
-    # checks the option itself turns it on (graph.stickyFocus = true). Not part of a tape's key (svg_tape.py): an SVG
-    # page reads nothing of it.
-    ctx.add_init_script(NO_STICKY)
+    # GL as the SVG renderer: its own options off. Not part of a tape's key (svg_tape.py): an SVG page reads nothing of them.
+    ctx.add_init_script(OPTIONS_OFF)
     if init:
         ctx.add_init_script(init)
     page = ctx.new_page()
@@ -3087,12 +3085,12 @@ NAME_RECTS = """() => { const g = TauExplorer.graph, b = g.chartBox();
 # The GL page's own hit discs in box px (pick.js's formulas on its last frame): { tier: [[id, cx, cy, R]] }, the n of each
 # tier nearest the box's middle whose centre is in the box; and every disc (for the points near another's edge).
 GL_DISCS = """n => { const g = TauExplorer.graph, I = g.pickInput, P = TauGLPick, t = I.camera, f = I.fit, kf = t.k * f.fit, band = (I.test && I.test.band !== undefined) ? I.test.band : P.BAND;
-  const at = (x, y) => [f.x + (x * t.k + t.x) * f.fit, f.y + (y * t.k + t.y) * f.fit], all = [], out = { roadmap: [], star: [], artefact: [], core: [] };
+  const at = (x, y) => [f.x + (x * t.k + t.x) * f.fit, f.y + (y * t.k + t.y) * f.fit], all = [], out = { roadmap: [], star: [], starDot: [], artefact: [], core: [] };
   const m = I.roadmaps, s = I.stars, a = I.artefacts, off = I.offsets;
   I.lists.roadmaps.forEach(j => { const resolved = !!(I.flags[(off.roadmaps + j) * 2] & 2), r = m.r[j], un = !!m.unmapped[j];
-    const R = Math.max(P.roadmapHitR(r, m.spacing[j], resolved, t.k, I.coarse) + band, resolved ? 0 : P.roadmapBeaconR(r, un, false, t.k) + (un ? 1 : 1.1) / t.k / 2) * kf;
+    const R = ((resolved ? P.roadmapHitR(r, m.spacing[j], true, t.k, I.coarse) : P.roadmapPointR(r, m.spacing[j], un, false, t.k, I.coarse)) + band) * kf;
     all.push(['roadmap', I.ids.roadmaps[j], ...at(m.x[j], m.y[j]), R]); });
-  I.lists.stars.forEach(j => { const r = s.r[j], w = s.progress[j] ? 1 : 1.3; all.push(['star', I.ids.stars[j], ...at(s.x[j], s.y[j]), Math.max(P.starHitR(r, s.nearest[j], t.k, I.coarse) + band, r + w / (2 * kf)) * kf]); });
+  I.lists.stars.forEach(j => { const r = s.r[j], w = s.progress[j] ? 1 : 1.3; [['star', P.starHitR], ['starDot', P.starDotR]].forEach(([tier, R]) => all.push([tier, I.ids.stars[j], ...at(s.x[j], s.y[j]), Math.max(R(r, s.nearest[j], t.k, I.coarse) + band, r + w / (2 * kf)) * kf])); });
   I.lists.artefacts.forEach(j => all.push(['artefact', I.ids.artefacts[j], ...at(a.x[j], a.y[j]), ((I.coarse ? 14 : 10) + band) * f.fit]));
   if (I.sun && I.disk) all.push(['core', I.sun.id, ...at(I.sun.x, I.sun.y), (I.sun.r * 2.1 + band) * kf]);
   const [W, H] = I.box;
