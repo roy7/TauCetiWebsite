@@ -473,10 +473,11 @@ def check_reveal(b, origin):
             if not low:
                 rows[on] = None; continue
             before = page.evaluate(CAM)['t']
+            page.evaluate('() => { const g = TauExplorer.graph, own = g.travel; window.__travels = 0; g.travel = function () { window.__travels++; return own.apply(this, arguments); }; }')
             if phone: page.touchscreen.tap(low[0], low[1])
             else: page.mouse.click(low[0], low[1])
             page.wait_for_timeout(150); page.evaluate(IDLE); page.wait_for_timeout(100)
-            rows[on] = dict(page.evaluate(WHERE, low[2]), id=low[2], tapped=low[:2], before=before)
+            rows[on] = dict(page.evaluate(WHERE, low[2]), id=low[2], tapped=low[:2], before=before, travels=page.evaluate('window.__travels'))
         print(json.dumps({label: rows}), flush=True); results.setdefault('reveal', {})[label] = rows
         a, z = rows[True], rows[False]
         if not (a and z):
@@ -488,6 +489,7 @@ def check_reveal(b, origin):
             record('reveal phone (option off): the camera stays and the item is hidden by the sheet (the scene this is for)', z['t'] == z['before'] and z['y'] > edge_off - 24 and not z['revealed'], z)
             record('reveal phone (on): the camera panned, no zoom, and the item is above the sheet by more than 24 px, inside the box', a['revealed'] and a['t'][2] == a['before'][2] and a['t'][0] == a['before'][0] and a['t'][1] < a['before'][1]
                    and a['box'][0] < a['y'] <= edge_on - 24, a)
+            record('reveal phone: the tap moves the map once with the option on, never with it off', a['travels'] == 1 and z['travels'] == 0, rows)
         else:
             record('reveal desktop: no pan with the option on or off (the panel beside the map)', a['t'] == a['before'] and z['t'] == z['before'] and not a['revealed'], rows)
         errs = pages[True][2] + pages[False][2]
