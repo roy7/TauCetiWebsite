@@ -235,12 +235,21 @@ def check_on(plan, svg, on):
 CAM = """() => { const g = TauExplorer.graph, s = TauExplorer.getState(); return { sel: g.selectedId, view: [s.view, s.id || null, s.layer || null], cam: [g.transform.x, g.transform.y, g.transform.k].map(v => +v.toFixed(2)), w: g.width }; }"""
 AT = """(id) => { const g = TauExplorer.graph, b = g.chartBox(), s = g.screenOf(id); return s ? [b.left + s.x, b.top + s.y] : null; }"""
 EMPTY = """() => { const g = TauExplorer.graph, b = g.chartBox(); for (let y = 40; y < b.height - 40; y += 17) for (let x = 40; x < b.width - 40; x += 17) if (!g.pick(x, y)) return [b.left + x, b.top + y]; return null; }"""
-# A point of the chart that picks the object itself (its area, away from its layers and links), as near the middle as any.
-ON = """(id) => { const g = TauExplorer.graph, b = g.chartBox(), cx = b.width / 2, cy = b.height / 2, pts = [];
+# Points of the chart that pick the object itself (its area, away from its layers and the links drawn), the nearest to the
+# middle first.
+ON = """(id) => { const g = TauExplorer.graph, b = g.chartBox(), cx = b.width / 2, cy = b.height / 2, pts = [], out = [];
   for (let y = 40; y < b.height - 40; y += 17) for (let x = 40; x < b.width - 40; x += 17) pts.push([x, y, Math.hypot(x - cx, y - cy)]);
-  for (const [x, y] of pts.sort((p, q) => p[2] - q[2])) { const p = g.pick(x, y), e = document.elementFromPoint(b.left + x, b.top + y); if (p && p.id === id && e && g.container.contains(e)) return [b.left + x, b.top + y]; }
-  return null; }"""
+  for (const [x, y] of pts.sort((p, q) => p[2] - q[2])) { const p = g.pick(x, y), e = document.elementFromPoint(b.left + x, b.top + y); if (p && p.id === id && e && g.container.contains(e)) out.push([b.left + x, b.top + y]); }
+  return out; }"""
 FOCUS = """(id) => { const g = TauExplorer.graph; const el = g.stops && g.stops.elements ? g.stops.elements.get(id) : g.container.querySelector('[tabindex][data-node-id="' + CSS.escape(id) + '"]'); if (!el) return false; el.focus(); return document.activeElement === el; }"""
+
+
+def on_area(page, id):
+    """A point where the object itself is still picked once the mouse is there (hovering it draws its links)."""
+    for pt in page.evaluate(ON, id)[:40]:
+        page.mouse.move(pt[0], pt[1], steps=2); page.evaluate(SETTLE)
+        if page.evaluate("([x, y, id]) => { const g = TauExplorer.graph, b = g.chartBox(), p = g.pick(x - b.left, y - b.top); return !!p && p.id === id; }", [*pt, id]): return pt
+    return None
 
 
 def two_step(page, layer, parent, parent_label):
@@ -264,8 +273,8 @@ def two_step(page, layer, parent, parent_label):
     page.keyboard.press('Escape'); note('Escape')
     # The roadmap round the layer, at the layer's view: its area, where each click finds it (the panel opened by the first
     # one moves the chart).
-    click(page.evaluate(ON, parent), 'parent, 1st click')
-    click(page.evaluate(ON, parent), 'parent, 2nd click')
+    click(on_area(page, parent), 'parent, 1st click')
+    click(on_area(page, parent), 'parent, 2nd click')
     click(page.evaluate(AT, layer), 'layer, 1st click')
     click(page.evaluate(AT, layer), 'layer, 2nd click')
     click(page.evaluate(EMPTY), 'empty (deselect) 2')
@@ -273,7 +282,7 @@ def two_step(page, layer, parent, parent_label):
     page.keyboard.press('Escape'); note('Escape 2')
     # Last: a double click on the roadmap round the layer (as SVG, its second click picking after the first
     # one's travel began).
-    click(page.evaluate(ON, parent), 'parent double click', double=True)
+    click(on_area(page, parent), 'parent double click', double=True)
     return rec
 
 
