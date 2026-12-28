@@ -3337,7 +3337,27 @@ def picking(browser):
         picking_at(svg, gl, camera, svg.evaluate("() => TauExplorer.graph.selectedId"))
         picking_compare(label, svg, gl)
         screen_and_tooltips(label, svg, gl)
+        if coarse: tap_low(gl)
         ctx_svg.close(); ctx_gl.close()
+
+
+# A roadmap in the lower part of the chart that picks as itself: [client x, y, id], the lowest.
+LOW_ROADMAP = """() => { const g = TauExplorer.graph, b = g.chartBox(), t = g.transform;
+  return g.universe.constellations.map(c => [c.x * t.k + t.x, c.y * t.k + t.y, c.id]).filter(p => p[0] > 30 && p[0] < b.width - 30 && p[1] > b.height * .65 && p[1] < b.height - 30)
+    .sort((p, q) => q[1] - p[1]).filter(p => { const hit = g.pick(p[0], p[1]); return hit && hit.id === p[2]; }).slice(0, 1).map(p => [b.left + p[0], b.top + p[1], p[2]])[0] || null; }"""
+
+
+def tap_low(gl):
+    """GL on a phone: a roadmap tapped where its panel opens is selected, the camera left as it is, and nothing thrown."""
+    low, n = gl.evaluate(LOW_ROADMAP), len(errors)
+    record('Phone tap: a roadmap to tap in the lower part of the chart', low is not None)
+    if low is None: return
+    state = "() => { const g = TauExplorer.graph, t = g.transform; return { selected: g.selectedId, height: g.height, camera: [t.x, t.y, t.k] }; }"
+    before = gl.evaluate(state)
+    gl.touchscreen.tap(low[0], low[1]); settle(gl, 900)
+    after = gl.evaluate(state)
+    record('Phone tap: it is selected, its panel takes the lower part, the camera stays, no page error',
+           after['selected'] == low[2] and after['height'] < before['height'] - 1 and after['camera'] == before['camera'] and len(errors) == n, [low, before, after, errors[n:]])
 
 
 # ----- recorded SVG references (svg_tape.py, --svg-refs) ---------------------------------------------------------------

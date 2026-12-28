@@ -207,14 +207,6 @@
       this.zoomHost.call(this.zoom.transform, d3.zoomIdentity.translate(this.width / 2 - cx * t.k, this.height / 2 - cy * t.k).scale(t.k));
       return this;
     },
-    // graph.js, keepInSight: after a panel opened below the chart (it was `height` px high), a chosen object whose middle
-    // was in sight and is now past the lower edge, or within 24 px of it, is slid above that edge, at the same scale.
-    keepInSight(node, height) {
-      const t = this.transform, y = node.y * t.k + t.y;
-      if (!Number.isFinite(y) || this.diskState === 'open' || y > height || y <= this.height - 24) return this;
-      const above = Math.min(this.height / 2, Math.max(48, this.height / 4));
-      return this.travel(d3.zoomIdentity.translate(t.x, t.y + this.height - above - y).scale(t.k), true);
-    },
     diskTransform() {
       const disk = this.universe.disk, core = this.universe.core, reserve = this.width < 600 ? 56 : this.height < 400 ? 24 : 0;
       const k = Math.max(.015, Math.min(this.width, this.height - reserve) / (2 * disk.outer * 1.06));
