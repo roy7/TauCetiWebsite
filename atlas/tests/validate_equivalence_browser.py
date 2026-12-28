@@ -1662,6 +1662,15 @@ def seq_phone_low(r):
     """A phone: a roadmap in the lower part of the chart, which the panel its selection opens takes, tapped. The SVG page
     slides it above the panel (graph.js, keepInSight), GL does not: a declared difference, whose matcher (svg_slides)
     computes that slide. Every other sequence of the GL mode runs with the SVG page's slide off (run)."""
+    tap_low(r)
+
+
+def seq_phone_under(r):
+    """As phone-low, with the SVG page's slide off: the roadmap stays under the panel, and everything is the same."""
+    tap_low(r)
+
+
+def tap_low(r):
     r.snap('loaded (phone)')
     height, top = r.ev("() => [TauExplorer.graph.height, TauExplorer.graph.container.getBoundingClientRect().top]")
     low = sorted((p for p in r.ev(PICK, ['constellation', 10000, False]) if p['y'] - top > height * .65), key=lambda p: (-p['y'], p['id']))
@@ -2391,6 +2400,7 @@ SEQUENCES = [
     # Hover, clicks, focus, tooltips.
     ('hover-travel', '/atlas/', DESKTOP, False, True, False, 14, seq_hover_travel),
     ('phone-low', '/atlas/', PHONE, True, True, False, 3, seq_phone_low),
+    ('phone-under', '/atlas/', PHONE, True, True, False, 3, seq_phone_under),
     ('touch-hits', '/atlas/', PHONE, True, True, False, 30, seq_touch_hits),
     ('pinch', '/atlas/', PHONE, True, True, False, 4, seq_pinch),
     ('click-across', '/atlas/', DESKTOP, False, True, False, 12, seq_click_across),
@@ -2407,7 +2417,7 @@ SEQUENCES = [
 ]
 # The sequences that came with --renderers: run only in that mode (without it the checker runs the sequences above them,
 # as it always has).
-RENDERER_ONLY = {'hover-travel', 'phone-low', 'touch-hits', 'pinch', 'click-across', 'focus-press', 'keys', 'tooltips', 'tooltips-phone',
+RENDERER_ONLY = {'hover-travel', 'phone-low', 'phone-under', 'touch-hits', 'pinch', 'click-across', 'focus-press', 'keys', 'tooltips', 'tooltips-phone',
                  'references', 'paper-links', 'link-card', 'link-keys', 'live'}
 
 
@@ -2417,7 +2427,9 @@ SLIDE = {}  # seq_phone_low's tap: the roadmap, its map y, the transform before
 def svg_slides(a, b):
     """KNOWN_DIFFERENCES matcher: the object tapped (SLIDE) is past the chart's lower edge now, or within 24 px of it; the
     SVG page slid it to where graph.js's keepInSight puts it, at the same x and scale, and the GL page's camera stayed.
-    Put back: the transform and what it decides, as in gl_picks_paper; the selection, focus, panel and size are compared."""
+    Put back: the transform and what it decides, as in gl_picks_paper, and the hover where the SVG page's is still on the
+    object and GL's is gone (the finger's place is under the panel; phone-under shows it gone on both without the slide).
+    The selection, focus, panel and size are compared."""
     sa, sb = a['state'], b['state']
     if not SLIDE or not sa['selectedId'] == sb['selectedId'] == SLIDE['id'] or sa['size'] != sb['size']: return None
     x, y, k = SLIDE['before']
@@ -2430,6 +2442,8 @@ def svg_slides(a, b):
         if dst.get(key) != src.get(key): put.append(f'{where}.{key}: base {clip(src.get(key), 80)} / head {clip(dst.get(key), 80)}')
         dst[key] = src.get(key)
     back(b2['state'], sa, 'transform', 'state')
+    if sa['hoveredId'] == SLIDE['id'] and sb['hoveredId'] is None:
+        back(b2['state'], sa, 'hoveredId', 'state'); back(b2['query'], a['query'], 'hoveredId', 'debugState()')
     for key in FROM_CAMERA: back(b2['query'], a['query'], key, 'debugState()')
     for key in ('stops', 'joinOrder', 'reach', 'tooltips'): back(b2, a, key, 'record')
     if a.get('pointer') and b2.get('pointer'):
@@ -2556,12 +2570,12 @@ KNOWN_DIFFERENCES = {
 # (the counts of svg,svg runs, 2026-12-15 and 12-28).
 # Not run: disk and disk-active-items, phone (its link taps are required).
 PICKING_LEAST = {'overview': 12, 'names': 17, 'stars': 6, 'focus': 11, 'selected': 13, 'tauceti': 5, 'camera': 10, 'coarse-focus-selected': 13, 'same-frame': 7,
-                 'hover-travel': 33, 'phone-low': 3, 'touch-hits': 49, 'pinch': 4, 'click-across': 36, 'focus-press': 12, 'keys': 13, 'tooltips': 11, 'tooltips-phone': 2}
+                 'hover-travel': 33, 'phone-low': 3, 'phone-under': 3, 'touch-hits': 49, 'pinch': 4, 'click-across': 36, 'focus-press': 12, 'keys': 13, 'tooltips': 11, 'tooltips-phone': 2}
 # --scope links: links on in both pages, their steps back (the full least counts), phone with its link taps, and the
 # links' own sequences. Not run: disk and disk-active-items.
 # The counts of svg,svg --scope links runs (2026-12-15 and 12-28).
 LINKS_LEAST = {'overview': 17, 'coarse-focus-selected': 13, 'same-frame': 7, 'names': 22, 'stars': 11, 'focus': 14, 'selected': 18, 'camera': 10, 'phone': 5,
-               'tauceti': 10, 'hover-travel': 33, 'phone-low': 3, 'touch-hits': 49, 'pinch': 4, 'click-across': 36, 'focus-press': 12, 'keys': 13, 'tooltips': 11,
+               'tauceti': 10, 'hover-travel': 33, 'phone-low': 3, 'phone-under': 3, 'touch-hits': 49, 'pinch': 4, 'click-across': 36, 'focus-press': 12, 'keys': 13, 'tooltips': 11,
                'tooltips-phone': 2, 'references': 9, 'paper-links': 16, 'link-card': 23, 'link-keys': 17, 'live': 13}
 
 
