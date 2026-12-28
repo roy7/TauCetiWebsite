@@ -2499,15 +2499,15 @@ KNOWN_DIFFERENCES = {
 }
 
 # --scope picking: the sequences run, with their least step counts once the link steps are left out
-# (the counts of an svg,svg run, 2026-12-15).
+# (the counts of svg,svg runs, 2026-12-15 and 12-28).
 # Not run: disk and disk-active-items, phone (its link taps are required).
 PICKING_LEAST = {'overview': 12, 'names': 17, 'stars': 6, 'focus': 11, 'selected': 13, 'tauceti': 5, 'camera': 10, 'coarse-focus-selected': 13, 'same-frame': 7,
-                 'hover-travel': 32, 'touch-hits': 49, 'pinch': 4, 'click-across': 36, 'focus-press': 12, 'keys': 13, 'tooltips': 11, 'tooltips-phone': 2}
+                 'hover-travel': 33, 'touch-hits': 49, 'pinch': 4, 'click-across': 36, 'focus-press': 12, 'keys': 13, 'tooltips': 11, 'tooltips-phone': 2}
 # --scope links: links on in both pages, their steps back (the full least counts), phone with its link taps, and the
 # links' own sequences. Not run: disk and disk-active-items.
-# The counts of an svg,svg --scope links run (2026-12-15).
-LINKS_LEAST = {'overview': 17, 'coarse-focus-selected': 13, 'same-frame': 7, 'names': 22, 'stars': 11, 'focus': 14, 'selected': 18, 'camera': 10, 'phone': 4,
-               'tauceti': 10, 'hover-travel': 32, 'touch-hits': 49, 'pinch': 4, 'click-across': 36, 'focus-press': 12, 'keys': 13, 'tooltips': 11,
+# The counts of svg,svg --scope links runs (2026-12-15 and 12-28).
+LINKS_LEAST = {'overview': 17, 'coarse-focus-selected': 13, 'same-frame': 7, 'names': 22, 'stars': 11, 'focus': 14, 'selected': 18, 'camera': 10, 'phone': 5,
+               'tauceti': 10, 'hover-travel': 33, 'touch-hits': 49, 'pinch': 4, 'click-across': 36, 'focus-press': 12, 'keys': 13, 'tooltips': 11,
                'tooltips-phone': 2, 'references': 9, 'paper-links': 16, 'link-card': 23, 'link-keys': 17, 'live': 13}
 
 
