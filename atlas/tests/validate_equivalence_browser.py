@@ -2427,9 +2427,9 @@ SLIDE = {}  # seq_phone_low's tap: the roadmap, its map y, the transform before
 def svg_slides(a, b):
     """KNOWN_DIFFERENCES matcher: the object tapped (SLIDE) is past the chart's lower edge now, or within 24 px of it; the
     SVG page slid it to where graph.js's keepInSight puts it, at the same x and scale, and the GL page's camera stayed.
-    Put back: the transform and what it decides, as in gl_picks_paper, and the hover where the SVG page's is still on the
-    object and GL's is gone (the finger's place is under the panel; phone-under shows it gone on both without the slide).
-    The selection, focus, panel and size are compared."""
+    Put back: the transform and what it decides, as in gl_picks_paper, and the hover and the element focused where the SVG
+    page's are still the object and GL's are gone (it is under the panel; phone-under shows both pages the same without the
+    slide). The selection, panel and size are compared."""
     sa, sb = a['state'], b['state']
     if not SLIDE or not sa['selectedId'] == sb['selectedId'] == SLIDE['id'] or sa['size'] != sb['size']: return None
     x, y, k = SLIDE['before']
@@ -2444,6 +2444,7 @@ def svg_slides(a, b):
     back(b2['state'], sa, 'transform', 'state')
     if sa['hoveredId'] == SLIDE['id'] and sb['hoveredId'] is None:
         back(b2['state'], sa, 'hoveredId', 'state'); back(b2['query'], a['query'], 'hoveredId', 'debugState()')
+    if sa['focus'].get('id') == SLIDE['id'] and sb['focus'].get('id') is None: back(b2['state'], sa, 'focus', 'state')
     for key in FROM_CAMERA: back(b2['query'], a['query'], key, 'debugState()')
     for key in ('stops', 'joinOrder', 'reach', 'tooltips'): back(b2, a, key, 'record')
     if a.get('pointer') and b2.get('pointer'):
@@ -2453,7 +2454,8 @@ def svg_slides(a, b):
 
 
 # debugState()'s fields that the camera decides.
-FROM_CAMERA = ('transform', 'visible', 'labelVisible', 'headingVisible', 'nameVisible', 'resolved', 'labelBoxes')
+# (focus and lastFocus: the object at the middle of the chart, graph.focus(); the element focused is the state's own.)
+FROM_CAMERA = ('transform', 'focus', 'lastFocus', 'visible', 'labelVisible', 'headingVisible', 'nameVisible', 'resolved', 'labelBoxes')
 
 
 def gl_picks_paper(paper):
@@ -2462,7 +2464,7 @@ def gl_picks_paper(paper):
     where the records do not show it (the step then fails as any other). Put back: the selection and hover, the app's
     state (the paper open) and with it the chart's size (the paper's panel takes height), and, only where the cameras or
     the sizes differ (a tap on a mark leaves the camera where it is, but the panel shows less of the map), what they decide: transform, visible counts, the names, tab
-    stops, the grid's picks, the pick, cursor and tooltip at the pointer, tooltipOf. The focus only where GL's is on the
+    stops, the grid's picks, the pick, cursor and tooltip at the pointer, tooltipOf. The element focused only where GL's is on the
     paper and SVG's on no mark (the selection moves it). Compared as ever: other focus, disk, links, busy, clicks'
     suppression."""
     def match(a, b):
