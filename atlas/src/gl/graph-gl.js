@@ -768,7 +768,7 @@
       } else if (this.options.onSelect) this.options.onSelect(node);
     }
     // Tap reveal (tapReveal): the object's map point where it was drawn when chosen; two frames later (the panel laid out,
-    // the box's new size taken: fitBox, from its observer) its place against the panel's (panelRect), and the
+    // the box's new size taken: fitBox, from the page's onPick or its observer) its place against the panel's (panelRect), and the
     // camera panned by camera.js's revealShift when it is under it or near its edge. Not when the selection changed, the
     // camera moves or a travel is under way by then.
     revealFrom(id) {
