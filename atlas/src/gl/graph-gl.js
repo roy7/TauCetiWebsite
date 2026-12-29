@@ -67,8 +67,8 @@
       this.isCoarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
       this.showReferences = false; this.lastFocus = null; this.busy = false;
       this.selectedLinkId = null; this.hoveredLinkId = null; this.diskAnimating = false;
-      // Three things of this renderer's own on the selection's rules (below), each on unless the page set its
-      // switch to false before this graph was made (the checks that compare GL with the SVG renderer do):
+      // Three things on the selection's rules (below), the first two as graph.js has them, each on unless the page set
+      // its switch to false before this graph was made:
       // TauGLLinkRide, a second click on the selected link travels along it (rideLink) instead of letting it go;
       // TauGLLiveRing, an open pull request's star under the mouse rings its roadmap (liveRing);
       // TauGLDiskDots, the open disk's items are picked before links, as the other dots are (pick.js, diskDot).

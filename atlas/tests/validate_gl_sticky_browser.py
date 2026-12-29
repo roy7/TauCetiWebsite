@@ -3,14 +3,14 @@
 (search, then its mark), then the mouse over its links inside and outside its circle (A), round it and over the roadmap
 round it (B), a link clicked and the mouse over other roadmaps and away (C), Escape; then a link picked from a hovered
 roadmap's list (nothing selected) kept while the mouse moves away, and let go by Escape; an open pull request's star
-hovered rings its roadmap (4). Last, on a page as a visitor has it, the edge cases of the ride and the ring (E).
+hovered rings its roadmap (4). Last, on a page as a visitor has it, the edge cases of the ride and the ring (E),
+and what a saved state gives back (S), to the same renderer, to the other one and in the page's own fallback.
 
   python3 atlas/tests/validate_gl_sticky_browser.py SITE [--chrome GPU_CHROME] [--vp 1280x800,1680x1050] [--title T] [--report FILE]
 
-SITE is a built site (the folder holding atlas/index.html). Three pages run the same mouse path: SVG (the reference),
-GL without its two extras (window.TauGLLinkRide and TauGLLiveRing false: "off", which must equal SVG at every step) and
-GL as it is by default ("on"), which must keep the rules above, ride a link on a second click and ring the roadmap. The points are made on the SVG page (its drawn link paths, the
-hit paths, screenOf). Exit 0 when all hold, 1 otherwise. Without --chrome GL draws in SwiftShader.
+SITE is a built site (the folder holding atlas/index.html). Two pages run the same mouse path: SVG (the reference) and
+GL, which must equal it at every step, keep the rules above, ride a link on a second click and ring the roadmap. The
+points are made on the SVG page (its drawn link paths, the hit paths, screenOf). Exit 0 when all hold, 1 otherwise. Without --chrome GL draws in SwiftShader.
 """
 import functools, http.server, json, sys, threading
 from playwright.sync_api import sync_playwright
@@ -87,12 +87,11 @@ def serve(root):
     return s, f'http://127.0.0.1:{s.server_address[1]}'
 
 
-def open_page(browser, origin, vp, renderer, extras=True, touch=False, visitor=None):
+def open_page(browser, origin, vp, renderer, touch=False, visitor=None):
     """visitor: a script run first in a page as a visitor has it (GL's own options on, motion not reduced)."""
     ctx = browser.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=1, reduced_motion='reduce' if visitor is None else 'no-preference', has_touch=touch, is_mobile=touch)
     # Live names off on every page (graph-gl.js, liveNames): the names are compared with SVG's, held during a drag.
     ctx.add_init_script('window.TauGLLiveNames = false; ' + FEEL_OFF if visitor is None else visitor)
-    if not extras: ctx.add_init_script('window.TauGLLinkRide = false; window.TauGLLiveRing = false;')
     ctx.route(lambda url: not url.startswith(origin), lambda route: route.abort())
     ctx.add_init_script(INFLIGHT)
     page = ctx.new_page(); errs = []
@@ -530,6 +529,52 @@ STARS = """async rid => { const g = TauExplorer.graph; g.select(null); g.zoomTo(
   await new Promise(r => setTimeout(r, 400)); const b = g.chartBox(); for (const s of window.__stars) { const p = g.screenOf(s.key), hit = p && g.pick(p.x, p.y); if (hit && hit.id === s.key) return { key: s.key, at: [b.left + p.x, b.top + p.y] }; } return null; }"""
 
 
+# What a saved state gives back (S), as validate_query_browser.py has it for graph.js. How a graph shows whose links are
+# drawn, the selected link, its card, and the ring of the roadmap whose star is under the mouse, alike for both renderers.
+SHOWN = """window.__shown = q => { const d = q.debugState(), gl = q instanceof TauGraphGL, star = gl && q.lastFrame && q.liveRing(q.lastFrame) ? q.liveStars.find(s => s.key === q.liveHoverKey) : null;
+  const rung = gl ? null : [...q.container.querySelectorAll('.tau-layer-constellation [data-node-id]')].find(e => e.getAttribute('data-node-id') === q.liveRingId && +e.querySelector('.tau-select-ring').getAttribute('opacity') === .9);
+  return JSON.stringify({ selected: q.selectedId, hovered: q.hoveredId, owner: q.linkOwnerId(), link: q.selectedLinkId, links: (d.links || []).map(l => l.id).sort(), card: d.card ? d.card.linkId : null, ring: gl ? (star ? star.roadmapId : null) : rung ? q.liveRingId : null }); }"""
+# The two roadmaps with the most links that have a keyboard stop with the first in view.
+LINKED = """async () => { const g = TauExplorer.graph, u = g.universe, n = new Map(), wait = ms => new Promise(r => setTimeout(r, ms)); u.constellationEdges.forEach(e => [e.source, e.target].forEach(id => n.set(id, (n.get(id) || 0) + 1)));
+  const ids = [...n].sort((a, b) => b[1] - a[1]).map(x => x[0]); g.select(null); g.zoomTo(ids[0], false); await wait(400); g.tabStops(); return [ids[0], ids.slice(1).find(id => g.stops.elements.has(id)) || null]; }"""
+PINNED = """async a => { const g = TauExplorer.graph, wait = ms => new Promise(r => setTimeout(r, ms)); g.select(null); g.hoveredId = a; g.scheduleRender(); await wait(200); const l = g.linkState.links[0]; if (!l) return false; g.clicked({ toggleLink: l.id }); g.hoveredId = null; g.scheduleRender(); await wait(200); return !g.selectedId && g.selectedLinkId === l.id; }"""
+FOCUSED = """async ([a, b]) => { const g = TauExplorer.graph, wait = ms => new Promise(r => setTimeout(r, ms)); g.select(a); await wait(200); g.tabStops(); const e = g.stops.elements.get(b); if (!e) return false; e.focus({ preventScroll: true }); await wait(300); return document.activeElement === e && g.selectedId === a; }"""
+# The state saved and given back: to this graph after everything was let go, to a fresh SVG graph (the page's fallback), from
+# that one to a fresh GL graph; and with the pin, the focus and the star left out of it, which must show something else.
+GIVEN = """async () => { const g = TauExplorer.graph, u = g.universe, wait = ms => new Promise(r => setTimeout(r, ms)), seen = window.__shown, json = JSON.stringify(g.captureState()), first = seen(g), out = { first: JSON.parse(first) };
+  const fresh = async (Kind, state) => { const r = g.container.getBoundingClientRect(), box = document.createElement('div'); box.style.cssText = 'position:absolute;left:0;top:0;visibility:hidden;width:' + r.width + 'px;height:' + r.height + 'px'; g.container.parentNode.appendChild(box);
+    const q = new Kind(box, {}); q.setUniverse(u, { camera: g.captureCamera() }); q.restoreState(JSON.parse(state)); await wait(300); const all = [seen(q), JSON.stringify(q.captureState())]; q.destroy(); box.remove(); return all; };
+  const svg = await fresh(TauGraph, json), gl = await fresh(TauGraphGL, svg[1]); out.svg = JSON.parse(svg[0]); out.gl = JSON.parse(gl[0]);
+  const less = JSON.parse(json); less.linkPin = null; less.focusHover = false; less.liveRingKey = null; out.without = (await fresh(TauGraph, JSON.stringify(less)))[0] !== first;
+  if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); g.select(null); g.hoveredId = null; g.focusHover = false; g.liveHoverKey = null; g.scheduleRender(); await wait(200); out.gone = seen(g) !== first;
+  g.restoreState(JSON.parse(json)); await wait(300); out.back = JSON.parse(seen(g)); out.same = [svg[0], gl[0], seen(g)].map(s => s === first); return out; }"""
+# The page's own fallback (app.js, fallBack), as when forced colours turn on.
+FALLEN = """async () => { const seen = window.__shown, first = seen(TauExplorer.graph); TauExplorer.graph.options.onFail('a check'); for (let i = 0; i < 3; i++) await new Promise(r => requestAnimationFrame(r));
+  const now = seen(TauExplorer.graph); return { drawing: TauExplorer.renderer.drawing, same: now === first, first: JSON.parse(first), now: JSON.parse(now) }; }"""
+
+
+def states(page):
+    bad = []
+    def need(name, ok, detail):
+        print(('ok   ' if ok else 'BAD  ') + 'S ' + name, flush=True)
+        if not ok: bad.append(f'S {name}: {json.dumps(detail)[:900]}')
+    whole = lambda r: r['same'] == [True] * 3 and r['without'] and r['gone']
+    page.evaluate(SHOWN); page.keyboard.press('Escape'); page.mouse.move(2, 2); page.evaluate("() => window.__give([])"); page.evaluate(IDLE)
+    a, b = page.evaluate(LINKED)
+    met = page.evaluate(PINNED, a); r = page.evaluate(GIVEN); f = r['first']
+    need('a link pinned with nothing selected: its list and card are given back, and to the other renderer', met and f['owner'] == a and not f['selected'] and f['link'] and f['card'] == f['link'] and whole(r), [met, r])
+    met = bool(b) and page.evaluate(FOCUSED, [a, b]); r = page.evaluate(GIVEN); f = r['first']
+    need('a roadmap focused while another is selected: its links are given back, and to the other renderer', met and f['selected'] == a and f['owner'] == b and f['links'] and whole(r), [met, r])
+    page.evaluate("() => { const g = TauExplorer.graph; g.select(null); g.hoveredId = null; g.focusHover = false; g.scheduleRender(); }")
+    s = page.evaluate(STARS, a); page.evaluate(IDLE); met = bool(s) and page.evaluate(PINNED, a)
+    if s: page.mouse.move(s['at'][0] + 30, s['at'][1] + 30); page.mouse.move(s['at'][0], s['at'][1], steps=3); page.evaluate(SETTLE)
+    r = page.evaluate(GIVEN); f = r['first']
+    need('the roadmap of the star under the mouse, a link pinned: ringed again, and by the other renderer', met and f['ring'] == a and f['link'] and whole(r), [met, s, r])
+    r = page.evaluate(FALLEN)
+    need("the page's fallback to SVG keeps the pinned link, its card and the ring", r['drawing'] == 'svg' and r['same'] and r['first']['ring'] == a and r['first']['card'], r)
+    return bad
+
+
 def edges(page):
     bad = []
     def need(name, ok, detail):
@@ -593,7 +638,7 @@ def edges(page):
     need('a star brought under the resting mouse rings nothing until the mouse moves on it', rest == [False, None, 'live'] and moved[0] and moved[1] == s['key'], [rest, moved])
     page.evaluate("() => { const g = TauExplorer.graph; g.setUniverse(g.universe, { keepCamera: true }); }"); given = page.evaluate("() => TauExplorer.graph.liveHoverKey")
     need('a universe given resets the ring', given is None, given)
-    return bad
+    return bad + states(page)
 
 
 def main():
@@ -614,11 +659,11 @@ def main():
             if parent: res['svgTwo'] = two_step(page, rid['id'], parent['id'], parent['label'])
             res['svgErrors'] = list(errs)
             ctx.close(); b.close()
-            for mode in ('off', 'on'):
+            for mode in ('on',):
                 b = p.chromium.launch(args=BASE + (GL_GPU if CHROME else GL_SW), **({'executable_path': CHROME} if CHROME else {}))
-                ctx, page, errs = open_page(b, origin, vp, 'gl', extras=mode == 'on')
+                ctx, page, errs = open_page(b, origin, vp, 'gl')
                 assert page.evaluate('TauExplorer.renderer.drawing') == 'gl'
-                assert page.evaluate('[TauExplorer.graph.linkRide, TauExplorer.graph.liveRinged]') == [mode == 'on'] * 2
+                assert page.evaluate('[TauExplorer.graph.linkRide, TauExplorer.graph.liveRinged]') == [True, True]
                 select_by_click(page, rid['id'])
                 res[mode] = run(page, steps)
                 if parent: res[mode + 'Two'] = two_step(page, rid['id'], parent['id'], parent['label'])
@@ -637,10 +682,10 @@ def main():
             # P1-P3 on busy roadmaps at the default zoom: fresh pages, fine pointer and touch.
             for touch in (False, True):
                 for xi in (0, 1):
-                    for mode in ('svg', 'off', 'on'):
+                    for mode in ('svg', 'on'):
                         # A fresh page for each roadmap: the default zoom.
                         b = p.chromium.launch(args=BASE + ((GL_GPU if CHROME else GL_SW) if mode != 'svg' else []), **({'executable_path': CHROME} if CHROME and mode != 'svg' else {}))
-                        ctx, page, errs = open_page(b, origin, vp, 'svg' if mode == 'svg' else 'gl', extras=mode != 'off', touch=touch)
+                        ctx, page, errs = open_page(b, origin, vp, 'svg' if mode == 'svg' else 'gl', touch=touch)
                         xo = page.evaluate(BUSY, 'tauceti:TauCetiRoadmap/DifferentialGeometry')[xi]
                         name = f"{'touch' if touch else 'fine'} {xo['label'][:40]}"
                         res.setdefault('busy', {}).setdefault(name, {})[mode] = busy(page, xo['id'], touch)
@@ -648,9 +693,9 @@ def main():
                         if errs: res.setdefault('busyErrors', []).append([mode, touch, errs[:3]])
                         ctx.close(); b.close()
                 # Open pull requests' stars round the first busy roadmap.
-                for mode in ('svg', 'off', 'on'):
+                for mode in ('svg', 'on'):
                     b = p.chromium.launch(args=BASE + ((GL_GPU if CHROME else GL_SW) if mode != 'svg' else []), **({'executable_path': CHROME} if CHROME and mode != 'svg' else {}))
-                    ctx, page, errs = open_page(b, origin, vp, 'svg' if mode == 'svg' else 'gl', extras=mode != 'off', touch=touch)
+                    ctx, page, errs = open_page(b, origin, vp, 'svg' if mode == 'svg' else 'gl', touch=touch)
                     res.setdefault('live40', {}).setdefault('touch' if touch else 'fine', {})[mode] = live_case(page, 'tauceti:TauCetiRoadmap/DifferentialGeometry', touch)
                     if errs: res.setdefault('busyErrors', []).append([mode, touch, 'live', errs[:3]])
                     ctx.close(); b.close()
@@ -660,7 +705,7 @@ def main():
                 res['edges'] = edges(page) + [f'E: {e}' for e in errs[:3]]
                 ctx.close(); b.close()
             if REPORT: json.dump(report, open(REPORT, 'w'), indent=1)
-            diff = [(a['group'], a['label'], {f: (a.get(f), c.get(f)) for f in fields if a.get(f) != c.get(f)}) for a, c in zip(res['svg'], res['off']) if any(a.get(f) != c.get(f) for f in fields)]
+            diff = [(a['group'], a['label'], {f: (a.get(f), c.get(f)) for f in fields if a.get(f) != c.get(f)}) for a, c in zip(res['svg'], res['on']) if any(a.get(f) != c.get(f) for f in fields)]
             bad = check_on(plan, res['svg'], res['on'])
             bad += res.get('edges', [])
             if 'ride' in res:
@@ -671,49 +716,48 @@ def main():
                 # The double click (last) included: a press, release or click on the GL page picks against the camera as
                 # it is (graph-gl.js, freshFrame), so its second click, after the first one's travel began, finds what the
                 # SVG page's does.
-                if res['svgTwo'] != res['offTwo']: bad.append('T: extras off differs from SVG: ' + str(next(((a, c) for a, c in zip(res['svgTwo'], res['offTwo']) if a != c), None)))
-                res['dblclick'] = {'svg': res['svgTwo'][-1], 'off': res['offTwo'][-1], 'on': res['onTwo'][-1]}
-                print('double click (svg / off / on):', res['dblclick'])
-                print(f"{'two-step':<24} {'svg (= gl off?)':<58} gl on")
-                for a, c, o in zip(res['svgTwo'], res['offTwo'], res['onTwo']):
+                if res['svgTwo'] != res['onTwo']: bad.append('T: GL differs from SVG: ' + str(next(((a, c) for a, c in zip(res['svgTwo'], res['onTwo']) if a != c), None)))
+                res['dblclick'] = {'svg': res['svgTwo'][-1], 'on': res['onTwo'][-1]}
+                print('double click (svg / gl):', res['dblclick'])
+                print(f"{'two-step':<24} {'svg':<58} gl")
+                for a, o in zip(res['svgTwo'], res['onTwo']):
                     t = lambda r: f"sel={(r.get('sel') or '-')[-22:]} view={r.get('view', ['?'])[0]}/{(r.get('view') or [0, 0, 0])[2] and 'layer' or '-'} cam={r.get('cam')}"
-                    print(f"T {a['label']:<22} {t(a):<56}{'' if a == c else ' OFF DIFFERS'}  {t(o)}")
-            if diff: bad.append(f'extras off differs from SVG at {len(diff)} steps, first {diff[0]}')
+                    print(f"T {a['label']:<22} {t(a):<56}{'' if a == o else ' DIFFERS'}  {t(o)}")
+            if diff: bad.append(f'GL differs from SVG at {len(diff)} steps, first {diff[0]}')
             if res['onLive']['under'] != 'live' or not res['onLive']['ring']: bad.append(f'(4) on: the hovered star does not ring its roadmap {res["onLive"]}')
-            if res['offLive']['ring']: bad.append(f'(4) off: a ring was drawn {res["offLive"]}')
-            for e in ('svgErrors', 'offErrors', 'onErrors'):
+            for e in ('svgErrors', 'onErrors'):
                 if res[e]: bad.append(f'{e}: {res[e][:3]}')
             for name, q in res.get('busy', {}).items():
                 x = q['x']['id']
                 bad += [f'{name}: {e}' for e in check_busy(q.get('on', []), x, name.startswith('touch'))]
                 # The points themselves come from each page's own link curve (the SVG's is a drawn path's, rounded): .1 px.
                 strip = lambda rs: [{k: v for k, v in r.items() if k not in ('z', 'xy')} for r in rs]
-                apart = max([abs(u - v) for a, c in zip(q.get('svg', []), q.get('off', [])) for u, v in zip(a.get('xy') or [], c.get('xy') or [])] or [0])
-                if strip(q.get('svg', [])) != strip(q.get('off', [])) or apart > .1:
-                    d = next(((a, c) for a, c in zip(strip(q['svg']), strip(q['off'])) if a != c), apart)
-                    bad.append(f'{name}: extras off differs from SVG at {d}')
+                apart = max([abs(u - v) for a, c in zip(q.get('svg', []), q.get('on', [])) for u, v in zip(a.get('xy') or [], c.get('xy') or [])] or [0])
+                if strip(q.get('svg', [])) != strip(q.get('on', [])) or apart > .1:
+                    d = next(((a, c) for a, c in zip(strip(q['svg']), strip(q['on'])) if a != c), apart)
+                    bad.append(f'{name}: GL differs from SVG at {d}')
                 print(f"\n-- {name} ({q['x']['links']} links)")
-                for a, c, o in zip(q.get('svg', []), q.get('off', []), q.get('on', [])):
+                for a, o in zip(q.get('svg', []), q.get('on', [])):
                     t = lambda r: f"sel={(r.get('sel') or '-')[-24:]} pick={(r.get('pick') or '-')[-30:]} link={r.get('hovLink') or '-'} cam={r.get('cam')}"
-                    print(f"Q {a['label']:<22} {t(a):<90}{'' if a == c else ' OFF DIFFERS'}  ||  {o['label']:<14} {t(o)}")
+                    print(f"Q {a['label']:<22} {t(a):<90}{'' if strip([a]) == strip([o]) else ' DIFFERS'}  ||  {o['label']:<14} {t(o)}")
                 for o in q.get('on', [])[len(q.get('svg', [])):]:
                     print(f"Q {'':<22} {'':<90}  ||  {o['label']:<14} sel={(o.get('sel') or '-')[-24:]} pick={(o.get('pick') or '-')[-30:]} link={o.get('hovLink') or '-'} cam={o.get('cam')}")
             for kind, q in res.get('live40', {}).items():
                 bad += [f'{kind} live: {e}' for e in check_live(q.get('on', {}), 'tauceti:TauCetiRoadmap/DifferentialGeometry', kind == 'touch')]
-                sv, of = q.get('svg', {}), q.get('off', {})
+                sv, of = q.get('svg', {}), q.get('on', {})
                 same = (sv.get('setup') or {}).get('pickDot') == (of.get('setup') or {}).get('pickDot') and sv.get('afterDot') == of.get('afterDot')
-                if not same: bad.append(f'{kind} live: extras off differs from SVG: {sv} / {of}')
-                print(f"live40 {kind}: svg dot pick {(sv.get('setup') or {}).get('pickDot')}, after {sv.get('afterDot')} | off {(of.get('setup') or {}).get('pickDot')}, after {of.get('afterDot')} | on {json.dumps(q.get('on'))[:600]}")
+                if not same: bad.append(f'{kind} live: GL differs from SVG: {sv} / {of}')
+                print(f"live40 {kind}: svg dot pick {(sv.get('setup') or {}).get('pickDot')}, after {sv.get('afterDot')} | gl {json.dumps(q.get('on'))[:600]}")
             if res.get('busyErrors'): bad.append(f"busy pages' errors: {res['busyErrors']}")
             res['problems'] = bad; problems += [key + ': ' + x for x in bad]
             sel = rid['id']
             s = lambda v: '-' if v is None else ('SEL' + v[len(sel):] if isinstance(v, str) and v.startswith(sel) else str(v)[-24:])
             print(f"\n== {key}  {rid['level']} {rid['label']}  R={plan['R']:.1f}px  parent: {[q['label'] for q in plan['parents']]}")
-            print(f"{'step':<24} {'svg = gl off':<58} gl on")
-            for a, c, o in zip(res['svg'], res['off'], res['on']):
+            print(f"{'step':<24} {'svg':<58} gl")
+            for a, o in zip(res['svg'], res['on']):
                 row = lambda r: f"pick={s(r.get('pick'))} hov={s(r.get('hov'))} link={s(r.get('selLink'))}/{s(r.get('hovLink'))} n={len(r.get('links') or [])}"
-                print(f"{a['group']} {a['label']:<22} {row(a):<56}{'' if all(a.get(f) == c.get(f) for f in fields) else ' OFF DIFFERS'}  {row(o)}")
-            print(f"live star: off {res['offLive']}  on {res['onLive']}")
+                print(f"{a['group']} {a['label']:<22} {row(a):<56}{'' if all(a.get(f) == o.get(f) for f in fields) else ' DIFFERS'}  {row(o)}")
+            print(f"live star: {res['onLive']}")
             print('problems:', bad or 'none', flush=True)
     srv.shutdown()
     if REPORT: json.dump(report, open(REPORT, 'w'), indent=1)
