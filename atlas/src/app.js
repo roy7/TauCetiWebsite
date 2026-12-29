@@ -270,7 +270,9 @@ const graphOptions={
  // (onSelect: the camera travels), as do the search, the breadcrumbs, the panel's links and the link card's ends.
  // On a phone the panel this opens takes the lower part of the chart: a mark that was there is brought back into sight.
  // (The SVG renderer's: GL has no keepInSight. Both take the new size at once, while the camera is kept.)
- onPick:node=>{if(!node)return;const height=graph.height;keepCamera();select(node.id);if($('graph').getBoundingClientRect().height<height-1){graph.resize();if(graph.keepInSight)graph.keepInSight(node,height);}},
+ // (A planet, on the campaign map, is opened at once: its address always names its layer, see readRoute. Within the
+ // layer's own system that moves nothing.)
+ onPick:node=>{if(!node)return;if(node.level==='planet'){graph.options.onSelect(node);return;}const height=graph.height;keepCamera();select(node.id);if($('graph').getBoundingClientRect().height<height-1){graph.resize();if(graph.keepInSight)graph.keepInSight(node,height);}},
  // (With the Mathlib disk open the reader's place is kept anyway, and the sun's click that closes it travels on purpose.)
  onClear:()=>{if(state.selected){if(graph.diskState!=='open')keepCamera();state.selected=null;try{history.replaceState(null,'',routeHash(state));}catch{}renderInspector();renderCatalogue();}},
  onFocus:focus=>{
@@ -292,8 +294,9 @@ const graphOptions={
   document.body.classList.toggle('is-system-view',!!state.layer);renderBreadcrumbs();renderContext();markCatalogueArea();if($('stats-dialog').open)renderStats();
  },
  // Only the areas layout is laid out for the chart's shape (universe.js); the others are the same at any size and are not rebuilt.
+ // A selection made or cleared in place (keepCamera) keeps that layout with the camera, so nothing moves under the reader.
  // Inside the open Mathlib disk the reader keeps their place when a panel opens beside the chart.
- onAspectChange:before=>{if(universe){if(LAYOUT==='areas')buildUniverse(true);else graph.scheduleRender();if(graph.diskState==='open'&&before)graph.keepCentreFrom(before);else if(performance.now()>=keepCameraUntil)graph.zoomToView(viewTarget(),false);}},
+ onAspectChange:before=>{if(universe){const kept=performance.now()<keepCameraUntil;if(LAYOUT==='areas'&&!kept)buildUniverse(true);else graph.scheduleRender();if(graph.diskState==='open'&&before)graph.keepCentreFrom(before);else if(!kept)graph.zoomToView(viewTarget(),false);}},
  // The GL renderer cannot go on (its context lost for good, or forced colours turned on): the SVG renderer takes over.
  onFail:reason=>fallBack(reason)
 };
