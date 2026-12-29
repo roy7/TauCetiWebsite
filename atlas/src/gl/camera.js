@@ -13,7 +13,7 @@
     // pinch keeps a gentler gain.
     graph.zoom = d3.zoom().scaleExtent([.015, 900]).clickDistance(6)
       .wheelDelta(() => -d3.event.deltaY * (d3.event.deltaMode === 1 ? .05 : d3.event.deltaMode ? 1 : .002) * (d3.event.ctrlKey ? 1.6 : 3.2))
-      .filter(() => !d3.event.button && (!d3.event.ctrlKey || d3.event.type === 'wheel') && (!graph.busy || (graph.interruptTravel() && !graph.busy)))
+      .filter(() => !d3.event.button && (!d3.event.ctrlKey || d3.event.type === 'wheel') && (!graph.busy || (graph.interruptTravel() && !graph.busy) || !!graph.riding))  // a ride is stopped by the gesture (graph.js)
       .on('zoom', () => {
         if (graph.destroyed) return;
         const source = d3.event.sourceEvent;
