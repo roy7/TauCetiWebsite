@@ -4201,7 +4201,7 @@ LIVE_ITEMS = """id => { const item = (n, state, fresh) => ({ key: n + '@' + id, 
 FREEZE_SVG = """T => { const g = TauExplorer.graph; g.testClock = T;
   for (const star of g.layers.live.node().children) { if (!star.__data__) continue; const age = T - star.__since;
     if (star.getAnimations) star.getAnimations({ subtree: true }).forEach(a => { if (a.animationName === 'tau-live-twinkle') return; a.pause(); a.currentTime = Math.max(0, age); }); }
-  g.render(); if (g.paintStars) g.paintStars(); }"""
+  if (g.hideFadedHits) g.hideFadedHits(); g.render(); if (g.paintStars) g.paintStars(); }"""
 # The fixture's stars given at fixed ages (restoreState), then frozen at their clocks' T on either renderer.
 # T fixed (was performance.now()): each star's since and born are T less its age, so every look (twinkle from born,
 # CSS from since) is the same as before; only the run-to-run float noise of a moving T is gone.
@@ -4622,7 +4622,7 @@ def picking_live(browser):
     centre = gl.evaluate("k => { const s = TauExplorer.graph.screenOf(k); return s ? [s.x, s.y] : null; }", items[3]['key'])
     got = []
     for page in (svg, gl):
-        got.append(page.evaluate("([k, p]) => { const g = TauExplorer.graph; g.testClock += 2001; if (g.layers) for (const s of g.layers.live.node().children) if (s.getAnimations) s.getAnimations({ subtree: true }).forEach(a => { if (a.animationName !== 'tau-live-twinkle') a.currentTime = g.testClock - s.__since; }); const h = g.pick(p[0], p[1]); return h ? [h.id, h.tier] : null; }", [items[3]['key'], centre]))
+        got.append(page.evaluate("([k, p]) => { const g = TauExplorer.graph; g.testClock += 2001; if (g.layers) for (const s of g.layers.live.node().children) if (s.getAnimations) s.getAnimations({ subtree: true }).forEach(a => { if (a.animationName !== 'tau-live-twinkle') a.currentTime = g.testClock - s.__since; }); if (g.hideFadedHits) g.hideFadedHits(); const h = g.pick(p[0], p[1]); return h ? [h.id, h.tier] : null; }", [items[3]['key'], centre]))
     record('Picking live: a closed star just after its fade ends picks what lies below on both (no frame between)', centre is not None and got[0] == got[1] and (got[0] is None or got[0][1] != 'live'), got)
     # A click opens the star's page on both (window.open stubbed), also within 700 ms of a pinch on GL (not suppressed).
     opened = []
@@ -4644,6 +4644,17 @@ def picking_live(browser):
     record('Picking live: the stars stand at the same places on both with landed counts and after the counts are taken away again',
            spots[0] == spots[1] and spots[1]['again'] == spots[1]['none'] and spots[1]['some'] != spots[1]['none'], spots)
     record('Picking live: a click opens the star\'s page on both (and on GL within 700 ms of a pinch)', opened[0] and opened[0][0][0] == items[0]['url'] and opened[1][:1] == opened[0][:1] and len(opened[1]) == 2, opened)
+    # The closed star again just after its fade: a click at its centre opens nothing, and acts on what lies below.
+    live_at(svg, gl, items, [1000, 3100, 500, 2000], framed)
+    clicked = []
+    for page in (svg, gl):
+        s = page.evaluate("k => { const s = TauExplorer.graph.screenOf(k), b = TauExplorer.graph.chartBox(); window.__opened = []; return [b.left + s.x, b.top + s.y]; }", items[3]['key'])
+        page.evaluate("T => { TauExplorer.graph.testClock = T; }", 102001)
+        if page is svg: page.evaluate(FREEZE_SVG, 102001)
+        below = page.evaluate("p => { const g = TauExplorer.graph, b = g.chartBox(), h = g.pick(p[0] - b.left, p[1] - b.top); return h && h.id; }", s)
+        page.mouse.click(s[0], s[1]); settle(page, 200)
+        clicked.append([below, *page.evaluate("() => [TauExplorer.graph.selectedId, window.__opened]")])
+    record('Picking live: a click where a closed star has faded opens nothing on both; what lies below is chosen', clicked[0] == clicked[1] and clicked[1][2] == [] and clicked[1][1] == clicked[1][0] and clicked[1][0] != items[3]['key'], clicked)
     ctx_svg.close(); ctx_gl.close()
 
 
