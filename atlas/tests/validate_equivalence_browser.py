@@ -2187,9 +2187,11 @@ LIVE_SETUP = """([id, ages]) => { const g = TauExplorer.graph, item = (n, state,
   // looks are the same; the clock no longer differs between the pages and runs.
   g.testClock = 100000; const st = g.captureState(); st.live = items; st.stars = stars; window.__liveHeld = false; g.restoreState(st); window.__liveHeld = true;
   if (g.layers) for (const s of g.layers.live.node().children) { if (!s.__data__) continue; const age = g.testClock - s.__since; if (s.getAnimations) s.getAnimations({ subtree: true }).forEach(a => { if (a.animationName !== 'tau-live-twinkle') { a.pause(); a.currentTime = Math.max(0, age); } }); }
-  if (g.paintStars) g.paintStars(); else g.render(); }"""
+  if (g.hideFadedHits) g.hideFadedHits(); if (g.paintStars) g.paintStars(); else g.render(); }"""
 LIVE_TICK = """(ms) => { const g = TauExplorer.graph; g.testClock += ms;
-  if (g.layers) for (const s of g.layers.live.node().children) { if (!s.__data__) continue; if (s.getAnimations) s.getAnimations({ subtree: true }).forEach(a => { if (a.animationName !== 'tau-live-twinkle') a.currentTime = Math.max(0, g.testClock - s.__since); }); } }"""
+  if (g.layers) for (const s of g.layers.live.node().children) { if (!s.__data__) continue; if (s.getAnimations) s.getAnimations({ subtree: true }).forEach(a => { if (a.animationName !== 'tau-live-twinkle') a.currentTime = Math.max(0, g.testClock - s.__since); }); }
+  // (A paused animation gives no end: what graph.js does at one.)
+  if (g.hideFadedHits) g.hideFadedHits(); }"""
 
 
 def select_link(r, rid, lid=None):
@@ -2555,10 +2557,6 @@ KNOWN_PREFIXES = {
         flags_back('headingVisible', 'labelVisible', 'resolved', 'nameVisible', carried=True)),
 }
 
-# Declared, with no step to excuse: an open pull request's star faded to nothing (closed after 4 s, merged after 8 s) stays
-# in the SVG page's DOM at opacity 0, and in Chrome it still takes the pointer (a click, a hover, its native tooltip);
-# graph.js's own queries (pickOf, liveFaded), which both pages are read through here, treat it as gone, and the GL page
-# does too: there the pointer reaches what lies below it. A declared difference.
 KNOWN_DIFFERENCES = {
     ('touch-hits', 'tap test:paper-1 ray 2, outside its edge'): (
         'SVG: the tap selects nothing (Blink\'s touch adjustment scores the roadmap group\'s DOM box, disc and select ring, '

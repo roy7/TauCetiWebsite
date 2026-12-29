@@ -40,6 +40,7 @@
   at 1.25, 1.5 and 1.75 under the site bar and at 1.25 with the box a fraction of a pixel from the left too; at 1.25
   its pick and hover follow it, the browser's count of the canvas's device pixels one more than the buffer's keeps the
   sun on its buffer pixels, the box cannot be scrolled, and a page scroll draws a frame;
+- a camera travel stopped before its first step leaves no input held off;
 - a device pixel ratio changed at run time (DevTools' device metrics) sizes the canvas again (where the browser fires
   no media query change for an emulated ratio, as headless Chromium does, at the next resize);
 - #renderer=gl kept in the address through navigation;
@@ -760,6 +761,30 @@ def sun_centroid(image, x, y, size):
 SITE_BAR = 'body { padding-top: 49px !important; box-sizing: border-box; }'
 
 
+# A travel stopped in the turn it was started in, before its first step (by a restored state; by another travel; by the
+# zoom button), at the fixed time and at the timed one (timedTravel): the camera asked for last, and no input held off.
+TRAVEL_STOPPED = """async timed => { const g = TauExplorer.graph, wait = ms => new Promise(done => setTimeout(done, ms)), out = {}, was = g.timedTravel;
+  const { x, y, k } = g.transform, saved = g.captureState(), to = (dx, dy, s) => d3.zoomIdentity.translate(x + dx, y + dy).scale(k * s), off = t => Math.max(Math.abs(g.transform.x - t.x), Math.abs(g.transform.y - t.y), Math.abs(g.transform.k / t.k - 1));
+  g.timedTravel = timed;
+  try {
+    g.travel(to(-200, -90, 1.5), true); out.started = g.busy; g.restoreState(saved); out.restored = [g.busy, off({ x, y, k })];
+    await wait(1200); out.restoredLater = [g.busy, off({ x, y, k })];
+    g.travel(to(-200, 0, 1), true); g.travel(to(-40, 0, 1), true); out.replaced = g.busy;
+    await wait(1200); out.replacedLater = [g.busy, off(to(-40, 0, 1))];
+    g.restoreState(saved); g.travel(to(-200, 0, 1), true); g.zoomIn();
+    await wait(1200); out.zoomed = [g.busy, g.transform.k / k];
+  } finally { g.timedTravel = was; g.restoreState(saved); }
+  return out; }"""
+
+
+def travel_stopped(page):
+    for timed_travel in (False, True):
+        out = page.evaluate(TRAVEL_STOPPED, timed_travel)
+        record('A %s travel stopped before its first step: the camera asked for last, and the map takes input again' % ('timed' if timed_travel else '240 ms'),
+               out['started'] and all(not out[at][0] and out[at][1] < 1e-6 for at in ('restored', 'restoredLater', 'replacedLater')) and out['replaced']
+               and not out['zoomed'][0] and abs(out['zoomed'][1] - 2.4) < 1e-6, out)
+
+
 def pixels(browser):
     for ratio, viewport in ((1, {'width': 1440, 'height': 900}), (1.25, {'width': 1440, 'height': 900}), (1.5, {'width': 1440, 'height': 900}),
                             (1.75, {'width': 1301, 'height': 847}), (2, {'width': 1440, 'height': 900})):
@@ -789,6 +814,7 @@ def pixels(browser):
                 numbers['pattern ' + label] = again
                 print('pattern', label, json.dumps(again), flush=True)
                 record('Canvas at %s: on whole device pixels and unblurred' % label, placed(again['placement']) and sharp(again), again)
+        if ratio == 1: travel_stopped(page)
         ctx.close()
 
     # The sun lands where the SVG renderer draws it: at 1.25 (also with the browser's count of the canvas's device pixels
@@ -4401,7 +4427,7 @@ LIVE_ITEMS = """id => { const item = (n, state, fresh) => ({ key: n + '@' + id, 
 FREEZE_SVG = """T => { const g = TauExplorer.graph; g.testClock = T;
   for (const star of g.layers.live.node().children) { if (!star.__data__) continue; const age = T - star.__since;
     if (star.getAnimations) star.getAnimations({ subtree: true }).forEach(a => { if (a.animationName === 'tau-live-twinkle') return; a.pause(); a.currentTime = Math.max(0, age); }); }
-  g.render(); if (g.paintStars) g.paintStars(); }"""
+  if (g.hideFadedHits) g.hideFadedHits(); g.render(); if (g.paintStars) g.paintStars(); }"""
 # The fixture's stars given at fixed ages (restoreState), then frozen at their clocks' T on either renderer.
 # T fixed (was performance.now()): each star's since and born are T less its age, so every look (twinkle from born,
 # CSS from since) is the same as before; only the run-to-run float noise of a moving T is gone.
@@ -4822,7 +4848,7 @@ def picking_live(browser):
     centre = gl.evaluate("k => { const s = TauExplorer.graph.screenOf(k); return s ? [s.x, s.y] : null; }", items[3]['key'])
     got = []
     for page in (svg, gl):
-        got.append(page.evaluate("([k, p]) => { const g = TauExplorer.graph; g.testClock += 2001; if (g.layers) for (const s of g.layers.live.node().children) if (s.getAnimations) s.getAnimations({ subtree: true }).forEach(a => { if (a.animationName !== 'tau-live-twinkle') a.currentTime = g.testClock - s.__since; }); const h = g.pick(p[0], p[1]); return h ? [h.id, h.tier] : null; }", [items[3]['key'], centre]))
+        got.append(page.evaluate("([k, p]) => { const g = TauExplorer.graph; g.testClock += 2001; if (g.layers) for (const s of g.layers.live.node().children) if (s.getAnimations) s.getAnimations({ subtree: true }).forEach(a => { if (a.animationName !== 'tau-live-twinkle') a.currentTime = g.testClock - s.__since; }); if (g.hideFadedHits) g.hideFadedHits(); const h = g.pick(p[0], p[1]); return h ? [h.id, h.tier] : null; }", [items[3]['key'], centre]))
     record('Picking live: a closed star just after its fade ends picks what lies below on both (no frame between)', centre is not None and got[0] == got[1] and (got[0] is None or got[0][1] != 'live'), got)
     # A click opens the star's page on both (window.open stubbed), also within 700 ms of a pinch on GL (not suppressed).
     opened = []
@@ -4844,6 +4870,17 @@ def picking_live(browser):
     record('Picking live: the stars stand at the same places on both with landed counts and after the counts are taken away again',
            spots[0] == spots[1] and spots[1]['again'] == spots[1]['none'] and spots[1]['some'] != spots[1]['none'], spots)
     record('Picking live: a click opens the star\'s page on both (and on GL within 700 ms of a pinch)', opened[0] and opened[0][0][0] == items[0]['url'] and opened[1][:1] == opened[0][:1] and len(opened[1]) == 2, opened)
+    # The closed star again just after its fade: a click at its centre opens nothing, and acts on what lies below.
+    live_at(svg, gl, items, [1000, 3100, 500, 2000], framed)
+    clicked = []
+    for page in (svg, gl):
+        s = page.evaluate("k => { const s = TauExplorer.graph.screenOf(k), b = TauExplorer.graph.chartBox(); window.__opened = []; return [b.left + s.x, b.top + s.y]; }", items[3]['key'])
+        page.evaluate("T => { TauExplorer.graph.testClock = T; }", 102001)
+        if page is svg: page.evaluate(FREEZE_SVG, 102001)
+        below = page.evaluate("p => { const g = TauExplorer.graph, b = g.chartBox(), h = g.pick(p[0] - b.left, p[1] - b.top); return h && h.id; }", s)
+        page.mouse.click(s[0], s[1]); settle(page, 200)
+        clicked.append([below, *page.evaluate("() => [TauExplorer.graph.selectedId, window.__opened]")])
+    record('Picking live: a click where a closed star has faded opens nothing on both; what lies below is chosen', clicked[0] == clicked[1] and clicked[1][2] == [] and clicked[1][1] == clicked[1][0] and clicked[1][0] != items[3]['key'], clicked)
     ctx_svg.close(); ctx_gl.close()
 
 
@@ -4903,11 +4940,12 @@ DISK_CAMERAS = """() => { const g = TauExplorer.graph, u = TauExplorer.getUniver
       return cam(Math.cos(a) * R, Math.sin(a) * R, t.k * 40); })(),
     // The disk's square at the peek over the overview (box px): its centre and half side.
     peekSquare: [o.x + u.core.x * o.k, o.y + u.core.y * o.k, Math.ceil(d.outer * .42 * o.k + 8)] }; }"""
-# screenOf against the disk query, and against the dots' own widths (a landmark's core is 2 px or more wide at any fit).
+# screenOf against the disk query (the SVG page's screenOf gives a dot where its paths have it, to two decimals of a map
+# unit; GL draws it where the data has it), and against the dots' own widths (a landmark's core is 2 px or more wide at any fit).
 DISK_SCREEN = """() => { const g = TauExplorer.graph, d = g.debugState({ disk: true }).disk, fit = g.boxFit().fit; let off = 0;
   const marks = d.items.filter(i => i.tier === 1);
   for (const i of d.items) { const s = g.screenOf(i.id); off = Math.max(off, s ? Math.hypot(s.x - i.x, s.y - i.y, s.r - i.r) : 1e9); }
-  return { items: d.items.length, off, fit, least: Math.min(...marks.map(i => i.r)) }; }"""
+  return { items: d.items.length, off, fit, k: g.transform.k, least: Math.min(...marks.map(i => i.r)) }; }"""
 # The square round a ring (its radius and 4 px), from the SVG page's query.
 DISK_RING_AT = """id => { const d = TauExplorer.graph.debugState({ disk: true }).disk, item = d.items.find(i => i.id === id); return item ? [item.x, item.y, item.ring] : null; }"""
 # Two landmarks drawn near the middle of the chart, apart: [hovered, selected].
@@ -5128,7 +5166,7 @@ def disk_part(browser):
             record('Disk under 160 px: the GL chart is scaled into the box', fit < 1, fit)
             same = [page.evaluate(DISK_SCREEN) for page in (svg, gl)]
             record('Disk under 160 px: screenOf gives each item drawn where the query does, its radius that of its dot (not scaled by the box\'s fit), on both pages',
-                   all(q['items'] > 0 and q['off'] < 1e-6 and q['least'] >= 1 for q in same), same)
+                   all(q['items'] > 0 and q['off'] < allowed and q['least'] >= 1 for q, allowed in zip(same, (.0071 * same[0]['k'] * same[0]['fit'] + 1e-6, 1e-6))), same)
         ctx_svg.close(); ctx_gl.close()
     # The disk's names, on pages with names: framed, finer, with an item selected (named first), the peek (none).
     ctx_svg, svg = names_page(browser, 'svg', {'width': 1440, 'height': 900})
@@ -5267,6 +5305,48 @@ def disk_pointer(browser):
     record('Disk stops: a landmark\'s stop focused hovers it with its ring; Enter selects it and the disk stays open, as on the SVG page', got[0] == got[1] and got[1][0] == pick and got[1][1] and got[1][2] == [pick, 'open'], got)
     ctx_svg.close(); ctx_gl.close()
     disk_taps(browser)
+    disk_sun(browser)
+
+
+# The sun closing the disk soon after an item was picked: the overview fitted to the chart without the panel (app.js,
+# keepCamera), as validate_selection_browser.py's check_sun has it for the SVG page. GL's own options as a visitor has them.
+OPTIONS_ON = "for (const name of Object.keys(window)) if (/^TauGL/.test(name) && window[name] === false) delete window[name];"
+SUN_AT = "() => { const g = TauExplorer.graph, b = g.chartBox(), s = g.screenOf(g.universe.core.id); return [b.left + s.x, b.top + s.y]; }"
+# An item of the open disk that picks as itself, clear of the sun, in the part of the chart no panel covers.
+SUN_ITEM = """() => { const g = TauExplorer.graph, b = g.chartBox(), t = g.transform;
+  for (const n of g.universe.disk.items) { const x = n.x * t.k + t.x, y = n.y * t.k + t.y;
+    if (x < 20 || y < 20 || x > b.width - 20 || y > b.height * .4 || Math.hypot(n.x, n.y) * t.k < 60) continue;
+    const hit = g.pick(x, y); if (hit && hit.id === n.id) return [b.left + x, b.top + y]; }
+  return null; }"""
+
+
+def disk_sun(browser):
+    for touch in (False, True):
+        for before in ('at rest', 'just after a roadmap was picked'):
+            ctx, gl = open_page(browser, 'gl', init=OPTIONS_ON, reduced_motion='reduce', **({'viewport': {'width': 390, 'height': 844}, 'is_mobile': True, 'has_touch': True} if touch else {'viewport': {'width': 1440, 'height': 900}}))
+            press = (lambda at: gl.touchscreen.tap(at[0], at[1])) if touch else (lambda at: gl.mouse.click(at[0], at[1]))
+            name = "Disk, %s, %s: the sun closing it soon after an item is picked returns to the overview, x, y and scale" % ('phone' if touch else 'desktop', before)
+            full = gl.evaluate("() => [TauExplorer.graph.width, TauExplorer.graph.height]")
+            if before != 'at rest':
+                # Its hold is the page's own (onPick); the disk is then opened within it, from the keyboard.
+                gl.evaluate("() => { const g = TauExplorer.graph; g.choose(g.visible.constellations.find(c => !c.unmapped)); }")
+                gl.wait_for_timeout(60)
+                gl.evaluate("() => { TauExplorer.graph.tabStops(); }"); gl.evaluate(FOCUS_STOP, gl.evaluate("() => TauExplorer.graph.universe.core.id"))
+                gl.keyboard.press('Enter')
+            else:
+                press(gl.evaluate(SUN_AT))
+            gl.wait_for_timeout(200)
+            item = gl.evaluate(SUN_ITEM)
+            if not item:
+                record(name + ' (the case is met)', False, gl.evaluate("() => [TauExplorer.graph.diskState, TauExplorer.graph.selectedId]")); ctx.close(); continue
+            press(item); gl.wait_for_timeout(200)
+            picked = gl.evaluate("() => { const g = TauExplorer.graph, n = g.universe.byId.get(g.selectedId); return [n && n.level, g.width, g.height]; }")
+            press(gl.evaluate(SUN_AT)); gl.wait_for_timeout(1300); settle(gl, 400)
+            end = gl.evaluate("""() => { const g = TauExplorer.graph, t = g.transform, o = g.overviewTransform();
+              return { disk: g.diskState, selected: g.selectedId, size: [g.width, g.height], camera: [t.x, t.y, t.k], overview: [o.x, o.y, o.k] }; }""")
+            record(name, picked[0] == 'mathlib' and picked[1:] != full and end['disk'] == 'closed' and not end['selected'] and end['size'] == full
+                   and all(abs(a - b) < .5 for a, b in zip(end['camera'][:2], end['overview'])) and abs(end['camera'][2] / end['overview'][2] - 1) < 1e-6, {'full': full, 'picked': picked, 'end': end})
+            ctx.close()
 
 
 # A phone's taps over the open disk: on the SVG page each tap's click target (Blink's touch adjustment
