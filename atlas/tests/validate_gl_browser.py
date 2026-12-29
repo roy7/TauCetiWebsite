@@ -324,7 +324,7 @@ def settle(page, ms=400, quiet=False):
 # The page's GL graph made with live names and the feel options off (graph-gl.js reads window.TauGLLiveNames and
 # FEEL_OFF's switches in its constructor): GL follows the SVG renderer's rules.
 FEEL_OFF = 'window.TauGLEasedWheel = false; window.TauGLTimedTravel = false; window.TauGLQuickFocus = false; window.TauGLSpeckSpread = false; window.TauGLIdleNames = false; window.TauGLDiskNameFade = false; window.TauGLTapReveal = false; window.TauGLDragNoHover = false;'
-OPTIONS_OFF = 'window.TauGLLiveNames = false; window.TauGLLinkRide = false; window.TauGLLiveRing = false; ' + FEEL_OFF
+OPTIONS_OFF = 'window.TauGLLiveNames = false; ' + FEEL_OFF
 
 
 @timed('load')

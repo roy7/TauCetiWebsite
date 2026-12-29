@@ -85,7 +85,7 @@ def serve(root):
 def open_page(browser, origin, live):
     ctx = browser.new_context(viewport={'width': VP[0], 'height': VP[1]}, device_scale_factor=1, reduced_motion='reduce')
     # Sticky focus off on both (not what is checked here); live names off on the reference.
-    ctx.add_init_script('window.TauGLLinkRide = false; window.TauGLLiveRing = false; ' + FEEL_OFF + ('' if live else ' window.TauGLLiveNames = false;'))
+    ctx.add_init_script('' + FEEL_OFF + ('' if live else ' window.TauGLLiveNames = false;'))
     ctx.route(lambda url: not url.startswith(origin), lambda route: route.abort())
     ctx.add_init_script(INFLIGHT)
     page = ctx.new_page(); errs = []
