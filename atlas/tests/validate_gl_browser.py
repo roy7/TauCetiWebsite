@@ -5330,7 +5330,7 @@ def disk_sun(browser):
             full = gl.evaluate("() => [TauExplorer.graph.width, TauExplorer.graph.height]")
             if before != 'at rest':
                 # Its hold is the page's own (onPick); the disk is then opened within it, from the keyboard.
-                gl.evaluate("() => { const g = TauExplorer.graph; g.choose(g.visible.constellations.find(c => !c.unmapped)); }")
+                gl.evaluate("() => { const g = TauExplorer.graph; g.choose(g.universe.constellations.find(c => !c.unmapped && g.screenOf(c.id))); }")
                 gl.wait_for_timeout(60)
                 gl.evaluate("() => { TauExplorer.graph.tabStops(); }"); gl.evaluate(FOCUS_STOP, gl.evaluate("() => TauExplorer.graph.universe.core.id"))
                 gl.keyboard.press('Enter')
