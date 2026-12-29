@@ -62,7 +62,7 @@
       this.isCoarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
       this.showReferences = false; this.lastFocus = null; this.busy = false;
       this.selectedLinkId = null; this.hoveredLinkId = null; this.diskAnimating = false;
-      // Two things of this renderer's own on the selection's rules (stickyFocus, below), each on unless the page set its
+      // Two things of this renderer's own on the selection's rules (below), each on unless the page set its
       // switch to false before this graph was made (the checks that compare GL with the SVG renderer do):
       // TauGLLinkRide, a second click on the selected link travels along it (rideLink) instead of letting it go;
       // TauGLLiveRing, an open pull request's star under the mouse rings its roadmap (liveRing).
@@ -539,7 +539,7 @@
       this.onTabKey = event => { this.tooltip.hide(); this.coverMemo = null; if (event.key === 'Tab') this.flushStops();
         // Escape lets go of a selected link when no object is selected (the page's Escape clears a selected
         // object, and its link with it).
-        if (event.key === 'Escape' && this.stickyFocus && this.selectedLinkId && !this.selectedId && !document.querySelector('dialog[open]')) { this.selectedLinkId = null; this.linkPin = null; this.scheduleRender(); } };
+        if (event.key === 'Escape' && this.selectedLinkId && !this.selectedId && !document.querySelector('dialog[open]')) { this.selectedLinkId = null; this.linkPin = null; this.scheduleRender(); } };
       document.addEventListener('keydown', this.onTabKey, true);
       window.addEventListener('mousemove', this.onMouseMove, true);
       // What lies over the resting mouse changed (Chrome's hover update after a layout change sends boundary events): the
@@ -1646,7 +1646,7 @@
     cardAt(x, y) {
       const card = this.card, rect = card && card.shown ? card.rect() : null;
       if (!rect) return null;
-      if (x < rect.left - 1 || x > rect.right + 1 || y < rect.top - 1 || y > rect.bottom + 1) return null;  // its stroke lies half outside
+      if (x < rect.left - 1 || x > rect.right + 1 || y < rect.top - 1 || y > rect.bottom + 1) return null;  // a gate only, 1 px wide of the box: its stroke's outer half px picks too, and the DOM decides below
       const box = this.frameRect || this.container.getBoundingClientRect(), cx = box.left + x, cy = box.top + y;
       const top = document.elementFromPoint(cx, cy);
       return top && card.contains(top) ? TauGLCard.pickOf(top) : null;
