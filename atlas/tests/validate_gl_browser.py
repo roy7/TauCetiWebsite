@@ -4940,11 +4940,12 @@ DISK_CAMERAS = """() => { const g = TauExplorer.graph, u = TauExplorer.getUniver
       return cam(Math.cos(a) * R, Math.sin(a) * R, t.k * 40); })(),
     // The disk's square at the peek over the overview (box px): its centre and half side.
     peekSquare: [o.x + u.core.x * o.k, o.y + u.core.y * o.k, Math.ceil(d.outer * .42 * o.k + 8)] }; }"""
-# screenOf against the disk query, and against the dots' own widths (a landmark's core is 2 px or more wide at any fit).
+# screenOf against the disk query (the SVG page's screenOf gives a dot where its paths have it, to two decimals of a map
+# unit; GL draws it where the data has it), and against the dots' own widths (a landmark's core is 2 px or more wide at any fit).
 DISK_SCREEN = """() => { const g = TauExplorer.graph, d = g.debugState({ disk: true }).disk, fit = g.boxFit().fit; let off = 0;
   const marks = d.items.filter(i => i.tier === 1);
   for (const i of d.items) { const s = g.screenOf(i.id); off = Math.max(off, s ? Math.hypot(s.x - i.x, s.y - i.y, s.r - i.r) : 1e9); }
-  return { items: d.items.length, off, fit, least: Math.min(...marks.map(i => i.r)) }; }"""
+  return { items: d.items.length, off, fit, k: g.transform.k, least: Math.min(...marks.map(i => i.r)) }; }"""
 # The square round a ring (its radius and 4 px), from the SVG page's query.
 DISK_RING_AT = """id => { const d = TauExplorer.graph.debugState({ disk: true }).disk, item = d.items.find(i => i.id === id); return item ? [item.x, item.y, item.ring] : null; }"""
 # Two landmarks drawn near the middle of the chart, apart: [hovered, selected].
@@ -5165,7 +5166,7 @@ def disk_part(browser):
             record('Disk under 160 px: the GL chart is scaled into the box', fit < 1, fit)
             same = [page.evaluate(DISK_SCREEN) for page in (svg, gl)]
             record('Disk under 160 px: screenOf gives each item drawn where the query does, its radius that of its dot (not scaled by the box\'s fit), on both pages',
-                   all(q['items'] > 0 and q['off'] < 1e-6 and q['least'] >= 1 for q in same), same)
+                   all(q['items'] > 0 and q['off'] < allowed and q['least'] >= 1 for q, allowed in zip(same, (.0071 * same[0]['k'] * same[0]['fit'] + 1e-6, 1e-6))), same)
         ctx_svg.close(); ctx_gl.close()
     # The disk's names, on pages with names: framed, finer, with an item selected (named first), the peek (none).
     ctx_svg, svg = names_page(browser, 'svg', {'width': 1440, 'height': 900})
@@ -5304,6 +5305,48 @@ def disk_pointer(browser):
     record('Disk stops: a landmark\'s stop focused hovers it with its ring; Enter selects it and the disk stays open, as on the SVG page', got[0] == got[1] and got[1][0] == pick and got[1][1] and got[1][2] == [pick, 'open'], got)
     ctx_svg.close(); ctx_gl.close()
     disk_taps(browser)
+    disk_sun(browser)
+
+
+# The sun closing the disk soon after an item was picked: the overview fitted to the chart without the panel (app.js,
+# keepCamera), as validate_selection_browser.py's check_sun has it for the SVG page. GL's own options as a visitor has them.
+OPTIONS_ON = "for (const name of Object.keys(window)) if (/^TauGL/.test(name) && window[name] === false) delete window[name];"
+SUN_AT = "() => { const g = TauExplorer.graph, b = g.chartBox(), s = g.screenOf(g.universe.core.id); return [b.left + s.x, b.top + s.y]; }"
+# An item of the open disk that picks as itself, clear of the sun, in the part of the chart no panel covers.
+SUN_ITEM = """() => { const g = TauExplorer.graph, b = g.chartBox(), t = g.transform;
+  for (const n of g.universe.disk.items) { const x = n.x * t.k + t.x, y = n.y * t.k + t.y;
+    if (x < 20 || y < 20 || x > b.width - 20 || y > b.height * .4 || Math.hypot(n.x, n.y) * t.k < 60) continue;
+    const hit = g.pick(x, y); if (hit && hit.id === n.id) return [b.left + x, b.top + y]; }
+  return null; }"""
+
+
+def disk_sun(browser):
+    for touch in (False, True):
+        for before in ('at rest', 'just after a roadmap was picked'):
+            ctx, gl = open_page(browser, 'gl', init=OPTIONS_ON, reduced_motion='reduce', **({'viewport': {'width': 390, 'height': 844}, 'is_mobile': True, 'has_touch': True} if touch else {'viewport': {'width': 1440, 'height': 900}}))
+            press = (lambda at: gl.touchscreen.tap(at[0], at[1])) if touch else (lambda at: gl.mouse.click(at[0], at[1]))
+            name = "Disk, %s, %s: the sun closing it soon after an item is picked returns to the overview, x, y and scale" % ('phone' if touch else 'desktop', before)
+            full = gl.evaluate("() => [TauExplorer.graph.width, TauExplorer.graph.height]")
+            if before != 'at rest':
+                # Its hold is the page's own (onPick); the disk is then opened within it, from the keyboard.
+                gl.evaluate("() => { const g = TauExplorer.graph; g.choose(g.visible.constellations.find(c => !c.unmapped)); }")
+                gl.wait_for_timeout(60)
+                gl.evaluate("() => { TauExplorer.graph.tabStops(); }"); gl.evaluate(FOCUS_STOP, gl.evaluate("() => TauExplorer.graph.universe.core.id"))
+                gl.keyboard.press('Enter')
+            else:
+                press(gl.evaluate(SUN_AT))
+            gl.wait_for_timeout(200)
+            item = gl.evaluate(SUN_ITEM)
+            if not item:
+                record(name + ' (the case is met)', False, gl.evaluate("() => [TauExplorer.graph.diskState, TauExplorer.graph.selectedId]")); ctx.close(); continue
+            press(item); gl.wait_for_timeout(200)
+            picked = gl.evaluate("() => { const g = TauExplorer.graph, n = g.universe.byId.get(g.selectedId); return [n && n.level, g.width, g.height]; }")
+            press(gl.evaluate(SUN_AT)); gl.wait_for_timeout(1300); settle(gl, 400)
+            end = gl.evaluate("""() => { const g = TauExplorer.graph, t = g.transform, o = g.overviewTransform();
+              return { disk: g.diskState, selected: g.selectedId, size: [g.width, g.height], camera: [t.x, t.y, t.k], overview: [o.x, o.y, o.k] }; }""")
+            record(name, picked[0] == 'mathlib' and picked[1:] != full and end['disk'] == 'closed' and not end['selected'] and end['size'] == full
+                   and all(abs(a - b) < .5 for a, b in zip(end['camera'][:2], end['overview'])) and abs(end['camera'][2] / end['overview'][2] - 1) < 1e-6, {'full': full, 'picked': picked, 'end': end})
+            ctx.close()
 
 
 # A phone's taps over the open disk: on the SVG page each tap's click target (Blink's touch adjustment
