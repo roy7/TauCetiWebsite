@@ -842,7 +842,7 @@
     // The object whose links are drawn (hover.js, linkOwner).
     linkOwnerId() { return TauGLHover.linkOwner(this); }
     // A link selected (a click, Enter) or let go: its list is pinned to the object it was drawn for (graph.js, chooseLink).
-    pinLinks() { this.linkPin = this.stickyFocus && this.selectedLinkId && this.linkState ? this.linkState.lkActive : null; }
+    pinLinks() { this.linkPin = this.selectedLinkId && this.linkState ? this.linkState.lkActive : null; }
 
     // The camera of this frame, worked out once in double precision and split for the shaders. The shaders work in
     // the box's CSS pixels: under 160 pixels the map's scale is the camera's times the box's fit (boxFit) and the box's
