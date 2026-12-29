@@ -458,8 +458,8 @@
       this.hover = TauGLHover.create(this.testHover);
       // The selection's rules (graph.js: linkOwnerId, choose): a click selects, the selected object's links stay while the
       // mouse passes over others; focusHover: the hover is a keyboard stop's focus; linkPin: the object whose list a
-      // selected link was chosen from. window.TauGLStickyFocus = false (before the graph is made) switches them off.
-      this.stickyFocus = window.TauGLStickyFocus !== false; this.focusHover = false; this.linkPin = null;
+      // selected link was chosen from.
+      this.focusHover = false; this.linkPin = null;
       // The tooltip (tooltip.js, 6), fed what is under the mouse after each move and frame.
       this.tooltip = TauGLTooltip.create();
       // On the window, in the capture phase, from the constructor: before d3-zoom's own per-gesture listener, which stops
@@ -634,21 +634,11 @@
     // The graph's state as the hover rules read it.
     hoverView() { return { hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId, diskState: this.diskState, isCoarse: this.isCoarse, pointerAtTravel: this.pointerAtTravel, dragging: !!this.dragging, stale: this.frameStale(), focusHover: !!this.focusHover }; }
     // A press, release or click picks against the chart as it is, as the SVG page's hit test does at the event: when the
-    // last drawn frame lags the camera (a travel's step came after it) the frame is drawn now; when the box was laid out
-    // at another size since the last fit (a panel opened beside the chart by a double click's first click, the box's
-    // ResizeObserver not yet called), the point is taken through the map's viewBox as the SVG page shows it until then
-    // (the old size scaled into the new box and centred: relaid, until the next fit). With sticky focus the canvas as
-    // shown is the rule (the old frame unscaled where it was, until the observer's fit draws the new one): no relaid.
-    // A pan drag's moves and release are picked as before (hover.js, move).
-    freshFrame() {
-      if (this.destroyed) return;
-      if (this.frameStale()) this.render();
-      if (this.stickyFocus) return;
-      const box = this.container.getBoundingClientRect(), [w, h] = this.box || [0, 0];
-      if (!(w > 0 && h > 0 && box.width > 0 && box.height > 0) || (box.width === w && box.height === h)) return;
-      const old = this.boxFit(), s = Math.min(box.width / this.width, box.height / this.height);
-      this.relaid = { left: box.left, top: box.top, s, x: (box.width - this.width * s) / 2, y: (box.height - this.height * s) / 2, old };
-    }
+    // last drawn frame lags the camera (a travel's step came after it) the frame is drawn now. When the box was laid out at
+    // another size since the last fit (a panel opened beside the chart), the canvas as shown is the rule: the old frame,
+    // unscaled where it was, until the fit draws the new one. A pan drag's moves and release are picked as before
+    // (hover.js, move).
+    freshFrame() { if (!this.destroyed && this.frameStale()) this.render(); }
     // Whether the last drawn frame (what picking reads) lags the camera: a pan's move came after it.
     frameStale() { const c = this.pickInput && this.pickInput.camera, t = this.transform; return !!c && (c.x !== t.x || c.y !== t.y || c.k !== t.k); }
     // What the machine returned: the hover set (and a frame), the disk peeked or closed; the cursor follows what is under.
@@ -665,7 +655,7 @@
     // opened (onSelect: the page travels to it); hover.js, chooseAction.
     choose(node) {
       if (!node) return;
-      const how = TauGLHover.chooseAction(this.stickyFocus, node.id, this.selectedId, !!this.options.onPick);
+      const how = TauGLHover.chooseAction(node.id, this.selectedId, !!this.options.onPick);
       if (how === 'pick') {
         this.options.onPick(node);
       } else if (this.options.onSelect) this.options.onSelect(node);
@@ -710,14 +700,6 @@
       return { at: [adj.x + rect.left, adj.y + rect.top], hit: this.pickAt(adj.x, adj.y) };
     }
     pickClient(clientX, clientY, cover = true) {
-      const r = this.relaid;
-      if (r) {
-        // The frame's point through the viewBox; the cover test at the pointer's own place.
-        const hit = this.pickAt(r.old.x + (clientX - r.left - r.x) / r.s * r.old.fit, r.old.y + (clientY - r.top - r.y) / r.s * r.old.fit, false);
-        if (!hit || !cover || (this.testPick && this.testPick.cover === false)) return hit;
-        const top = document.elementFromPoint(clientX, clientY);
-        return top && this.container.contains(top) ? hit : null;
-      }
       const rect = this.frameRect || this.container.getBoundingClientRect();
       return this.pickAt(clientX - rect.left, clientY - rect.top, cover);
     }
@@ -762,7 +744,6 @@
     // scaled down into it), the zoom's extent, the canvas's drawing buffer; then the first fit, or the aspect change.
     fitBox() {
       if (this.destroyed) return;
-      this.relaid = null;
       const box = this.container.getBoundingClientRect(), previousWidth = this.width, previousHeight = this.height;
       this.width = Math.max(160, box.width || 800); this.height = Math.max(160, box.height || 600); this.box = [box.width, box.height];
       const container = this.container, scale = this.scale, fits = box.width >= 160 && box.height >= 160;
@@ -1531,7 +1512,7 @@
         camera: { x: t.x, y: t.y, k: t.k }, fit: this.boxFit(), box: bw > 0 && bh > 0 ? [bw, bh] : [this.width, this.height], coarse: this.isCoarse,
         lists: this.visibleMarks, flags: this.state.bytes, offsets: pass.offsets, roadmaps: pass.roadmaps,
         stars: { x: pass.stars.x, y: pass.stars.y, r: pass.stars.r, nearest: pass.stars.nearest, progress: base.starProgress }, artefacts: pass.artefacts,
-        ids: base.ids, sun: scene.sun, disk: !!this.universe.disk, names: this.nameHits, diskItems: null, links: this.linkPicks(), card: !!(this.card && this.card.shown), live: this.livePicks(), test: this.testPick || null, sticky: !!this.stickyFocus
+        ids: base.ids, sun: scene.sun, disk: !!this.universe.disk, names: this.nameHits, diskItems: null, links: this.linkPicks(), card: !!(this.card && this.card.shown), live: this.livePicks(), test: this.testPick || null, sticky: true
       };
       this.pickVersion = (this.pickVersion || 0) + 1;
       // The first pointer move on a page took 4.6 ms (software, hovercost; 3.4 of it the pick), the others well under 1:
