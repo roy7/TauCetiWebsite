@@ -22,7 +22,7 @@
   // roadmapPointR) is picked before the links, what is drawn as an area (a layer's hit beyond its dot, an opened roadmap's
   // disc) after them; the open pull requests' stars come between the dots and the links.
   const TIERS = ['card', 'name', 'artefact', 'planet', 'starDot', 'roadmapDot', 'live', 'link', 'star', 'roadmap', 'core', 'disk'];
-  // With sticky focus (graph-gl.js, stickyFocus; input.sticky) the Mathlib disk's items are dots too: diskDot, after the
+  // With input.sticky the Mathlib disk's items are dots too: diskDot, after the
   // open pull requests' stars and before the links only. Stars' and roadmaps' hits stay above them, as the SVG's layers
   // are (diskDot gives way where one of them is hit: their tiers come after the links), never inside the sun's hit (so
   // the sun lies over the disk in peek); the last 'disk' tier is then the same test and is left out.
@@ -200,9 +200,9 @@
       return null;
     },
     disk(input, mx, my, x, y, test) { return diskHit(input, x, y, test, false); },
-    // Sticky focus's disk tier: ahead of the links only. Where a layer's or a roadmap's hit lies
+    // The disk's dots' tier (input.sticky): ahead of the links only. Where a layer's or a roadmap's hit lies
     // over the item (near the disk's rim), the item gives way: those lie above the disk's layer in the SVG's order, and
-    // their tiers come after the links in sticky focus.
+    // their tiers come after the links.
     diskDot(input, mx, my, x, y, test) {
       const hit = diskHit(input, x, y, test, true);
       return hit && (TESTS.star(input, mx, my, x, y, test) || TESTS.roadmap(input, mx, my, x, y, test)) ? null : hit;
