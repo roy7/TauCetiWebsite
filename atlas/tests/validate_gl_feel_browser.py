@@ -30,7 +30,8 @@ idle (idleNames): the disk opened at its own camera; with the option on every it
   the opening, with it off none; the names at rest are the same.
 reveal (tapReveal): a phone (390x844, touch): a roadmap low on the map tapped from the overview; with the option on the
   camera pans (no zoom) until it is above the details sheet by more than 24 px; off: the camera stays and it is hidden
-  (past the map's box). A desktop (1280x800): the same kind of tap, no pan.
+  (past the map's box). A desktop (1280x800): the same kind of tap, no pan. The
+  phone again with the page busy for 1.2 s after the tap (past app.js's keepCamera): the same.
 Checks bound to the frame rate (a travel's length, the fade's frames, the breadcrumbs changing mid-gesture) are judged on
 the GPU (--chrome) only; in software they are reported, not judged.
 Exit 0 when every check holds, 1 otherwise.
@@ -109,7 +110,7 @@ def open_page(browser, origin, on, reduced=False, init='', vp=None, phone=False)
     vp = vp or VP
     ctx = browser.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=1, reduced_motion='reduce' if reduced else 'no-preference',
                               **({'is_mobile': True, 'has_touch': True} if phone else {}))
-    # Sticky focus and live names as the page has them; the feel options on (default) or off (FEEL_OFF).
+    # Live names as the page has them; the feel options on (default) or off (FEEL_OFF).
     ctx.add_init_script(('' if on else FEEL_OFF) + init)
     ctx.route(lambda url: not url.startswith(origin), lambda route: route.abort())
     ctx.add_init_script(INFLIGHT)
@@ -478,7 +479,7 @@ WHERE = """(id) => { const g = TauExplorer.graph, t = g.transform, b = g.contain
 
 
 def check_reveal(b, origin):
-    for label, vp, phone in (('phone', (390, 844), True), ('desktop', (1280, 800), False)):
+    for label, vp, phone, busy in (('phone', (390, 844), True, False), ('phone, a busy page', (390, 844), True, True), ('desktop', (1280, 800), False, False)):
         pages = {on: open_page(b, origin, on, vp=vp, phone=phone) for on in (True, False)}
         if label == 'phone':
             record('reveal: the option is on by default and off with the switch', pages[True][1].evaluate('TauExplorer.graph.tapReveal') is True and pages[False][1].evaluate('TauExplorer.graph.tapReveal') is False)
@@ -490,6 +491,7 @@ def check_reveal(b, origin):
                 rows[on] = None; continue
             before = page.evaluate(CAM)['t']
             page.evaluate('() => { const g = TauExplorer.graph, own = g.travel; window.__travels = 0; g.travel = function () { window.__travels++; return own.apply(this, arguments); }; }')
+            if busy: page.evaluate("() => window.addEventListener('click', () => { const end = performance.now() + 1200; while (performance.now() < end); }, { once: true })")
             if phone: page.touchscreen.tap(low[0], low[1])
             else: page.mouse.click(low[0], low[1])
             page.wait_for_timeout(150); page.evaluate(IDLE); page.wait_for_timeout(100)
@@ -502,10 +504,10 @@ def check_reveal(b, origin):
         if phone:
             edge_on = min(a['box'][1], a['panel'][1]) if a['panel'] else a['box'][1]
             edge_off = min(z['box'][1], z['panel'][1]) if z['panel'] else z['box'][1]
-            record('reveal phone (option off): the camera stays and the item is hidden by the sheet (the scene this is for)', z['t'] == z['before'] and z['y'] > edge_off - 24 and not z['revealed'], z)
-            record('reveal phone (on): the camera panned, no zoom, and the item is above the sheet by more than 24 px, inside the box', a['revealed'] and a['t'][2] == a['before'][2] and a['t'][0] == a['before'][0] and a['t'][1] < a['before'][1]
+            record('reveal %s (option off): the camera stays and the item is hidden by the sheet (the scene this is for)' % label, z['t'] == z['before'] and z['y'] > edge_off - 24 and not z['revealed'], z)
+            record('reveal %s (on): the camera panned, no zoom, and the item is above the sheet by more than 24 px, inside the box' % label, a['revealed'] and a['t'][2] == a['before'][2] and a['t'][0] == a['before'][0] and a['t'][1] < a['before'][1]
                    and a['box'][0] < a['y'] <= edge_on - 24, a)
-            record('reveal phone: the tap moves the map once with the option on, never with it off', a['travels'] == 1 and z['travels'] == 0, rows)
+            record('reveal %s: the tap moves the map once with the option on, never with it off' % label, a['travels'] == 1 and z['travels'] == 0, rows)
         else:
             record('reveal desktop: no pan with the option on or off (the panel beside the map)', a['t'] == a['before'] and z['t'] == z['before'] and not a['revealed'], rows)
         errs = pages[True][2] + pages[False][2]
