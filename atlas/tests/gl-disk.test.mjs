@@ -256,8 +256,8 @@ test('stops: the disk\'s items first, in its list\'s order, then the sun and the
 test('sticky: an item\'s click selects it where the camera is (onPick), a second only selects again; the sun\'s click toggles the disk', () => {
   const H = load(['atlas/src/gl/hover.js']).TauGLHover, item = { id: 'mathlib:X', kind: 'mathlib', tier: 'disk', index: 3 }, sun = { id: 'core', kind: 'core', tier: 'core', index: -1 };
   assert.deepEqual(plain(H.clickAction(item, item, false)), { select: 'mathlib:X' });
-  assert.equal(H.chooseAction(true, 'mathlib:X', null, true), 'pick');
-  assert.equal(H.chooseAction(true, 'mathlib:X', 'mathlib:X', true), 'select', 'the selected item: onSelect (app.js: a Mathlib item only selects again)');
+  assert.equal(H.chooseAction('mathlib:X', null, true), 'pick');
+  assert.equal(H.chooseAction('mathlib:X', 'mathlib:X', true), 'select', 'the selected item: onSelect (app.js: a Mathlib item only selects again)');
   assert.deepEqual(plain(H.clickAction(sun, sun, false)), { toggleDisk: true });
   // The background (inside the disk or out): the selection cleared, nothing else (the camera and the disk stay).
   assert.deepEqual(plain(H.clickAction(null, null, false)), { clear: true });
