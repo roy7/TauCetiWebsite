@@ -514,7 +514,7 @@
         const pick = this.eventPick(event).hit;
         TauGLHover.press(this.hover, pick);
         // A press focuses what it lands on if that has a stop; elsewhere the browser's default focuses the body.
-        const id = TauGLHover.pressFocus(pick);
+        const id = this.stopsRide() ? null : TauGLHover.pressFocus(pick);
         if (id != null) {
           if (this.stopsPending && !this.stops.elements.has(id)) this.refreshStops();
           const el = this.stops.elements.get(id);
@@ -594,22 +594,24 @@
       // A click on the box itself: its press and release were not both on the canvas or both on the card (the card
       // over the canvas): the selection is cleared, as the SVG's box listeners do (graph.js 370-381); a script's click on
       // the box does nothing. Either way the canvas's kept press is let go (hover.js, boxClick).
-      // The click of a press that stopped a ride (rideLink) does no more than that, whatever it is on.
+      // A press that stops a ride (rideLink, stopsRide) does no more than that, whatever it is on: the focus stays where it
+      // is, and its click is ignored.
       this.ridePressed = null; this.rideStopped = null;
       this.onBoxDown = event => { this.ridePressed = this.riding; this.boxPressed = event.target; this.boxReleased = null; };
+      this.onBoxMouseDown = event => { if (this.stopsRide()) event.preventDefault(); };
       this.onBoxUp = event => { this.boxReleased = event.target; };
       this.onBoxCancel = () => { this.boxPressed = this.boxReleased = null; };
       this.onBoxClick = event => {
         const pointed = !!(this.boxPressed || this.boxReleased);
         this.boxPressed = this.boxReleased = null;
-        if (event.detail && this.ridePressed && this.ridePressed === this.rideStopped) {
+        if (event.detail && this.stopsRide()) {
           this.ridePressed = null; event.stopPropagation(); clearTimeout(this.pressTimer); TauGLHover.cancel(this.hover); return;
         }
         if (this.destroyed || event.target !== box) return;
         clearTimeout(this.pressTimer);
         this.clicked(TauGLHover.boxClick(this.hover, pointed));
       };
-      box.addEventListener('pointerdown', this.onBoxDown, true); box.addEventListener('pointerup', this.onBoxUp, true);
+      box.addEventListener('pointerdown', this.onBoxDown, true); box.addEventListener('mousedown', this.onBoxMouseDown, true); box.addEventListener('pointerup', this.onBoxUp, true);
       box.addEventListener('pointercancel', this.onBoxCancel, true); box.addEventListener('click', this.onBoxClick, true);
       box.addEventListener('touchstart', this.onTouchStart, { passive: true, capture: true });
       box.addEventListener('touchend', this.onTouchEnd, { passive: true, capture: true });
@@ -643,7 +645,7 @@
         canvas.removeEventListener('click', this.onClick); canvas.removeEventListener('mousedown', this.onMouseDown);
         document.removeEventListener('keydown', this.onTabKey, true);
         window.removeEventListener('mousemove', this.onMouseMove, true); window.removeEventListener('mouseover', this.onMouseOver, true); window.removeEventListener('mouseup', this.onMouseUp, true); window.removeEventListener('blur', this.onCancel);
-        box.removeEventListener('pointerdown', this.onBoxDown, true); box.removeEventListener('pointerup', this.onBoxUp, true);
+        box.removeEventListener('pointerdown', this.onBoxDown, true); box.removeEventListener('mousedown', this.onBoxMouseDown, true); box.removeEventListener('pointerup', this.onBoxUp, true);
         box.removeEventListener('pointercancel', this.onBoxCancel, true); box.removeEventListener('click', this.onBoxClick, true);
         box.removeEventListener('mouseleave', this.onMouseLeave); box.removeEventListener('pointercancel', this.onCancel); box.removeEventListener('wheel', this.onTooltipHide);
         box.removeEventListener('touchstart', this.onTouchStart, { capture: true }); box.removeEventListener('touchend', this.onTouchEnd, { capture: true });
@@ -701,6 +703,8 @@
         this.options.onPick(node);
       } else if (this.options.onSelect) this.options.onSelect(node);
     }
+    // The last press was on a map riding a link: it stops that ride (at a touch, before its mouse events).
+    stopsRide() { const ride = this.ridePressed; return !!ride && (ride === this.riding || ride === this.rideStopped); }
     // A ride along a link (linkRide: a hop from roadmap to roadmap): the camera eases out a little, moves to
     // the link's far end (links.js, rideEnd) and eases back in to the scale it had (ridePath, as d3-zoom's interpolator
     // for this one travel), centred on it; there the far end is selected where the camera is (the page's onPick) and the
@@ -729,8 +733,8 @@
       if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) { this.zoomHost.call(this.zoom.transform, target); arrive(); this.scheduleFocus(); return true; }
       const path = TauGLLinks.ridePath(centre, [end.x, end.y], k, Math.min(w, h)), kept = this.zoom.interpolate();
       // A key stops the ride (not a held key's repeat); with timed travel, only a key that would stop a travel (camera.js,
-      // stopsTravel). What stops it does no more than that: Escape does not deselect, Enter or Space on the map acts on nothing.
-      const onKey = event => { if (event.repeat) return; if (!this.timedTravel || TauGLCamera.stopsTravel(event)) { if (event.key === 'Escape' || (event.key === 'Enter' || event.key === ' ') && this.container.contains(event.target)) { event.stopPropagation(); event.preventDefault(); } if (this.timedTravel) this.travelStopped = true; this.zoomHost.interrupt(); } }, done = () => { document.removeEventListener('keydown', onKey, true); this.zoom.interpolate(kept); this.busy = false; this.riding = null; };
+      // stopsTravel). What stops it does no more than that: Escape does not deselect, Enter, Space or Tab on the map acts on nothing.
+      const onKey = event => { if (event.repeat) return; if (!this.timedTravel || TauGLCamera.stopsTravel(event)) { if (event.key === 'Escape' || ['Enter', ' ', 'Tab'].includes(event.key) && (event.target === document.body || this.container.contains(event.target))) { event.stopPropagation(); event.preventDefault(); } if (this.timedTravel) this.travelStopped = true; this.zoomHost.interrupt(); } }, done = () => { document.removeEventListener('keydown', onKey, true); this.zoom.interpolate(kept); this.busy = false; this.riding = null; };
       document.addEventListener('keydown', onKey, true);
       this.busy = true; this.riding = { id, to: end.id, k, duration: path.duration, kMid: path.kMid };
       this.zoom.interpolate(path.interpolate);
