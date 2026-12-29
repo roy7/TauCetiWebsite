@@ -40,6 +40,7 @@
   at 1.25, 1.5 and 1.75 under the site bar and at 1.25 with the box a fraction of a pixel from the left too; at 1.25
   its pick and hover follow it, the browser's count of the canvas's device pixels one more than the buffer's keeps the
   sun on its buffer pixels, the box cannot be scrolled, and a page scroll draws a frame;
+- a camera travel stopped before its first step leaves no input held off;
 - a device pixel ratio changed at run time (DevTools' device metrics) sizes the canvas again (where the browser fires
   no media query change for an emulated ratio, as headless Chromium does, at the next resize);
 - #renderer=gl kept in the address through navigation;
@@ -729,6 +730,30 @@ def sun_centroid(image, x, y, size):
 SITE_BAR = 'body { padding-top: 49px !important; box-sizing: border-box; }'
 
 
+# A travel stopped in the turn it was started in, before its first step (by a restored state; by another travel; by the
+# zoom button), at the fixed time and at the timed one (timedTravel): the camera asked for last, and no input held off.
+TRAVEL_STOPPED = """async timed => { const g = TauExplorer.graph, wait = ms => new Promise(done => setTimeout(done, ms)), out = {}, was = g.timedTravel;
+  const { x, y, k } = g.transform, saved = g.captureState(), to = (dx, dy, s) => d3.zoomIdentity.translate(x + dx, y + dy).scale(k * s), off = t => Math.max(Math.abs(g.transform.x - t.x), Math.abs(g.transform.y - t.y), Math.abs(g.transform.k / t.k - 1));
+  g.timedTravel = timed;
+  try {
+    g.travel(to(-200, -90, 1.5), true); out.started = g.busy; g.restoreState(saved); out.restored = [g.busy, off({ x, y, k })];
+    await wait(1200); out.restoredLater = [g.busy, off({ x, y, k })];
+    g.travel(to(-200, 0, 1), true); g.travel(to(-40, 0, 1), true); out.replaced = g.busy;
+    await wait(1200); out.replacedLater = [g.busy, off(to(-40, 0, 1))];
+    g.restoreState(saved); g.travel(to(-200, 0, 1), true); g.zoomIn();
+    await wait(1200); out.zoomed = [g.busy, g.transform.k / k];
+  } finally { g.timedTravel = was; g.restoreState(saved); }
+  return out; }"""
+
+
+def travel_stopped(page):
+    for timed_travel in (False, True):
+        out = page.evaluate(TRAVEL_STOPPED, timed_travel)
+        record('A %s travel stopped before its first step: the camera asked for last, and the map takes input again' % ('timed' if timed_travel else '240 ms'),
+               out['started'] and all(not out[at][0] and out[at][1] < 1e-6 for at in ('restored', 'restoredLater', 'replacedLater')) and out['replaced']
+               and not out['zoomed'][0] and abs(out['zoomed'][1] - 2.4) < 1e-6, out)
+
+
 def pixels(browser):
     for ratio, viewport in ((1, {'width': 1440, 'height': 900}), (1.25, {'width': 1440, 'height': 900}), (1.5, {'width': 1440, 'height': 900}),
                             (1.75, {'width': 1301, 'height': 847}), (2, {'width': 1440, 'height': 900})):
@@ -758,6 +783,7 @@ def pixels(browser):
                 numbers['pattern ' + label] = again
                 print('pattern', label, json.dumps(again), flush=True)
                 record('Canvas at %s: on whole device pixels and unblurred' % label, placed(again['placement']) and sharp(again), again)
+        if ratio == 1: travel_stopped(page)
         ctx.close()
 
     # The sun lands where the SVG renderer draws it: at 1.25 (also with the browser's count of the canvas's device pixels
