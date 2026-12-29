@@ -445,7 +445,8 @@ def check_fade(b, origin):
         ms = (after[0] - fading[0][0]) if after else None
         row = {'fade frames': len(fading), 'alphas': alphas, 'ms': ms and round(ms), 'first': fading[0], 'group counts': sorted(set(f[2] for f in fading))}
         print(json.dumps(row), flush=True); results['fade'] = row
-        record('fade on: the names fade in after the opening ends (none while it runs), from about 0', not fading[0][4] and alphas[0] < .25 and all(not f[1] for f in on[:first] if f[4]), row)
+        record('fade on: the names fade in after the opening ends (none while it runs)', not fading[0][4] and all(not f[1] for f in on[:first] if f[4]), row)
+        timed('fade on: the first frame of the fade is near 0', alphas[0] < .25, row)  # (a software frame can take most of the 180 ms)
         timed('fade on: the opacity rises frame by frame to 1 (several steps between)', all(q >= p for p, q in zip(alphas, alphas[1:])) and len([a for a in alphas if 0 < a < 1]) >= 3, row)
         record('fade on: the disk names are their own group while fading', all(f[2] > 0 for f in fading[1:]), row)
         timed('fade on: it lasts about 180 ms (150-320 ms of frames)', ms is not None and 150 <= ms <= 320, row)
