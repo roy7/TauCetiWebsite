@@ -1,6 +1,6 @@
 // The rules a selection follows in the GL renderer (graph.js has the same since a click only selects), and the ride along a
 // link, in plain Node:   node --test atlas/tests/gl-sticky.test.mjs
-// (1) whose links are drawn (hover.js, linkOwner; with stickyFocus off, the active object); (2) the pick order round links:
+// (1) whose links are drawn (hover.js, linkOwner); (2) the pick order round links:
 // dots before them, areas after them (pick.js, TIERS), and the links' ends cut by dots only (links.js, cut); (3) the hover
 // machine picks a link out wherever it is; (4) the two-step choice; (5) the ride.
 import {test} from 'node:test';
@@ -15,24 +15,23 @@ const load = files => { const context = vm.createContext({}); context.window = c
 const G = load(['atlas/src/gl/pass.js', 'atlas/src/gl/pick.js', 'atlas/src/gl/links.js', 'atlas/src/gl/hover.js']);
 const P = G.TauGLPick, H = G.TauGLHover, LK = G.TauGLLinks;
 
-test('link owner: with stickyFocus off the active object; on, the selection (or the pinned list) holds', () => {
+test('link owner: the selection (or the pinned list) holds', () => {
   const base = {isCoarse: false, focusHover: false, hoveredId: null, selectedId: null, selectedLinkId: null, linkPin: null};
   const cases = [
-    // [state, owner off, owner on]
-    [{}, null, null],
-    [{hoveredId: 'h'}, 'h', 'h'],
-    [{selectedId: 's'}, 's', 's'],
-    [{selectedId: 's', hoveredId: 'h'}, 'h', 's'],                    // passing over another object keeps the selection's links
-    [{selectedId: 's', hoveredId: 'h', isCoarse: true}, 's', 's'],
-    [{selectedId: 's', hoveredId: 'h', focusHover: true}, 'h', 'h'],  // a keyboard stop's focus: as graph.js (Tab reaches its links)
-    [{hoveredId: 'h2', selectedLinkId: 'star:1', linkPin: 'h'}, 'h2', 'h'],  // a link picked from a hover's list keeps that list
-    [{hoveredId: 'h2', selectedLinkId: null, linkPin: 'h'}, 'h2', 'h2'],     // the pin counts only while its link is selected
-    [{selectedId: 's', hoveredId: 'h', selectedLinkId: 'star:1', linkPin: 's'}, 'h', 's'],
+    // [state, owner]
+    [{}, null],
+    [{hoveredId: 'h'}, 'h'],
+    [{selectedId: 's'}, 's'],
+    [{selectedId: 's', hoveredId: 'h'}, 's'],                    // passing over another object keeps the selection's links
+    [{selectedId: 's', hoveredId: 'h', isCoarse: true}, 's'],
+    [{selectedId: 's', hoveredId: 'h', focusHover: true}, 'h'],  // a keyboard stop's focus: as graph.js (Tab reaches its links)
+    [{hoveredId: 'h2', selectedLinkId: 'star:1', linkPin: 'h'}, 'h'],  // a link picked from a hover's list keeps that list
+    [{hoveredId: 'h2', selectedLinkId: null, linkPin: 'h'}, 'h2'],     // the pin counts only while its link is selected
+    [{selectedId: 's', hoveredId: 'h', selectedLinkId: 'star:1', linkPin: 's'}, 's'],
   ];
-  for (const [state, off, on] of cases) {
+  for (const [state, owner] of cases) {
     const g = {...base, ...state};
-    assert.equal(H.linkOwner({...g, stickyFocus: false}), off, JSON.stringify(state));
-    assert.equal(H.linkOwner({...g, stickyFocus: true}), on, JSON.stringify(state));
+    assert.equal(H.linkOwner(g), owner, JSON.stringify(state));
   }
 });
 
@@ -103,14 +102,12 @@ test('hover: a link under the mouse is picked out wherever it is', () => {
   assert.deepEqual([g.hoveredId, g.hoveredLinkId], ['r0', 'roadmap:0']);
 });
 
-test('two-step choice: a first click (or Enter) only selects; on the selected object it opens; with stickyFocus off, always opens', () => {
+test('two-step choice: a first click (or Enter) only selects; on the selected object it opens', () => {
   const C = H.chooseAction;
-  assert.equal(C(true, 'r1', null, true), 'pick', 'nothing selected: select where the camera is');
-  assert.equal(C(true, 'r2', 'r1', true), 'pick', 'another object selected: select the new one, no travel');
-  assert.equal(C(true, 'r1', 'r1', true), 'select', 'the selected object: open it (travel)');
-  assert.equal(C(true, 'r1', null, false), 'select', 'a page without onPick: as before');
-  assert.equal(C(false, 'r1', null, true), 'select', 'off');
-  assert.equal(C(false, 'r2', 'r1', true), 'select');
+  assert.equal(C('r1', null, true), 'pick', 'nothing selected: select where the camera is');
+  assert.equal(C('r2', 'r1', true), 'pick', 'another object selected: select the new one, no travel');
+  assert.equal(C('r1', 'r1', true), 'select', 'the selected object: open it (travel)');
+  assert.equal(C('r1', null, false), 'select', 'a page without onPick: as before');
 });
 
 test('ride: the far end chosen (both in view: not the owner; else the farther); the camera dips only partly and ends at the same scale', () => {

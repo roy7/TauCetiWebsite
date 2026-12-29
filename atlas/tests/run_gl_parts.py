@@ -96,7 +96,7 @@ PARTS_LINKS = ['links', 'live', 'card', 'picking-links', 'stops-links', 'fboiden
 # The Mathlib disk's parts: --parts disk-parts.
 PARTS_DISK = ['disk', 'disk-pointer']
 # Other browser checks run as parts of their own: sticky (validate_gl_sticky_browser.py SITE [--chrome GL_CHROME with
-# --gpu]: GL's sticky focus option, on and off against SVG; passes when its exit status is 0). In the full run.
+# --gpu]: GL's selection rules (two-step choice, kept links) against SVG; passes when its exit status is 0). In the full run.
 OTHER_PARTS = ['sticky']
 # Timing checks: run alone, one at a time (--with-timing, --parts timing).
 TIMING_PARTS = ['hovercost', 'namestiming', 'livetiming']

@@ -67,7 +67,7 @@
       this.isCoarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
       this.showReferences = false; this.lastFocus = null; this.busy = false;
       this.selectedLinkId = null; this.hoveredLinkId = null; this.diskAnimating = false;
-      // Three things of this renderer's own on the selection's rules (stickyFocus, below), each on unless the page set its
+      // Three things of this renderer's own on the selection's rules (below), each on unless the page set its
       // switch to false before this graph was made (the checks that compare GL with the SVG renderer do):
       // TauGLLinkRide, a second click on the selected link travels along it (rideLink) instead of letting it go;
       // TauGLLiveRing, an open pull request's star under the mouse rings its roadmap (liveRing);
@@ -481,8 +481,8 @@
       this.hover = TauGLHover.create(this.testHover);
       // The selection's rules (graph.js: linkOwnerId, choose): a click selects, the selected object's links stay while the
       // mouse passes over others; focusHover: the hover is a keyboard stop's focus; linkPin: the object whose list a
-      // selected link was chosen from. window.TauGLStickyFocus = false (before the graph is made) switches them off.
-      this.stickyFocus = window.TauGLStickyFocus !== false; this.focusHover = false; this.linkPin = null;
+      // selected link was chosen from.
+      this.focusHover = false; this.linkPin = null;
       // The tooltip (tooltip.js, 6), fed what is under the mouse after each move and frame.
       this.tooltip = TauGLTooltip.create();
       // On the window, in the capture phase, from the constructor: before d3-zoom's own per-gesture listener, which stops
@@ -549,7 +549,7 @@
       this.onTabKey = event => { this.tooltip.hide(); this.coverMemo = null; if (event.key === 'Tab') this.flushStops();
         // Escape lets go of a selected link when no object is selected (the page's Escape clears a selected
         // object, and its link with it).
-        if (event.key === 'Escape' && this.stickyFocus && this.selectedLinkId && !this.selectedId && !document.querySelector('dialog[open]')) { this.selectedLinkId = null; this.linkPin = null; this.scheduleRender(); } };
+        if (event.key === 'Escape' && this.selectedLinkId && !this.selectedId && !document.querySelector('dialog[open]')) { this.selectedLinkId = null; this.linkPin = null; this.scheduleRender(); } };
       document.addEventListener('keydown', this.onTabKey, true);
       window.addEventListener('mousemove', this.onMouseMove, true);
       // What lies over the resting mouse changed (Chrome's hover update after a layout change sends boundary events): the
@@ -664,21 +664,11 @@
     // The graph's state as the hover rules read it.
     hoverView() { return { hoveredId: this.hoveredId, hoveredLinkId: this.hoveredLinkId, diskState: this.diskState, isCoarse: this.isCoarse, pointerAtTravel: this.pointerAtTravel, dragging: !!this.dragging, stale: this.frameStale(), focusHover: !!this.focusHover }; }
     // A press, release or click picks against the chart as it is, as the SVG page's hit test does at the event: when the
-    // last drawn frame lags the camera (a travel's step came after it) the frame is drawn now; when the box was laid out
-    // at another size since the last fit (a panel opened beside the chart by a double click's first click, the box's
-    // ResizeObserver not yet called), the point is taken through the map's viewBox as the SVG page shows it until then
-    // (the old size scaled into the new box and centred: relaid, until the next fit). With sticky focus the canvas as
-    // shown is the rule (the old frame unscaled where it was, until the observer's fit draws the new one): no relaid.
-    // A pan drag's moves and release are picked as before (hover.js, move).
-    freshFrame() {
-      if (this.destroyed) return;
-      if (this.frameStale()) this.render();
-      if (this.stickyFocus) return;
-      const box = this.container.getBoundingClientRect(), [w, h] = this.box || [0, 0];
-      if (!(w > 0 && h > 0 && box.width > 0 && box.height > 0) || (box.width === w && box.height === h)) return;
-      const old = this.boxFit(), s = Math.min(box.width / this.width, box.height / this.height);
-      this.relaid = { left: box.left, top: box.top, s, x: (box.width - this.width * s) / 2, y: (box.height - this.height * s) / 2, old };
-    }
+    // last drawn frame lags the camera (a travel's step came after it) the frame is drawn now. When the box was laid out at
+    // another size since the last fit (a panel opened beside the chart), the canvas as shown is the rule: the old frame,
+    // unscaled where it was, until the fit draws the new one. A pan drag's moves and release are picked as before
+    // (hover.js, move).
+    freshFrame() { if (!this.destroyed && this.frameStale()) this.render(); }
     // Whether the last drawn frame (what picking reads) lags the camera: a pan's move came after it.
     frameStale() { const c = this.pickInput && this.pickInput.camera, t = this.transform; return !!c && (c.x !== t.x || c.y !== t.y || c.k !== t.k); }
     // What the machine returned: the hover set (and a frame), the disk peeked or closed; the cursor follows what is under.
@@ -698,7 +688,7 @@
     // opened (onSelect: the page travels to it); hover.js, chooseAction.
     choose(node) {
       if (!node) return;
-      const how = TauGLHover.chooseAction(this.stickyFocus, node.id, this.selectedId, !!this.options.onPick);
+      const how = TauGLHover.chooseAction(node.id, this.selectedId, !!this.options.onPick);
       if (how === 'pick') {
         this.options.onPick(node);
       } else if (this.options.onSelect) this.options.onSelect(node);
@@ -782,14 +772,6 @@
       return { at: [adj.x + rect.left, adj.y + rect.top], hit: this.pickAt(adj.x, adj.y) };
     }
     pickClient(clientX, clientY, cover = true) {
-      const r = this.relaid;
-      if (r) {
-        // The frame's point through the viewBox; the cover test at the pointer's own place.
-        const hit = this.pickAt(r.old.x + (clientX - r.left - r.x) / r.s * r.old.fit, r.old.y + (clientY - r.top - r.y) / r.s * r.old.fit, false);
-        if (!hit || !cover || (this.testPick && this.testPick.cover === false)) return hit;
-        const top = document.elementFromPoint(clientX, clientY);
-        return top && this.container.contains(top) ? hit : null;
-      }
       const rect = this.frameRect || this.container.getBoundingClientRect();
       return this.pickAt(clientX - rect.left, clientY - rect.top, cover);
     }
@@ -834,7 +816,6 @@
     // scaled down into it), the zoom's extent, the canvas's drawing buffer; then the first fit, or the aspect change.
     fitBox() {
       if (this.destroyed) return;
-      this.relaid = null;
       const box = this.container.getBoundingClientRect(), previousWidth = this.width, previousHeight = this.height;
       this.width = Math.max(160, box.width || 800); this.height = Math.max(160, box.height || 600); this.box = [box.width, box.height];
       const container = this.container, scale = this.scale, fits = box.width >= 160 && box.height >= 160;
@@ -933,7 +914,7 @@
     // The object whose links are drawn (hover.js, linkOwner).
     linkOwnerId() { return TauGLHover.linkOwner(this); }
     // A link selected (a click, Enter) or let go: its list is pinned to the object it was drawn for (graph.js, chooseLink).
-    pinLinks() { this.linkPin = this.stickyFocus && this.selectedLinkId && this.linkState ? this.linkState.lkActive : null; }
+    pinLinks() { this.linkPin = this.selectedLinkId && this.linkState ? this.linkState.lkActive : null; }
 
     // The camera of this frame, worked out once in double precision and split for the shaders. The shaders work in
     // the box's CSS pixels: under 160 pixels the map's scale is the camera's times the box's fit (boxFit) and the box's
@@ -1818,7 +1799,7 @@
     cardAt(x, y) {
       const card = this.card, rect = card && card.shown ? card.rect() : null;
       if (!rect) return null;
-      if (x < rect.left - 1 || x > rect.right + 1 || y < rect.top - 1 || y > rect.bottom + 1) return null;  // its stroke lies half outside
+      if (x < rect.left - 1 || x > rect.right + 1 || y < rect.top - 1 || y > rect.bottom + 1) return null;  // a gate only, 1 px wide of the box: its stroke's outer half px picks too, and the DOM decides below
       const box = this.frameRect || this.container.getBoundingClientRect(), cx = box.left + x, cy = box.top + y;
       const top = document.elementFromPoint(cx, cy);
       return top && card.contains(top) ? TauGLCard.pickOf(top) : null;
