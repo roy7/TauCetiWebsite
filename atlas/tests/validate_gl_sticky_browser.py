@@ -536,6 +536,18 @@ def edges(page):
     start = page.evaluate(NOW)
     rode = page.evaluate(RIDE_NOW); page.wait_for_timeout(200); page.keyboard.press('Escape'); one = page.evaluate(NOW); page.wait_for_timeout(1900); later = page.evaluate(NOW)
     need('Escape stops a ride and does no more', rode and not one['riding'] and one['cam'] != start['cam'] and all([s['sel'], s['link'], s['busy']] == [start['sel'], start['link'], False] for s in (one, later)), [start, one, later])
+    # Started by Enter on the focused link: Enter, Space or a press on the chart stops it, and none starts another or chooses.
+    page.evaluate("() => { window.__at = TauExplorer.graph.captureCamera(); }")
+    for how in ('Enter', 'Space', 'press'):
+        page.evaluate("() => TauExplorer.graph.restoreCamera(window.__at)"); page.evaluate(SETTLE); page.mouse.move(2, 2)
+        focused = page.evaluate("() => { const g = TauExplorer.graph, e = g.stops.elements.get(g.selectedLinkId); if (e) e.focus(); return !!e && document.activeElement === e; }")
+        was = page.evaluate(NOW); page.keyboard.down('Enter'); page.keyboard.down('Enter'); page.wait_for_timeout(200); mid = page.evaluate(NOW); page.keyboard.up('Enter')
+        if how == 'press':
+            at = page.evaluate("() => { const g = TauExplorer.graph, b = g.chartBox(); for (let y = b.height - 60; y > 60; y -= 23) for (let x = 60; x < b.width - 60; x += 31) if (document.elementFromPoint(b.left + x, b.top + y) === g.canvas && !g.pick(x, y)) return [b.left + x, b.top + y]; return null; }")
+            if at: page.mouse.click(*at)
+        else: page.keyboard.press(how)
+        one = page.evaluate(NOW); page.wait_for_timeout(1500); later = page.evaluate(NOW)
+        need(f'{how} stops a ride started by Enter and does no more', focused and mid['riding'] and not one['riding'] and later['cam'] == one['cam'] and all([s['sel'], s['link'], s['busy']] == [was['sel'], was['link'], False] for s in (one, later)), [focused, was, mid, one, later])
     page.evaluate(RIDE_NOW); page.wait_for_timeout(200)
     page.evaluate("() => { const g = TauExplorer.graph; g.setUniverse(g.universe, { selectedId: g.selectedId, keepCamera: true }); }")
     one = page.evaluate(NOW); page.wait_for_timeout(1900); later = page.evaluate(NOW)
