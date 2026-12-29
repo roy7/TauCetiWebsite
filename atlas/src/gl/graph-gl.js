@@ -618,8 +618,8 @@
       // Any key may open something over the resting mouse (a dialog): the remembered cover test (covered) is dropped.
       this.onTabKey = event => { this.tooltip.hide(); this.coverMemo = null; if (event.key === 'Tab') this.flushStops();
         // Escape lets go of a selected link when no object is selected (the page's Escape clears a selected
-        // object, and its link with it).
-        if (event.key === 'Escape' && this.selectedLinkId && !this.selectedId && !document.querySelector('dialog[open]')) { this.selectedLinkId = null; this.linkPin = null; this.scheduleRender(); } };
+        // object, and its link with it). During a ride it only stops that (rideLink).
+        if (event.key === 'Escape' && !this.riding && this.selectedLinkId && !this.selectedId && !document.querySelector('dialog[open]')) { this.selectedLinkId = null; this.linkPin = null; this.scheduleRender(); } };
       document.addEventListener('keydown', this.onTabKey, true);
       window.addEventListener('mousemove', this.onMouseMove, true);
       // What lies over the resting mouse changed (Chrome's hover update after a layout change sends boundary events): the
@@ -749,7 +749,10 @@
         if (w.disk) this.setDisk(w.disk);
       }
       // An open pull request's star under the mouse rings its roadmap (liveRing).
-      const under = this.hover.under, liveKey = this.liveRinged && !this.isCoarse && under && under.tier === 'live' ? under.id : null;
+      // One that a travel or a ride brought under the resting mouse does not, until the mouse moves on it (graph.js,
+      // pointerResting).
+      const under = this.hover.under, on = this.liveRinged && !this.isCoarse && under && under.tier === 'live' ? under.id : null, mouse = this.hover.lastMouse;
+      const liveKey = on != null && on !== this.liveHoverKey && mouse && TauGLHover.resting(this.hover, { pointerAtTravel: this.pointerAtTravel }, mouse[0], mouse[1]) ? null : on;
       if (liveKey !== this.liveHoverKey) { this.liveHoverKey = liveKey; this.scheduleRender(); }
       const cursor = TauGLHover.cursorOf(this.hover.under);
       if (cursor !== this.cursorShown) { this.canvas.style.cursor = cursor; this.cursorShown = cursor; }
@@ -813,21 +816,24 @@
       this.settleWheel(); this.travelStopped = false;
       const t = this.transform, k = t.k, w = this.width, h = this.height, centre = [(w / 2 - t.x) / k, (h / 2 - t.y) / k];
       const view = { x0: -t.x / k, y0: -t.y / k, x1: (w - t.x) / k, y1: (h - t.y) / k };
-      const end = TauGLLinks.rideEnd([{ id: A.id, x: A.x, y: A.y }, { id: B.id, x: B.x, y: B.y }], view, centre, this.linkOwnerId());
+      // Ridden from the selected object where it is an end (back from the roadmap of a paper's pinned list too).
+      const from = this.selectedId === A.id || this.selectedId === B.id ? this.selectedId : this.linkOwnerId();
+      const end = TauGLLinks.rideEnd([{ id: A.id, x: A.x, y: A.y }, { id: B.id, x: B.x, y: B.y }], view, centre, from);
       const target = d3.zoomIdentity.translate(w / 2 - end.x * k, h / 2 - end.y * k).scale(k);
       const arrive = () => {
         const node = u.byId.get(end.id);
         if (node && this.options.onPick) this.options.onPick(node); else this.select(end.id);
-        this.selectedLinkId = id; this.linkPin = null; this.scheduleRender();
+        // The link is in the far end's list too, but for a paper's: that list is the paper's, and stays pinned to it.
+        this.selectedLinkId = id; this.linkPin = link.level === 'artefact' ? link.target : null; this.scheduleRender();
       };
       this.zoomHost.interrupt();
       this.pointerAtTravel = this.pointer ? this.pointer.slice() : null;
-      if (!this.isCoarse) this.hoveredId = null;
+      if (!this.isCoarse) { this.hoveredId = null; this.focusHover = false; }
       if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) { this.zoomHost.call(this.zoom.transform, target); arrive(); this.scheduleFocus(); return true; }
       const path = TauGLLinks.ridePath(centre, [end.x, end.y], k, Math.min(w, h)), kept = this.zoom.interpolate();
       // A key stops the ride (not a held key's repeat); with timed travel, only a key that would stop a travel (camera.js,
-      // stopsTravel).
-      const onKey = event => { if (event.repeat) return; if (!this.timedTravel || TauGLCamera.stopsTravel(event)) { if (this.timedTravel) this.travelStopped = true; this.zoomHost.interrupt(); } }, done = () => { document.removeEventListener('keydown', onKey, true); this.zoom.interpolate(kept); this.busy = false; this.riding = null; };
+      // stopsTravel). Escape does no more than that: the page and onTabKey do not deselect with it.
+      const onKey = event => { if (event.repeat) return; if (!this.timedTravel || TauGLCamera.stopsTravel(event)) { if (event.key === 'Escape') event.stopPropagation(); if (this.timedTravel) this.travelStopped = true; this.zoomHost.interrupt(); } }, done = () => { document.removeEventListener('keydown', onKey, true); this.zoom.interpolate(kept); this.busy = false; this.riding = null; };
       document.addEventListener('keydown', onKey, true);
       this.busy = true; this.riding = { id, to: end.id, k, duration: path.duration, kMid: path.kMid };
       this.zoom.interpolate(path.interpolate);
@@ -1469,6 +1475,9 @@
       // given again with edges added included (the paper links' tests do so; the card checks found it).
       this.edgeIndexOf = null;
       settings = settings || {};
+      // A ride ends where it is: its far end is the last universe's. No star is under the mouse until a frame finds one.
+      if (this.riding) this.zoomHost.interrupt();
+      this.liveHoverKey = null;
       // Progress given for another universe's objects does not carry over: the SVG renderer writes it onto the objects
       // themselves, so a new universe starts from its own (the same universe given again keeps it).
       if (universe !== this.universe) this.progressValues.clear();

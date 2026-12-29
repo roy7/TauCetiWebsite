@@ -184,5 +184,5 @@
   // the selected one, else 'select' (opened: onSelect). For a page without onPick always 'select'.
   function chooseAction(id, selectedId, canPick) { return canPick && id !== selectedId ? 'pick' : 'select'; }
 
-  window.TauGLHover = { pressDragged, heldLost, chooseAction, linkOwner, create, move, out, frame, reset, press, release, cancel, click, boxClick, clickAction, pressFocus, cursorOf, key, element, owner, keepsHover, NODE, STOP };
+  window.TauGLHover = { resting, pressDragged, heldLost, chooseAction, linkOwner, create, move, out, frame, reset, press, release, cancel, click, boxClick, clickAction, pressFocus, cursorOf, key, element, owner, keepsHover, NODE, STOP };
 })();
