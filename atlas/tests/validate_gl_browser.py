@@ -3352,16 +3352,22 @@ LOW_ROADMAP = """() => { const g = TauExplorer.graph, b = g.chartBox(), t = g.tr
 
 
 def tap_low(gl):
-    """GL on a phone: a roadmap tapped where its panel opens is selected, the camera left as it is, and nothing thrown."""
-    low, n = gl.evaluate(LOW_ROADMAP), len(errors)
-    record('Phone tap: a roadmap to tap in the lower part of the chart', low is not None)
-    if low is None: return
+    """GL on a phone: a roadmap tapped where its panel opens is selected, the camera left as it is, and nothing thrown;
+    also when the page is busy for 1.2 s after the tap, so that the box's ResizeObserver comes after app.js's keepCamera
+    has run out (a slow phone: the map was then fitted again to the overview)."""
     state = "() => { const g = TauExplorer.graph, t = g.transform; return { selected: g.selectedId, height: g.height, camera: [t.x, t.y, t.k] }; }"
-    before = gl.evaluate(state)
-    gl.touchscreen.tap(low[0], low[1]); settle(gl, 900)
-    after = gl.evaluate(state)
-    record('Phone tap: it is selected, its panel takes the lower part, the camera stays, no page error',
-           after['selected'] == low[2] and after['height'] < before['height'] - 1 and after['camera'] == before['camera'] and len(errors) == n, [low, before, after, errors[n:]])
+    for slow in (False, True):
+        name, n = 'Phone tap%s' % (', a busy page' if slow else ''), len(errors)
+        if slow: gl.evaluate("() => document.getElementById('close-inspector').click()"); settle(gl, 1300)
+        low = gl.evaluate(LOW_ROADMAP)
+        record('%s: a roadmap to tap in the lower part of the chart' % name, low is not None)
+        if low is None: return
+        before = gl.evaluate(state)
+        if slow: gl.evaluate("() => window.addEventListener('click', () => { const end = performance.now() + 1200; while (performance.now() < end); }, { once: true })")
+        gl.touchscreen.tap(low[0], low[1]); settle(gl, 900)
+        after = gl.evaluate(state)
+        record('%s: it is selected, its panel takes the lower part, the camera stays, no page error' % name,
+               after['selected'] == low[2] and after['height'] < before['height'] - 1 and after['camera'] == before['camera'] and len(errors) == n, [low, before, after, errors[n:]])
 
 
 # ----- recorded SVG references (svg_tape.py, --svg-refs) ---------------------------------------------------------------

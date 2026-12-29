@@ -170,20 +170,19 @@
   // press, a release outside the window): the move's buttons known (a number) and the main button not among them.
   function heldLost(buttons) { return typeof buttons === 'number' && !(buttons & 1); }
 
-  // ----- the selection's rules (graph-gl.js, stickyFocus) -----
-  // graph.js, linkOwnerId. s (the graph itself): { stickyFocus, focusHover, isCoarse, hoveredId, selectedId,
+  // ----- the selection's rules -----
+  // graph.js, linkOwnerId. s (the graph itself): { focusHover, isCoarse, hoveredId, selectedId,
   // selectedLinkId, linkPin }. The object whose links are drawn: a stop's while it has the focus (focusHover), so that Tab
   // reaches them; else that of the list a selected link was chosen from (linkPin); else the selected object; else the
-  // hovered one. So the mouse passing over other objects never swaps a selected object's links. With the option off, the
-  // active object.
+  // hovered one. So the mouse passing over other objects never swaps a selected object's links.
   function linkOwner(s) {
-    if (!s.stickyFocus || s.focusHover) return s.isCoarse ? (s.selectedId || s.hoveredId) : (s.hoveredId || s.selectedId);
+    if (s.focusHover) return s.isCoarse ? (s.selectedId || s.hoveredId) : (s.hoveredId || s.selectedId);
     if (s.selectedLinkId && s.linkPin != null) return s.linkPin;
     return s.selectedId || s.hoveredId;
   }
   // graph.js, choose: an object chosen on the map: 'pick' (selected where the camera is, the page's onPick) if it is not
-  // the selected one, else 'select' (opened: onSelect). With the option off, or a page without onPick, always 'select'.
-  function chooseAction(sticky, id, selectedId, canPick) { return sticky && canPick && id !== selectedId ? 'pick' : 'select'; }
+  // the selected one, else 'select' (opened: onSelect). For a page without onPick always 'select'.
+  function chooseAction(id, selectedId, canPick) { return canPick && id !== selectedId ? 'pick' : 'select'; }
 
   window.TauGLHover = { pressDragged, heldLost, chooseAction, linkOwner, create, move, out, frame, reset, press, release, cancel, click, boxClick, clickAction, pressFocus, cursorOf, key, element, owner, keepsHover, NODE, STOP };
 })();
