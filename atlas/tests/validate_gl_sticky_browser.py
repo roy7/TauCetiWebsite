@@ -6,11 +6,11 @@ roadmap's list (nothing selected) kept while the mouse moves away, and let go by
 hovered rings its roadmap (4). Last, on a page as a visitor has it, the edge cases of the ride and the ring (E),
 and what a saved state gives back (S), to the same renderer, to the other one and in the page's own fallback.
 
-  python3 atlas/tests/validate_gl_sticky_browser.py SITE [--chrome GPU_CHROME] [--vp 1280x800,1680x1050] [--title T] [--report FILE]
+  python3 atlas/tests/validate_gl_sticky_browser.py SITE [--chrome GPU_CHROME] [--vp 1280x800,1680x1050] [--title T] [--report FILE] [--edges]
 
 SITE is a built site (the folder holding atlas/index.html). Two pages run the same mouse path: SVG (the reference) and
 GL, which must equal it at every step, keep the rules above, ride a link on a second click and ring the roadmap. The
-points are made on the SVG page (its drawn link paths, the hit paths, screenOf). Exit 0 when all hold, 1 otherwise. Without --chrome GL draws in SwiftShader.
+points are made on the SVG page (its drawn link paths, the hit paths, screenOf). --edges: only the last two (E, S). Exit 0 when all hold, 1 otherwise. Without --chrome GL draws in SwiftShader.
 """
 import functools, http.server, json, sys, threading
 from playwright.sync_api import sync_playwright
@@ -531,12 +531,12 @@ STARS = """async rid => { const g = TauExplorer.graph; g.select(null); g.zoomTo(
 
 # What a saved state gives back (S), as validate_query_browser.py has it for graph.js. How a graph shows whose links are
 # drawn, the selected link, its card, and the ring of the roadmap whose star is under the mouse, alike for both renderers.
-SHOWN = """window.__shown = q => { const d = q.debugState(), gl = q instanceof TauGraphGL, star = gl && q.lastFrame && q.liveRing(q.lastFrame) ? q.liveStars.find(s => s.key === q.liveHoverKey) : null;
+SHOWN = """() => { window.__shown = q => { const d = q.debugState(), gl = q instanceof TauGraphGL, star = gl && q.lastFrame && q.liveRing(q.lastFrame) ? q.liveStars.find(s => s.key === q.liveHoverKey) : null;
   const rung = gl ? null : [...q.container.querySelectorAll('.tau-layer-constellation [data-node-id]')].find(e => e.getAttribute('data-node-id') === q.liveRingId && +e.querySelector('.tau-select-ring').getAttribute('opacity') === .9);
-  return JSON.stringify({ selected: q.selectedId, hovered: q.hoveredId, owner: q.linkOwnerId(), link: q.selectedLinkId, links: (d.links || []).map(l => l.id).sort(), card: d.card ? d.card.linkId : null, ring: gl ? (star ? star.roadmapId : null) : rung ? q.liveRingId : null }); }"""
+  return JSON.stringify({ selected: q.selectedId, hovered: q.hoveredId, owner: q.linkOwnerId(), link: q.selectedLinkId, links: (d.links || []).map(l => l.id).sort(), card: d.card ? d.card.linkId : null, ring: gl ? (star ? star.roadmapId : null) : rung ? q.liveRingId : null }); }; }"""
 # The two roadmaps with the most links that have a keyboard stop with the first in view.
 LINKED = """async () => { const g = TauExplorer.graph, u = g.universe, n = new Map(), wait = ms => new Promise(r => setTimeout(r, ms)); u.constellationEdges.forEach(e => [e.source, e.target].forEach(id => n.set(id, (n.get(id) || 0) + 1)));
-  const ids = [...n].sort((a, b) => b[1] - a[1]).map(x => x[0]); g.select(null); g.zoomTo(ids[0], false); await wait(400); g.tabStops(); return [ids[0], ids.slice(1).find(id => g.stops.elements.has(id)) || null]; }"""
+  const ids = [...n].sort((a, b) => b[1] - a[1]).map(x => x[0]); g.select(null); g.zoomTo(ids[0], false); await wait(400); g.tabStops(); return [ids[0], ids.slice(1).find(id => g.stops.elements.has(id)) || null, ...ids.slice(1, 30)]; }"""
 PINNED = """async a => { const g = TauExplorer.graph, wait = ms => new Promise(r => setTimeout(r, ms)); g.select(null); g.hoveredId = a; g.scheduleRender(); await wait(200); const l = g.linkState.links[0]; if (!l) return false; g.clicked({ toggleLink: l.id }); g.hoveredId = null; g.scheduleRender(); await wait(200); return !g.selectedId && g.selectedLinkId === l.id; }"""
 FOCUSED = """async ([a, b]) => { const g = TauExplorer.graph, wait = ms => new Promise(r => setTimeout(r, ms)); g.select(a); await wait(200); g.tabStops(); const e = g.stops.elements.get(b); if (!e) return false; e.focus({ preventScroll: true }); await wait(300); return document.activeElement === e && g.selectedId === a; }"""
 # The state saved and given back: to this graph after everything was let go, to a fresh SVG graph (the page's fallback), from
@@ -557,16 +557,18 @@ def states(page):
     bad = []
     def need(name, ok, detail):
         print(('ok   ' if ok else 'BAD  ') + 'S ' + name, flush=True)
-        if not ok: bad.append(f'S {name}: {json.dumps(detail)[:900]}')
+        if not ok: bad.append(f'S {name}: {json.dumps(detail)[:900]}'); print('     ' + json.dumps(detail)[:3000], flush=True)
     whole = lambda r: r['same'] == [True] * 3 and r['without'] and r['gone']
     page.evaluate(SHOWN); page.keyboard.press('Escape'); page.mouse.move(2, 2); page.evaluate("() => window.__give([])"); page.evaluate(IDLE)
-    a, b = page.evaluate(LINKED)
+    a, b, *more = page.evaluate(LINKED)
     met = page.evaluate(PINNED, a); r = page.evaluate(GIVEN); f = r['first']
     need('a link pinned with nothing selected: its list and card are given back, and to the other renderer', met and f['owner'] == a and not f['selected'] and f['link'] and f['card'] == f['link'] and whole(r), [met, r])
     met = bool(b) and page.evaluate(FOCUSED, [a, b]); r = page.evaluate(GIVEN); f = r['first']
     need('a roadmap focused while another is selected: its links are given back, and to the other renderer', met and f['selected'] == a and f['owner'] == b and f['links'] and whole(r), [met, r])
     page.evaluate("() => { const g = TauExplorer.graph; g.select(null); g.hoveredId = null; g.focusHover = false; g.scheduleRender(); }")
-    s = page.evaluate(STARS, a); page.evaluate(IDLE); met = bool(s) and page.evaluate(PINNED, a)
+    # A roadmap with links and a star that picks (its place follows its key).
+    a, s = next(((r, s) for r, s in ((r, page.evaluate(STARS, r)) for r in [a] + more) if s), (a, None))
+    page.evaluate(IDLE); met = bool(s) and page.evaluate(PINNED, a)
     if s: page.mouse.move(s['at'][0] + 30, s['at'][1] + 30); page.mouse.move(s['at'][0], s['at'][1], steps=3); page.evaluate(SETTLE)
     r = page.evaluate(GIVEN); f = r['first']
     need('the roadmap of the star under the mouse, a link pinned: ringed again, and by the other renderer', met and f['ring'] == a and f['link'] and whole(r), [met, s, r])
@@ -575,11 +577,19 @@ def states(page):
     return bad
 
 
+def edges_of(p, origin, vp):
+    b = p.chromium.launch(args=BASE + (GL_GPU if CHROME else GL_SW), **({'executable_path': CHROME} if CHROME else {}))
+    ctx, page, errs = open_page(b, origin, vp, 'gl', visitor=PAPER)
+    bad = edges(page) + [f'E: {e}' for e in errs[:3]]
+    ctx.close(); b.close()
+    return bad
+
+
 def edges(page):
     bad = []
     def need(name, ok, detail):
         print(('ok   ' if ok else 'BAD  ') + 'E ' + name, flush=True)
-        if not ok: bad.append(f'E {name}: {json.dumps(detail)[:700]}')
+        if not ok: bad.append(f'E {name}: {json.dumps(detail)[:700]}'); print('     ' + json.dumps(detail)[:1200], flush=True)
     p = page.evaluate(PAPER_RIDE, 'paper:ride-check')
     need("a paper's link ridden stays selected at the roadmap with the paper's list, and rides back", p and p['rode'] and p['ends'][1] == 'paper:ride-check'
          and p['there'] == [p['ends'][0], p['link'], p['ends'][1], True] and p['back'] == [p['ends'][1], p['link'], p['ends'][1], True], p)
@@ -606,10 +616,11 @@ def edges(page):
                     page.evaluate("([sel, id]) => { const g = TauExplorer.graph; g.restoreCamera(window.__at); if (g.selectedId !== sel) g.select(sel); g.selectedLinkId = id; g.scheduleRender(); }", [was['sel'], was['link']]); page.evaluate(SETTLE); page.evaluate(RIDE_NOW)
         elif how == 'press':
             at = page.evaluate("() => { const g = TauExplorer.graph, b = g.chartBox(); for (let y = b.height - 60; y > 60; y -= 23) for (let x = 60; x < b.width - 60; x += 31) if (document.elementFromPoint(b.left + x, b.top + y) === g.canvas && !g.pick(x, y)) return [b.left + x, b.top + y]; return null; }")
+            met = at
             if at: page.mouse.click(*at)
         else: page.keyboard.press(how)
         one = page.evaluate(NOW); page.wait_for_timeout(1500); later = page.evaluate(NOW)
-        need(f'{how} stops a ride started by Enter and does no more', met and focused and mid['riding'] and not one['riding'] and later['cam'] == one['cam'] and all([s['sel'], s['link'], s['busy']] == [was['sel'], was['link'], False] for s in (one, later)), [focused, was, mid, one, later])
+        need(f'{how} stops a ride started by Enter and does no more', met and focused and mid['riding'] and not one['riding'] and later['cam'] == one['cam'] and all([s['sel'], s['link'], s['busy']] == [was['sel'], was['link'], False] for s in (one, later)), [met, focused, was, mid, one, later])
     page.evaluate(RIDE_NOW); page.wait_for_timeout(200)
     page.evaluate("() => { const g = TauExplorer.graph; g.setUniverse(g.universe, { selectedId: g.selectedId, keepCamera: true }); }")
     one = page.evaluate(NOW); page.wait_for_timeout(1900); later = page.evaluate(NOW)
@@ -648,6 +659,9 @@ def main():
     with sync_playwright() as p:
         for vp in VPS:
             key = f'{vp[0]}x{vp[1]}'; res = report[key] = {}
+            if '--edges' in args:
+                if vp == VPS[0]: problems += edges_of(p, origin, vp)
+                continue
             b = p.chromium.launch(args=BASE)
             ctx, page, errs = open_page(b, origin, vp, 'svg')
             rid = page.evaluate(FIND, TITLE); res['object'] = rid
@@ -700,10 +714,7 @@ def main():
                     if errs: res.setdefault('busyErrors', []).append([mode, touch, 'live', errs[:3]])
                     ctx.close(); b.close()
             if vp == VPS[0]:
-                b = p.chromium.launch(args=BASE + (GL_GPU if CHROME else GL_SW), **({'executable_path': CHROME} if CHROME else {}))
-                ctx, page, errs = open_page(b, origin, vp, 'gl', visitor=PAPER)
-                res['edges'] = edges(page) + [f'E: {e}' for e in errs[:3]]
-                ctx.close(); b.close()
+                res['edges'] = edges_of(p, origin, vp)
             if REPORT: json.dump(report, open(REPORT, 'w'), indent=1)
             diff = [(a['group'], a['label'], {f: (a.get(f), c.get(f)) for f in fields if a.get(f) != c.get(f)}) for a, c in zip(res['svg'], res['on']) if any(a.get(f) != c.get(f) for f in fields)]
             bad = check_on(plan, res['svg'], res['on'])
