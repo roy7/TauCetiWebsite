@@ -594,12 +594,17 @@
       // A click on the box itself: its press and release were not both on the canvas or both on the card (the card
       // over the canvas): the selection is cleared, as the SVG's box listeners do (graph.js 370-381); a script's click on
       // the box does nothing. Either way the canvas's kept press is let go (hover.js, boxClick).
-      this.onBoxDown = event => { this.boxPressed = event.target; this.boxReleased = null; };
+      // The click of a press that stopped a ride (rideLink) does no more than that, whatever it is on.
+      this.ridePressed = null; this.rideStopped = null;
+      this.onBoxDown = event => { this.ridePressed = this.riding; this.boxPressed = event.target; this.boxReleased = null; };
       this.onBoxUp = event => { this.boxReleased = event.target; };
       this.onBoxCancel = () => { this.boxPressed = this.boxReleased = null; };
       this.onBoxClick = event => {
         const pointed = !!(this.boxPressed || this.boxReleased);
         this.boxPressed = this.boxReleased = null;
+        if (event.detail && this.ridePressed && this.ridePressed === this.rideStopped) {
+          this.ridePressed = null; event.stopPropagation(); clearTimeout(this.pressTimer); TauGLHover.cancel(this.hover); return;
+        }
         if (this.destroyed || event.target !== box) return;
         clearTimeout(this.pressTimer);
         this.clicked(TauGLHover.boxClick(this.hover, pointed));
@@ -724,8 +729,8 @@
       if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) { this.zoomHost.call(this.zoom.transform, target); arrive(); this.scheduleFocus(); return true; }
       const path = TauGLLinks.ridePath(centre, [end.x, end.y], k, Math.min(w, h)), kept = this.zoom.interpolate();
       // A key stops the ride (not a held key's repeat); with timed travel, only a key that would stop a travel (camera.js,
-      // stopsTravel). Escape does no more than that: the page and onTabKey do not deselect with it.
-      const onKey = event => { if (event.repeat) return; if (!this.timedTravel || TauGLCamera.stopsTravel(event)) { if (event.key === 'Escape') event.stopPropagation(); if (this.timedTravel) this.travelStopped = true; this.zoomHost.interrupt(); } }, done = () => { document.removeEventListener('keydown', onKey, true); this.zoom.interpolate(kept); this.busy = false; this.riding = null; };
+      // stopsTravel). What stops it does no more than that: Escape does not deselect, Enter or Space on the map acts on nothing.
+      const onKey = event => { if (event.repeat) return; if (!this.timedTravel || TauGLCamera.stopsTravel(event)) { if (event.key === 'Escape' || (event.key === 'Enter' || event.key === ' ') && this.container.contains(event.target)) { event.stopPropagation(); event.preventDefault(); } if (this.timedTravel) this.travelStopped = true; this.zoomHost.interrupt(); } }, done = () => { document.removeEventListener('keydown', onKey, true); this.zoom.interpolate(kept); this.busy = false; this.riding = null; };
       document.addEventListener('keydown', onKey, true);
       this.busy = true; this.riding = { id, to: end.id, k, duration: path.duration, kMid: path.kMid };
       this.zoom.interpolate(path.interpolate);
@@ -733,7 +738,7 @@
       // after, puts the usual one back.
       this.zoomHost.transition().duration(path.duration).ease(d3.easeLinear).call(this.zoom.transform, target)
         .tween('ride', () => { this.zoom.interpolate(kept); return null; })
-        .on('end.travel', () => { done(); arrive(); this.scheduleFocus(); }).on('interrupt.travel cancel.travel', done);
+        .on('end.travel', () => { done(); arrive(); this.scheduleFocus(); }).on('interrupt.travel cancel.travel', () => { this.rideStopped = this.riding; done(); });
       return true;
     }
     // A click's action (hover.js, clickAction), as graph.js's handlers act.
