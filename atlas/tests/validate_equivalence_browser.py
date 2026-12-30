@@ -681,7 +681,7 @@ NEUTRAL = """async ([grid, mouse, tip, scope]) => { const g = TauExplorer.graph,
   // The links drawn, the card, the open pull requests' stars drawn (null where a page's graph
   // has no such query: an older build).
   const linkCardLive = d.links === undefined ? null : { links: d.links, card: d.card, live: d.live };
-  return { state, query, stops, joinOrder, reach, pointer, tooltips, drawn, linkCardLive, renderer: (TauExplorer.renderer || { drawing: 'svg' }).drawing, box: [box.left, box.top], fit: fit.fit, diskDisc,
+  return { state, query, stops, joinOrder, reach, pointer, tooltips, drawn, linkCardLive, renderer: (TauExplorer.renderer || { drawing: 'svg' }).drawing, rendererNote: (TauExplorer.renderer || {}).note || null, box: [box.left, box.top], fit: fit.fit, diskDisc,
     now: Date.now(), suppress: g.suppressClicksUntil === Infinity ? 'held' : (g.suppressClicksUntil || 0) }; }"""
 # Scope picking, at a step that differs: the SVG page's widthCache given the GL page's widths for its frame's name lines
 # ([key, width], nameWidths, first in placement order wins as seedWidths has it) and the names placed again; UNSEED puts
@@ -994,6 +994,16 @@ def neutral_diff(a, b, tip=False, focus_head=None, notes=None, drag=False):
     return out
 
 
+# The renderer a page draws with now, and why it is not the one asked for (app.js, TauExplorer.renderer; a build without it is SVG).
+DRAWING = "() => { const r = TauExplorer.renderer || { drawing: 'svg' }; return [r.drawing, r.note || null]; }"
+
+
+def wrong_renderer(asked, drawing, note):
+    """What to say when a page asked for one renderer and draws with another (a build without it, a fallback), else None:
+    its records would then be compared as if they were the renderer's asked for."""
+    return None if not asked or drawing == asked else f'the page draws with {drawing}, not the {asked} asked for' + (f' ({note})' if note else '')
+
+
 class Side:
     """One browser (Chromium) in a thread of its own, running what it is given on its page. The base and the head each
     have one, so that every action and probe runs on both pages at the same time."""
@@ -1068,6 +1078,9 @@ class Side:
         page.wait_for_function('window.TauExplorer && TauExplorer.graph && TauExplorer.lazy && (!TauExplorer.lazy.enabled || TauExplorer.lazy.complete())', timeout=180000)
         if page.evaluate(IDLE) == -1:
             raise Precondition('the page did not come to rest after loading')
+        wrong = wrong_renderer(self.renderer, *page.evaluate(DRAWING)) if RENDERERS else None
+        if wrong:
+            raise CheckError(f'{self.label} page: {wrong}')
         return ctx, page
 
     def close(self):
@@ -1381,6 +1394,11 @@ class Run:
             return side.page.evaluate(NEUTRAL, [HIT_GRID, self.mouse if pointer else None, tip, SCOPE])
         a, b = self.both(record)
         self.count += 1
+        # At every record, not only after loading: a GL page may fall back to SVG at any time.
+        wrong = wrong_renderer(self.base.renderer, a['renderer'], a.get('rendererNote'))
+        if wrong: raise CheckError(f'base page: {wrong}')
+        wrong = wrong_renderer(self.head.renderer, b['renderer'], b.get('rendererNote'))
+        if wrong: raise Differs([f'head page: {wrong}'])
         before = len(self.notes)
         problems = neutral_diff(a, b, tip, focus_head, self.notes, drag)
         if problems and SCOPE in ('links', 'disk') and RENDERERS == ('svg', 'gl'):
@@ -1944,6 +1962,9 @@ def seq_touch_hits(r):
                 r.settle(100); r.do("c => { TauExplorer.graph.restoreCamera(c); }", camera); r.snap('camera put back', 400)
 
 
+FOCUS_REST = 90  # ms (graph.js and gl/camera.js, scheduleFocus)
+
+
 def seq_pinch(r):
     """Pinch suppression (phone): a two-finger pinch over a roadmap; a tap on it within 700 ms does nothing, after 800 ms
     selects it; a tap on the bare map within 700 ms of a pinch still clears."""
@@ -1959,7 +1980,10 @@ def seq_pinch(r):
     # chart's listeners): graph.js and graph-gl.js both set it to that end + 700 ms (pinch_deadlines).
     deadlines = []
 
-    def pinch(x, y, tap=None, then=None):
+    # A page says what is in front of the camera (its lastFocus, and the address) FOCUS_REST after the camera's last move
+    # (scheduleFocus, both renderers): the bare tap, which closes the panel and so changes the chart's height, comes after
+    # that on each page, not before it on one and after it on the other.
+    def pinch(x, y, tap=None, bare=False):
         def go(side):
             side.page.evaluate("() => { if (!window.__touchEnds) { window.__touchEnds = []; window.addEventListener('touchend', e => { if (!e.touches.length) window.__touchEnds.push(Date.now()); }, true); } }")
             cdp = side.page.context.new_cdp_session(side.page)
@@ -1973,14 +1997,13 @@ def seq_pinch(r):
             touch('touchEnd', 0)
             cdp.detach()
             deadlines.append([side.label, side.page.evaluate("() => { const g = TauExplorer.graph, t = window.__touchEnds; return [g.suppressClicksUntil, t[t.length - 1]]; }")])
+            if bare:
+                side.page.evaluate("ms => new Promise(done => setTimeout(done, ms))", FOCUS_REST + 120)
+                side.page.touchscreen.tap(x, y)
             if tap:
                 pt = side.page.evaluate("id => { const g = TauExplorer.graph, s = g.screenOf(id), b = g.chartBox(); return s ? [b.left + s.x, b.top + s.y] : null; }", tap)
                 if pt: side.page.touchscreen.tap(*pt)
                 return pt
-            if then:
-                # Once the chart's focus timer (90 ms after the camera's last move) has run on this page: the tap closes the
-                # panel, which gives the chart its height back, and the area in focus depends on whether the timer came first.
-                side.page.wait_for_timeout(150); side.page.touchscreen.tap(*then)
         return r.both(go)
     at = pinch(o['x'], o['y'], tap=o['id'])
     pinch_deadlines(deadlines)
@@ -1991,8 +2014,9 @@ def seq_pinch(r):
     p = r.ev(POINT, o['id']) or o
     r.page.touchscreen.tap(p['x'], p['y']); r.snap('the tap after 800 ms: selected', 1800)
     bare = r.ev(BARE, [.03, .97]); need(bare, 'no bare point')
-    deadlines.clear(); pinch(bare[0], bare[1], then=bare); pinch_deadlines(deadlines)
-    r.mouse = list(bare); r.snap('a tap on the bare map within 700 ms of a pinch: cleared', 400)
+    deadlines.clear(); pinch(bare[0], bare[1], bare=True); pinch_deadlines(deadlines)
+    r.mouse = list(bare)
+    r.snap('a tap on the bare map within 700 ms of a pinch: cleared', 400)
 
 
 def pinch_deadlines(deadlines):
@@ -2621,12 +2645,35 @@ def run(sides, origins, path, viewport, coarse, still, fn, past=False):
         # renderer without it) but in the sequence that compares it (seq_phone_low).
         if RENDERERS and r.seq != 'phone-low': r.do("() => { delete Object.getPrototypeOf(TauExplorer.graph).keepInSight; }")
         fn(r)
+        if RENDERERS:  # and after the last step
+            box = head.submit(lambda s: s.page.evaluate(DRAWING))
+            if not box['done'].wait(600) or 'error' in box: raise CheckError(f'the head page did not say what it draws with: {box.get("error")}')
+            wrong = wrong_renderer(head.renderer, *box['value'])
+            if wrong: raise Differs([f'head page: {wrong}'])
         return r.count, None, None, r.notes, r
     except Differs as d:
         return r.count, r.where, d.problems, r.notes, r
     finally:
         for side in sides:
             side.submit(lambda s: s.close())['done'].wait(120)
+
+
+def judged(result, used, least):
+    """A finished sequence's outcome, the same for an ordinary run and for --svg-refs-check's live one: (its problems, page
+    errors that differ among them; the page errors by side; why the check cannot vouch for the head, else None). Raises
+    CheckError when it took fewer steps than it takes when it does all it is for."""
+    steps, _, problems, _, _ = result
+    if not problems and steps < least:
+        raise CheckError(f'it took {steps} steps, fewer than the {least} it takes when it does all it is for')
+    errors, problems = {side.label: list(side.errors) for side in used}, list(problems or [])
+    # An error the head's page throws and the base's does not is a difference even where everything compared
+    # agrees; so is one the base throws that the head does not, or throws differently.
+    if errors['base'] != errors['head']:
+        problems.append(f'page errors: base {errors["base"][:3]} / head {errors["head"][:3]}')
+    # The same errors on both: the base's page already fails, so the check cannot vouch for the head's (exit
+    # status 3), though the change did not cause them.
+    same = errors['base'] and errors['base'] == errors['head']
+    return problems, errors, f'the base page already throws errors, the head the same ones, so the check cannot vouch for the head: {errors["base"][:3]}' if same else None
 
 
 def main():
@@ -2685,6 +2732,11 @@ def main():
         chosen = [s[:6] + (PICKING_LEAST[s[0]],) + s[7:] for s in chosen if s[0] in PICKING_LEAST]
     elif SCOPE == 'links':
         chosen = [s[:6] + (LINKS_LEAST[s[0]],) + s[7:] for s in chosen if s[0] in LINKS_LEAST]
+    outside = (only or set()) - {s[0] for s in chosen}
+    if outside:
+        ap.error(f'not in --scope {SCOPE}: {", ".join(sorted(outside))}')
+    if not chosen:
+        ap.error('no sequence to run')
 
     report, failed, structural, error, t0 = [], 0, 0, None, time.time()
     servers, sides = [serve(args.base), serve(args.head)], []
@@ -2778,20 +2830,14 @@ def main():
         for name, path, viewport, coarse, still, quick, least, fn in chosen:
             t = time.time()
             try:
-                (steps, where, problems, notes, r), used, how = run_seq(name, path, viewport, coarse, still, fn)
-                if not problems and steps < least:
-                    raise CheckError(f'it took {steps} steps, fewer than the {least} it takes when it does all it is for')
+                result, used, how = run_seq(name, path, viewport, coarse, still, fn)
+                steps, where, _, notes, r = result
+                problems, errors, unsure = judged(result, used, least)
             except (CheckError, Precondition) as e:
                 error = f'{name}: {e}'
                 report.append({'sequence': name, 'ok': False, 'error': str(e)})
                 print(f'ERROR {error}', flush=True)
                 break
-            errors = {side.label: list(side.errors) for side in used}
-            problems = list(problems or [])
-            # An error the head's page throws and the base's does not is a difference even where everything compared
-            # agrees; so is one the base throws that the head does not, or throws differently.
-            if errors['base'] != errors['head']:
-                problems.append(f'page errors: base {errors["base"][:3]} / head {errors["head"][:3]}')
             entry = {'sequence': name, 'steps': steps, 'where': where, 'seconds': round(time.time() - t, 1), 'ok': not problems, 'problems': problems, 'page_errors': errors, 'notes': notes,
                      'reseeded': r.reseeded, 'declared': r.known, **({'svg_refs': how} if how else {})}
             for step, sname, why, put in r.known:
@@ -2803,11 +2849,9 @@ def main():
                               'steps_equal': r.equal, 'steps_structure_differs': [s['step'] for s in r.structure], 'structure_steps': r.structure,
                               'first_behaviour_difference': {'where': where or f'after its {steps} steps', 'problems': problems} if problems else None})
             report.append(entry)
-            # The same errors on both: the base's page already fails, so the check cannot vouch for the head's (exit
-            # status 3), though the change did not cause them.
-            if errors['base'] and errors['base'] == errors['head']:
+            if unsure:
                 entry['ok'] = False
-                error = f'{name}: the base page already throws errors, the head the same ones, so the check cannot vouch for the head: {errors["base"][:3]}'
+                error = f'{name}: {unsure}'
                 for problem in problems: print('      ' + problem, flush=True)
                 print(f'ERROR {error}', flush=True)
                 break
@@ -2837,10 +2881,18 @@ def main():
             import random
             for e in random.sample(played, min(args.svg_refs_check, len(played))):
                 spec = next(s_ for s_ in chosen if s_[0] == e['sequence'])
-                (steps, where, problems, notes, r), used, how = run_seq(spec[0], *spec[1:5], spec[7], live=True)
-                live_ok = not problems and {s_.label: list(s_.errors) for s_ in used}['base'] == {s_.label: list(s_.errors) for s_ in used}['head']
+                try:
+                    result, used, how = run_seq(spec[0], *spec[1:5], spec[7], live=True)
+                    problems, errors, unsure = judged(result, used, spec[6])
+                except (CheckError, Precondition) as failure:
+                    e['svg_refs_check'] = {'live': {'ok': False, 'error': str(failure)}, 'same': False}
+                    raise CheckError(f'svg-refs check {e["sequence"]}: {failure}') from failure
+                steps, where = result[:2]
+                live_ok = not problems and not unsure
                 same = (live_ok, steps, where) == (e['ok'], e['steps'], e['where'])
-                e['svg_refs_check'] = {'live': {'ok': live_ok, 'steps': steps, 'where': where, 'problems': list(problems or [])[:3]}, 'same': same}
+                e['svg_refs_check'] = {'live': {'ok': live_ok, 'steps': steps, 'where': where, 'problems': problems[:3], 'page_errors': errors}, 'same': same}
+                if unsure:
+                    raise CheckError(f'svg-refs check {e["sequence"]}: {unsure}')
                 if same:
                     print(f'ok   svg-refs check {e["sequence"]}: a live run agrees ({steps} steps, {"ok" if live_ok else "differs at " + str(where)})', flush=True)
                 else:
