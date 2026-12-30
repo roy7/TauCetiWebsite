@@ -132,7 +132,7 @@ function stateful() {
   for (const [, file] of readFileSync(join(ROOT, 'atlas/scripts/build.py'), 'utf8').matchAll(/"GL_[A-Z]+": "(src\/gl\/[^"]+)"/g)) vm.runInContext(readFileSync(join(ROOT, 'atlas', file), 'utf8'), c);
   const g = Object.create(c.TauGraphGL.prototype);
   Object.assign(g, {
-    universe: {byId: new Map([['a', {}]]), starEdges: [{}, {}], constellationEdges: [{}], disk: {outer: 50}, guides: {inner: 20}},
+    universe: {byId: new Map([['a', {id: 'a', x: 5, y: 5, r: 20, starIds: ['s']}]]), starEdges: [{}, {}], constellationEdges: [{}], disk: {outer: 50}, guides: {inner: 20}},
     selectedId: 'a', selectedLinkId: 'star:1', hoveredId: 'a', hoveredLinkId: 'roadmap:0', diskState: 'closed', ruleInner: 20,
     landedCounts: new Map(), liveItems: [], liveClocks: new Map(), testClock: 1000,
     captureCamera: () => ({k: 1}), restoreCamera() {}, scheduleRender() {}, render() { diskAt.push(this.ruleInnerAt(this.now())); }
