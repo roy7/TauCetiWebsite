@@ -647,7 +647,8 @@ def edges(page):
     page.evaluate(IDLE); page.evaluate(SETTLE); rest = page.evaluate(RINGED)
     page.mouse.move(s['at'][0] + 62, s['at'][1] + 46); page.evaluate(SETTLE); moved = page.evaluate(RINGED)
     need('a star brought under the resting mouse rings nothing until the mouse moves on it', rest == [False, None, 'live'] and moved[0] and moved[1] == s['key'], [rest, moved])
-    page.evaluate("() => { const g = TauExplorer.graph; g.setUniverse(g.universe, { keepCamera: true }); }"); given = page.evaluate("() => TauExplorer.graph.liveHoverKey")
+    # Read at once: the next frame rings the star under the resting mouse again.
+    given = page.evaluate("() => { const g = TauExplorer.graph; g.setUniverse(g.universe, { keepCamera: true }); return g.liveHoverKey; }")
     need('a universe given resets the ring', given is None, given)
     return bad + states(page)
 
