@@ -291,6 +291,11 @@ jobs:
         if: ${{ !cancelled() && steps.compare.outcome != 'skipped' }}
         working-directory: ${{ runner.temp }}/atlas-data
         run: python tests/validate_selection_browser.py
+      # In software: what the WebGL renderer hands to the SVG one (fallback, export and print).
+      - name: WebGL renderer, its hand-over to SVG
+        if: ${{ !cancelled() && steps.compare.outcome != 'skipped' }}
+        working-directory: ${{ runner.temp }}/atlas-data
+        run: python tests/validate_gl_browser.py --only livehandover
       - name: Blueprints
         if: ${{ !cancelled() && steps.compare.outcome != 'skipped' }}
         working-directory: ${{ runner.temp }}/atlas-data
