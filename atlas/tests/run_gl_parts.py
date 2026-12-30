@@ -163,7 +163,7 @@ def command(part, args, report=None):
         return [sys.executable, str(HERE / 'validate_gl_browser.py'), '--only', part, *args]
     return [sys.executable, str(HERE / 'validate_equivalence_browser.py'), '--renderers', 'svg,gl', '--site', str(site_of(args)), '--scope', 'links' if part.startswith('equivalence-links:') else 'disk' if part.startswith('equivalence-disk:') else 'picking',
             '--only', part.split(':', 1)[1], *(['--report', str(report)] if report else []), *(['--gpu'] if '--gpu' in args else []),
-            *(['--svg-refs', args[args.index('--svg-refs') + 1]] if '--svg-refs' in args else []),
+            '--svg-refs', args[args.index('--svg-refs') + 1] if '--svg-refs' in args else 'auto',
             *(['--chrome', args[args.index('--chrome') + 1] if '--chrome' in args else os.environ['GL_CHROME']]
               if '--gpu' in args and ('--chrome' in args or os.environ.get('GL_CHROME')) else [])]
 
@@ -390,6 +390,8 @@ def main():
     # Longest first; unknown parts (inf) first, in the built-in order.
     jobs_list.sort(key=lambda j: (-j[1], order.get(j[0], -1)))
 
+    # An equivalence shard has references to check only when it may play some back (its own rule: auto or use).
+    played = refs_check and ('--svg-refs' not in args or args[args.index('--svg-refs') + 1] in ('auto', 'use'))
     # --svg-refs-check N: N GL suite parts (not the timing parts, always live) check their played-back references.
     suite = [j[0] for j in jobs_list if not j[0].startswith('equivalence-') and j[0] not in OTHER_PARTS]
     checked = set(random.sample(suite, min(refs_check, len(suite)))) if refs_check and ('--svg-refs' not in args or args[args.index('--svg-refs') + 1] != 'off') else set()
@@ -417,7 +419,7 @@ def main():
         own = list(args)
         if '--shots' in own:  # each part's pictures in a folder of their own
             own[own.index('--shots') + 1] = str(Path(own[own.index('--shots') + 1]) / name)
-        cmd = command(part, own, report) + (['--svg-refs-check', '1'] if part in checked or (refs_check and part.startswith('equivalence-')) else [])
+        cmd = command(part, own, report) + (['--svg-refs-check', '1'] if part in checked or (played and part.startswith('equivalence-')) else [])
         proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, env={**os.environ, 'TMPDIR': str(tmp)}, start_new_session=True,
                                 preexec_fn=(lambda: os.sched_setaffinity(0, mask)) if mask else None)
         running[part] = {'proc': proc, 'log': log, 'path': logs / ('gl-%s.log' % name), 't0': time.time(), 'slot': slot, 'report': report}
