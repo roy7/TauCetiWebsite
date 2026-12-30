@@ -74,7 +74,7 @@ from pathlib import Path
 # shapes 12; names 2446 at 6 processes, 2026-12-15). marks runs as its three pieces, names as two; names timing and hover
 # cost are timing parts (TIMING_PARTS).
 PARTS = ['names-more', 'names-place', 'names-atlas', 'clouds', 'screenshots', 'namepix', 'marks-variants', 'marks-core', 'marks-deep', 'pixels', 'picking', 'stops', 'export', 'camera',
-         'highlight', 'fallback', 'session', 'shapes']
+         'highlight', 'fallback', 'session', 'livehandover', 'shapes']
 # The parts of links, the link card and open pull requests' stars: --parts link-parts.
 PARTS_LINKS = ['links', 'live', 'picking-links', 'stops-links', 'fboidentity', 'picking-live', 'linkmeasure', 'liveclock']  # longest first (software, 2026-12-16)
 # The Mathlib disk's parts: --parts disk-parts.
