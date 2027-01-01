@@ -187,6 +187,29 @@ class Checker(unittest.TestCase):
         self.assertEqual((status, report['sequences'][0]['svg_refs'], report['svg_refs_audit']['done']), (0, 'live', 0), said)
         self.assertEqual(self.audit({'head': ['Error: x']}, missed='another call')[0], 1)
 
+    def test_a_difference_from_a_record_is_looked_for_again_live(self):
+        for live, expected in (([], 0), (['it differs live'], 1)):  # the base was slow when recorded; a real difference
+            found = lambda *_, **__: ['it differs from the record'] if checker.TAPE_PLAYING[0] else live
+            with self.subTest(live=live), mock.patch.object(checker, 'neutral_diff', found):
+                status, said, report = self.audit()
+                self.assertEqual((status, report['sequences'][0]['svg_refs'], report['sequences'][0]['problems']), (expected, 'live', live), said)
+                self.assertIn('the head differs from the record (it differs from the record); running live', said)
+
+    # ----- a page too slow to keep its camera through a click
+    def test_a_difference_after_one_page_missed_the_camera_hold_stops_the_check(self):
+        class Held(FakePage):
+            def __init__(self, drawing, ms): super().__init__(drawing); self.ms = ms
+            def evaluate(self, js, arg=None): return self.ms if js == checker.HELD else super().evaluate(js, arg)
+        for base, head, differs, expected in ((200, 1100, True, 3), (1100, 200, True, 3), (1100, None, True, 3), (200, 300, True, 1),
+                                              (1100, 1200, True, 1), (None, None, True, 1), (200, 1100, False, 0)):
+            FakeSide.pages = {'base': lambda: Held('svg', base), 'head': lambda: Held('gl', head)}
+            with self.subTest(base=base, head=head, differs=differs), mock.patch.object(checker, 'neutral_diff', lambda *a, **k: ['moved'] if differs else []):
+                status, said, report = self.main('--renderers', 'svg,gl', '--only', 'overview')
+                self.assertEqual((status, report['status']), (expected, expected), said)
+                if expected == 3:
+                    self.assertIn(f'the {"base" if base == 1100 else "head"} page was too slow', said)
+                    self.assertIn('What differed: moved', said)
+
     def test_an_audit_that_takes_too_few_steps_stops_the_check(self):
         status, said, report = self.audit(live_steps=2)
         self.assertEqual((status, report['sequences'][0]['svg_refs_check']['same']), (3, False), said)
