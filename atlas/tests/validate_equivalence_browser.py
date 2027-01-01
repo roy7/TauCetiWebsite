@@ -592,6 +592,15 @@ INFLIGHT = """(() => { window.__inflight = 0; const f = window.fetch;
   window.fetch = function () { window.__inflight++; return f.apply(this, arguments).finally(() => window.__inflight--); };
   const send = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.send = function () { window.__inflight++; this.addEventListener('loadend', () => window.__inflight--, { once: true }); return send.apply(this, arguments); }; })();"""
+# The page keeps its camera through a click that opens or closes its panel only when the chart's resize comes within a
+# second (keepCamera, app.js); later, it fits the view again. RESIZED times it, from the last press, click or key to the first
+# change of the chart's size after it, in ms (HELD): a page too slow for it is no difference between the pages (Run.slow).
+RESIZED = """(() => { let at = null; window.__held = null;
+  for (const type of ['pointerup', 'touchend', 'click', 'keydown']) window.addEventListener(type, () => { at = performance.now(); window.__held = null; }, true);
+  window.addEventListener('DOMContentLoaded', () => { const chart = document.getElementById('graph'); if (!chart) return;
+    new ResizeObserver(() => { if (at !== null) { window.__held = performance.now() - at; at = null; } }).observe(chart); }); })();"""
+HELD = "() => window.__held"
+HELD_MS = 950  # the page's 1000, less what may pass between its own reading of the clock and this one
 # Idle under reduced motion: no frame pending, no request in flight, no CSS animation or transition running (endless
 # ones aside), the disk not animating, and the chart's size and camera unchanged, for ten frames in a row. This takes
 # the place of fixed waits after a click, tap or key that opens a panel or selects: the panel's text is read on demand
@@ -1084,6 +1093,7 @@ class Side:
         # files are not routed through Python.
         ctx.route(re.compile(r'^(?!' + re.escape(origin) + r'/)'), lambda route: route.abort())
         ctx.add_init_script(INFLIGHT)
+        ctx.add_init_script(RESIZED)
         # GL mode: GL's live names and feel options off (graph-gl.js, liveNames): GL must follow the SVG renderer's
         # rules here. The SVG page reads nothing of it. Not set without --renderers, which runs as it always has.
         if RENDERERS:
@@ -1231,6 +1241,21 @@ class Run:
 
     def move(self, x, y):
         self.page.mouse.move(x, y); self.settle()
+
+    def slow(self, problems):
+        """After a difference: stops the check when one page, and not the other, was too slow to keep its camera through the
+        last click (RESIZED). Not asked of a base played back: run_seq runs such a sequence again live."""
+        if TAPE_PLAYING[0] is not None:
+            return
+        try:
+            held = self.both(lambda side: side.page.evaluate(HELD))
+        except (Differs, CheckError):  # a page that no longer answers: the difference found stands
+            return
+        late = [isinstance(ms, (int, float)) and ms > HELD_MS for ms in held]
+        if late[0] != late[1]:
+            i = late.index(True)
+            raise CheckError(f'{self.where}: the {("base", "head")[i]} page was too slow: its chart changed size {held[i]:.0f} ms after the click, '
+                             f'and the page keeps its camera for 1000 ms only. Run again on a quieter machine. What differed: {problems[0]}')
 
     def details(self, export=False, records=None, only=None):
         """Where the two pages differ now, field by field, from their digests and then their texts. With
@@ -2692,6 +2717,7 @@ def run(sides, origins, path, viewport, coarse, still, fn, past=False):
             if wrong: raise Differs([f'head page: {wrong}'])
         return r.count, None, None, r.notes, r
     except Differs as d:
+        r.slow(d.problems)
         return r.count, r.where, d.problems, r.notes, r
     finally:
         for side in sides:
@@ -2847,10 +2873,14 @@ def main():
                 finally:
                     TAPE_PLAYING[0] = None
                     tape.close()
-                if tape.missed is None:
+                # A difference is never reported from a record: the base may have been slow when it was made. Live, it is made anew.
+                if tape.missed is None and (result[2] or rs.errors != head_side[0].errors):
+                    why = f'the head differs from the record ({str((result[2] or ["page errors"])[0])[:300]})'
+                elif tape.missed is None:
                     print(f'     svg-refs {name}: played back ({tape.pos} of {len(tape.entries)} base calls)', flush=True)
                     return result, [rs, head_side[0]], 'played back'
-                why = f'the record did not answer ({tape.missed[:300]})'
+                else:
+                    why = f'the record did not answer ({tape.missed[:300]})'
             print(f'     svg-refs {name}: {why}; running live', flush=True)
         base = real_base()
         if args.svg_refs == 'use':
