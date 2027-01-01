@@ -256,7 +256,7 @@ class Checker(unittest.TestCase):
     # ----- the browsers started and the pages opened
     def launched(self, *args):
         """A run over the real Side and a stand-in for Playwright: {renderer: (launch's options, the address opened)}."""
-        seen = {}
+        seen, self.scripts = {}, []
 
         class Page(FakePage):
             def __init__(self, options): super().__init__(None); self.options = options
@@ -270,6 +270,7 @@ class Checker(unittest.TestCase):
         def launch(**options):
             browser = mock.MagicMock()
             browser.new_context.return_value.new_page = lambda: Page(options)
+            browser.new_context.return_value.add_init_script = self.scripts.append
             return browser
         playwright = mock.MagicMock()
         playwright.return_value.__enter__.return_value.chromium.launch = launch
@@ -287,6 +288,10 @@ class Checker(unittest.TestCase):
                 self.assertEqual(seen['svg'][0], {'args': checker.LAUNCH_ARGS})
                 self.assertEqual(seen['gl'][0], {'args': checker.LAUNCH_ARGS + flags, **({'executable_path': chrome} if chrome else {})})
         self.assertEqual(set(self.launched('svg,svg')), {'svg'})
+
+    def test_both_pages_time_the_charts_resize(self):
+        self.launched('svg,gl')
+        self.assertEqual(len([script for script in self.scripts if 'window.__held = performance.now() - at' in script]), 2)
 
 
 def record():

@@ -593,14 +593,14 @@ INFLIGHT = """(() => { window.__inflight = 0; const f = window.fetch;
   const send = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.send = function () { window.__inflight++; this.addEventListener('loadend', () => window.__inflight--, { once: true }); return send.apply(this, arguments); }; })();"""
 # The page keeps its camera through a click that opens or closes its panel only when the chart's resize comes within a
-# second (keepCamera, app.js); later, it fits the view again. HOLD times it, from the last press, click or key to the first
+# second (keepCamera, app.js); later, it fits the view again. RESIZED times it, from the last press, click or key to the first
 # change of the chart's size after it, in ms (HELD): a page too slow for it is no difference between the pages (Run.slow).
-HOLD = """(() => { let at = null; window.__held = null;
+RESIZED = """(() => { let at = null; window.__held = null;
   for (const type of ['pointerup', 'touchend', 'click', 'keydown']) window.addEventListener(type, () => { at = performance.now(); window.__held = null; }, true);
   window.addEventListener('DOMContentLoaded', () => { const chart = document.getElementById('graph'); if (!chart) return;
     new ResizeObserver(() => { if (at !== null) { window.__held = performance.now() - at; at = null; } }).observe(chart); }); })();"""
 HELD = "() => window.__held"
-HOLD_MS = 950  # the page's 1000, less what may pass between its own reading of the clock and this one
+HELD_MS = 950  # the page's 1000, less what may pass between its own reading of the clock and this one
 # Idle under reduced motion: no frame pending, no request in flight, no CSS animation or transition running (endless
 # ones aside), the disk not animating, and the chart's size and camera unchanged, for ten frames in a row. This takes
 # the place of fixed waits after a click, tap or key that opens a panel or selects: the panel's text is read on demand
@@ -1105,7 +1105,7 @@ class Side:
         # files are not routed through Python.
         ctx.route(re.compile(r'^(?!' + re.escape(origin) + r'/)'), lambda route: route.abort())
         ctx.add_init_script(INFLIGHT)
-        ctx.add_init_script(HOLD)
+        ctx.add_init_script(RESIZED)
         # GL mode: GL's live names and feel options off (graph-gl.js, liveNames): GL must follow the SVG renderer's
         # rules here. The SVG page reads nothing of it. Not set without --renderers, which runs as it always has.
         if RENDERERS:
@@ -1256,14 +1256,14 @@ class Run:
 
     def slow(self, problems):
         """After a difference: stops the check when one page, and not the other, was too slow to keep its camera through the
-        last click (HOLD). Not asked of a base played back: run_seq runs such a sequence again live."""
+        last click (RESIZED). Not asked of a base played back: run_seq runs such a sequence again live."""
         if TAPE_PLAYING[0] is not None:
             return
         try:
             held = self.both(lambda side: side.page.evaluate(HELD))
         except (Differs, CheckError):  # a page that no longer answers: the difference found stands
             return
-        late = [isinstance(ms, (int, float)) and ms > HOLD_MS for ms in held]
+        late = [isinstance(ms, (int, float)) and ms > HELD_MS for ms in held]
         if late[0] != late[1]:
             i = late.index(True)
             raise CheckError(f'{self.where}: the {("base", "head")[i]} page was too slow: its chart changed size {held[i]:.0f} ms after the click, '
